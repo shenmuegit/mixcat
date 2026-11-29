@@ -1,0 +1,62 @@
+.modal.project-dialog.node-create-dialog[open] {
+  --project-dialog-width: 440px;
+  padding: 16px;
+  border-radius: 12px;
+}
+
+.modal.node-create-dialog > .modal-heading { align-items: center; margin-bottom: 12px; }
+.node-create-dialog > .modal-heading h2 { margin: 0; font-size: 18px; line-height: 24px; }
+
+.node-create-form { display: flex; flex-direction: column; min-height: 0; }
+.node-settings-form.node-config { gap: 16px; }
+.node-create-form .node-create-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin: 0 -4px;
+  padding: 4px;
+}
+.node-create-form .node-create-fields { min-width: 0; margin: 0; padding: 0; border: 0; gap: 16px; }
+
+.node-settings-form .node-role-fields { gap: 12px; }
+.node-role-fields input,
+.node-role-fields textarea { width: 100%; }
+
+.node-ability-fields { display: grid; gap: 12px; min-width: 0; padding-top: 16px; border-top: 1px solid var(--theme-line); }
+.node-settings-form .capability-summary > .capability-reload { min-height: 32px; }
+.node-ability-fields .capability-group .capability-list:not([hidden]) { animation: node-capabilities-enter 160ms ease-out; }
+@keyframes node-capabilities-enter { from { opacity: 0; } }
+
+.node-project-location {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--theme-line);
+  color: var(--theme-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.node-project-location dd { margin: 0; color: var(--theme-text); overflow-wrap: anywhere; }
+.node-project-location code { font: 12px/18px Consolas, monospace; }
+.node-config-error { display: block; overflow-wrap: anywhere; }
+
+.node-create-footer { flex: none; border-top: 1px solid var(--theme-line); padding-top: 12px; margin-top: 12px; }
+.node-create-footer .node-create-error { margin: 0 0 8px; max-height: 72px; overflow: auto; overflow-wrap: anywhere; }
+.node-create-footer .modal-actions { gap: 8px; margin: 0; padding: 0; border: 0; }
+.node-create-footer .modal-actions .button {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.node-create-footer .modal-actions .primary { min-width: 112px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .node-ability-fields .capability-group .capability-list:not([hidden]) { animation: none; }
+  .node-create-footer .modal-actions .button { transition: none; }
+}

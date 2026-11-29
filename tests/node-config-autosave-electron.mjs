@@ -26,7 +26,8 @@ if (checkingReasoningLayout) {
 }
 const unsaved = new Map(); let writes = 0, gate, failNext = false, lockedStatus = null, lateReceipt = null;
 const effortDescription = 'Maximum reasoning depth for the hardest problems';
-const catalog = { models: [{ id: 'model-a', name: 'Model A', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }, { reasoningEffort: 'max', description: effortDescription }] }, { id: 'model-b', name: 'Model B', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }], skills: [{ name: 'Fixture skill', path: path('SKILL.md') }], plugins: [{ id: 'fixture@local', name: 'Fixture plugin' }], errors: [] };
+const skills = [{ name: 'Fixture skill', path: path('SKILL.md') }, { name: 'Fixture skill', path: path('alternate/SKILL.md') }];
+const catalog = { models: [{ id: 'model-a', name: 'Model A', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }, { reasoningEffort: 'max', description: effortDescription }] }, { id: 'model-b', name: 'Model B', defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }], skills, plugins: [{ id: 'fixture@local', name: 'Fixture plugin' }], errors: [] };
 const bridge = createServer((request, response) => {
   let body = ''; request.on('data', chunk => body += chunk);
   request.on('end', () => { void (async () => {
@@ -147,7 +148,8 @@ async function run() {
   assert.equal(await evaluate("document.querySelector('.node-config textarea').value"), '保存中的最终版');
   assert(!await evaluate("document.querySelector('.node-config').textContent.includes('载入最新配置')"));
   const originalTools = (await readNode('plan')).tools;
-  await fill('.node-config > label > input', '自动保存节点');
+  const nodeName = '.node-config input[required]';
+  await fill(nodeName, '自动保存节点');
   await choose('.node-config select[aria-label="模型"]', 'model-b');
   await choose('.node-config select[aria-label="思考强度"]', 'low');
   await click('.node-config input[aria-label="搜索技能"]'); await click('.node-config .tool-choice', 'Fixture skill');
@@ -157,9 +159,23 @@ async function run() {
   await clean(); const beforeSearch = writes;
   await fill('.node-config input[aria-label="搜索技能"]', 'unmatched'); await delay(150); assert.equal(writes, beforeSearch);
   await fill('.node-config input[aria-label="搜索技能"]', '');
-  await fill('.node-config > label > input', ''); await delay(150); assert.equal(writes, beforeSearch);
+  await fill(nodeName, ''); await delay(150); assert.equal(writes, beforeSearch);
   assert(await evaluate("document.querySelector('.node-config').textContent.includes('请填写节点名称')"));
-  await fill('.node-config > label > input', '自动保存节点'); await clean();
+  await fill(nodeName, '自动保存节点'); await clean();
+  await click('.node-config .tool-choice', skills[1].path);
+  await poll(async () => (await readNode('plan')).skills?.length === 2);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('.capability-chip-source'), source => source.textContent)`), skills.map(skill => skill.path));
+  const remove = `移除技能 ${skills[0].name}（${skills[0].path}）`;
+  await evaluate(`Array.from(document.querySelectorAll('.capability-chips button')).find(button => button.getAttribute('aria-label') === ${JSON.stringify(remove)}).focus()`);
+  assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), remove);
+  for (const type of ['keyDown', 'keyUp']) {
+    await rpc('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
+      ...(type === 'keyDown' ? { text: '\r' } : {}) });
+  }
+  await poll(async () => (await readNode('plan')).skills?.length === 1);
+  assert.deepEqual((await readNode('plan')).skills, [skills[1]]);
+  assert(await evaluate("document.activeElement.matches('.node-config input[aria-label=搜索技能]')"));
+  await clean();
   lateReceipt = { status: 'queued', actualModel: null };
   await click('.sidebar-project-list button', '节点自动保存');
   await click('.react-flow__node[data-id=review] h3'); const beforeModel = writes;
@@ -177,6 +193,20 @@ async function run() {
   const failedWrites = writes;
   await click('.sidebar-project-list button', '节点自动保存'); await delay(200); assert.equal(writes, failedWrites, 'Refresh must not spin retries');
   assert.equal(await evaluate("document.querySelector('.node-config textarea').value"), '失败后保留的职责');
+  const savedPlan = (await readNode('plan')).instructions;
+  await click('.react-flow__node[data-id=implement] h3');
+  assert(!await evaluate("document.querySelector('.node-config [role=alert]')?.textContent.includes('节点配置尚未保存')"));
+  assert(!await evaluate("document.querySelector('.error-banner')?.textContent.includes('Simulated configuration save failure')"));
+  failNext = true;
+  await fill('.node-config textarea', '另一节点单独重试');
+  await poll(() => evaluate("document.querySelector('.node-config [role=alert]')?.textContent.includes('Simulated configuration save failure')"));
+  const otherWrites = writes;
+  await click('.node-config button', '重试自动保存');
+  await poll(async () => (await readNode('implement')).instructions === '另一节点单独重试');
+  assert.equal(writes, otherWrites + 1);
+  assert.equal((await readNode('plan')).instructions, savedPlan);
+  await click('.react-flow__node[data-id=plan] h3');
+  await poll(() => evaluate("document.querySelector('.node-config [role=alert]')?.textContent.includes('节点配置尚未保存')"));
   await click('.node-config button', '重试自动保存');
   await poll(async () => (await readNode('plan')).instructions === '失败后保留的职责'); await clean();
   for (const status of ['running', 'paused', 'queued', 'waiting_source', 'waiting_review', 'needs_reconciliation']) {

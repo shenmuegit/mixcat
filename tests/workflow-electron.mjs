@@ -186,7 +186,7 @@ try {
   await poll(() => evaluate("!!document.querySelector('dialog[open]')"));
   await fill('dialog input', 'Canvas node'); await fill('dialog textarea[aria-label="职责与指令"]', 'Canvas responsibility');
   await chooseModel();
-  await click('dialog .modal-actions button', '创建节点');
+  await click('dialog .modal-actions button:not(:disabled)', '创建节点');
   await poll(() => evaluate("document.querySelectorAll('.conversation-node').length===4"));
   const canvas = (await state()).nodes.find(n => n.name === 'Canvas node');
   assert.equal(canvas.model, 'fixture-model'); assert.equal(canvas.instructions, 'Canvas responsibility');
@@ -194,7 +194,7 @@ try {
   await poll(() => evaluate("!!document.querySelector('dialog[open]')"));
   await fill('dialog input', 'Related node'); await fill('dialog textarea[aria-label="关联条件"]', '成果需要独立审查时');
   await chooseModel();
-  await click('dialog .modal-actions button', '创建关联节点');
+  await click('dialog .modal-actions button:not(:disabled)', '创建关联节点');
   await poll(() => evaluate("document.querySelectorAll('.conversation-node').length===5"));
   const associated = (await state()).edges[0];
   const child = (await state()).nodes.find(n=>n.id===associated.targetNodeId);
@@ -214,7 +214,7 @@ try {
   await poll(() => evaluate("document.activeElement?.matches('.react-flow__node[data-id=plan]')"));
   await keyboardMenu('.react-flow__node[data-id="plan"]');
   await click('[role=menuitem]', '新增关联节点'); await poll(() => evaluate("!!document.querySelector('dialog[open]')"));
-  await fill('dialog input', 'Keyboard related'); await chooseModel(); await click('dialog .modal-actions button', '创建关联节点');
+  await fill('dialog input', 'Keyboard related'); await chooseModel(); await click('dialog .modal-actions button:not(:disabled)', '创建关联节点');
   await poll(() => evaluate("document.querySelectorAll('.conversation-node').length===6"));
   const canvasPoint = await evaluate("(() => {const r=document.querySelector('.flow-wrap').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()");
   const nodeWidth = await evaluate("document.querySelector('.conversation-node').getBoundingClientRect().width");

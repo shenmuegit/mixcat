@@ -10,6 +10,8 @@ import './WorkbenchChrome.css';
 import './SessionPane.css';
 import './ProjectSetup.css';
 import './CapabilityFields.css';
+import './NodeSettings.css';
+import './RemovableTag.css';
 import './SearchField.css';
 import './WorkspaceNavigation.css';
 import './Feedback.css';

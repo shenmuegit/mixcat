@@ -168,6 +168,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     const node = snapshot.nodes.find(node => node.id === draft.id);
     return node && draft.revision === node.revision && draft.name.trim() && nodeConfigModel(node, snapshot.tasks, draft) && !nodeConfigLockReason(node.id, snapshot.tasks);
   }).map(draft => ({ id: draft.id, fingerprint: JSON.stringify(draft) })), busy, saveConfig);
+  const configFailure = selected && configAutosave.failure(selected.id);
   const [nativeAnswers, setNativeAnswers] = useState<Record<string, Record<string, string>>>({});
   const [reviewAnswers, setReviewAnswers] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -396,11 +397,12 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   async function saveConfig(id: string) {
     const submitted = configDrafts[id], node = snapshot.nodes.find(node => node.id === id);
     if (!submitted || !node) return false;
-    try {
-      const updated = await saveNode({ ...submitted, model: nodeConfigModel(node, snapshot.tasks, submitted), position: node.position });
-      if (!updated) return false;
-      configSaved(submitted, updated); return true;
-    } catch (error) { onError(error instanceof Error ? error.message : String(error)); return false; }
+    const draft = { ...submitted, model: nodeConfigModel(node, snapshot.tasks, submitted), position: node.position };
+    const reply = await execute({ type: 'save_node', projectId: project.id, node: draft }, undefined, { handleFailure: 'caller' });
+    const updated = reply?.snapshot.selected?.nodes.find(value => value.id === id);
+    if (!updated) return false;
+    configSaved(submitted, updated);
+    return true;
   }
   const sending = useRef(false);
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -490,7 +492,6 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     try { await window.mixcat.panel({ type: 'open', projectId: project.id, nodeId: targetNode.id, target: resource.path ? { type: 'file', path: resource.path } : { type: 'url', url: resource.url! } }); if (request !== resourceRequest.current) return; setSelectedId(targetNode.id); setTab('panels'); setHistoryOpen(false); setReviewScope(null); setDetailsOpen(true); }
     catch (error) { if (request === resourceRequest.current) onError(error instanceof Error ? error.message : String(error)); }
   }
-  async function saveNode(node: DraftNode) { const reply = await execute({ type: 'save_node', projectId: project.id, node }); return reply?.snapshot.selected?.nodes.find(n => n.id === node.id) ?? null; }
   const modalOpen = obscured || historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview;
   useEffect(() => {
     const destination = historyDestination.current;
@@ -598,8 +599,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           </div>
         </div>
         <div id="node-config-panel" role="tabpanel" aria-labelledby="tab-config" className="detail-scroll session-config" hidden={tab !== 'config'}>
-          <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
-            tasks={snapshot.tasks} saving={configAutosave.savingId === selected.id} saveFailed={configAutosave.failed} onRetry={configAutosave.retry}
+          <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} project={project} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
+            tasks={snapshot.tasks} saving={configAutosave.savingId === selected.id} saveFailed={!!configFailure} saveError={configFailure?.message}
+            onRetry={() => configAutosave.retry(selected.id)}
             catalog={catalog} catalogError={catalogError} loading={loadingCatalog} onReload={() => void reloadCatalog()} />
         </div>
         <div id="node-panels-panel" role="tabpanel" aria-labelledby="tab-panels" className="panels-container" hidden={tab !== 'panels'}><NodePanels key={selected.id} projectId={project.id} nodeId={selected.id} visible={detailsOpen && tab === 'panels' && !modalOpen && !resizingDetails} /></div>

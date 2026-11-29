@@ -72,6 +72,20 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   await select(status, 'open');
   await select(owner, ':unassigned');
   assert.deepEqual(await rows(), ['未分配的待处理工作']);
+  const removals = () => evaluate(`Array.from(document.querySelectorAll('.issue-filter-chips button'), button => {
+    const { width, height } = button.getBoundingClientRect();
+    return { name: button.getAttribute('aria-label'), text: button.textContent, width, height };
+  })`);
+  assert.deepEqual(await removals(), [
+    { name: '清除状态筛选', text: '', width: 24, height: 24 },
+    { name: '清除负责人筛选', text: '', width: 24, height: 24 },
+  ]);
+  assert(await evaluate(`document.querySelector('.issue-filter-chips').getBoundingClientRect().top >=
+    document.querySelector('.issue-filter-controls').getBoundingClientRect().bottom + 7`));
+  await click('.issue-filter-chips .removable-tag-text', '未分配');
+  assert.deepEqual(await rows(), ['未分配的待处理工作']);
+  assert.equal((await removals()).length, 2);
+  await screenshot('issue-removable-tags.png');
   await select(status, '');
   assert.deepEqual(new Set(await rows()), new Set(['未分配的待处理工作', longTitle]));
   await select(status, 'open');
@@ -86,6 +100,7 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   await click('[aria-label="关闭 Issue 详情"]');
   await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(status)})).transitionDuration`), '0s');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".issue-filter-chips button")).transitionDuration'), '0s');
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await select(status, '');
   await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 720, deviceScaleFactor: 1.25, mobile: false });

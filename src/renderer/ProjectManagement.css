@@ -118,16 +118,16 @@
 .issue-workspace .management-actions .button{min-height:32px;padding:0 12px;border-radius:8px;font-size:14px;line-height:20px}
 .issue-workspace .management-actions .button.primary{font-weight:600}
 .issue-filter-chips,.issue-search-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
-.issue-filter-chips button{min-height:24px;max-width:min(100%,280px);background:var(--theme-accent-bg);color:var(--theme-accent);text-align:left;transition:background-color 120ms,color 120ms}
-.issue-filter-chips button:hover,.issue-filter-chips button:focus-visible{background:var(--theme-hover);color:var(--theme-text)}
-.issue-filter-chips button :is(span,svg){flex:none}
+.issue-filter-chips{flex-basis:100%}
+.issue-filter-chips .removable-tag{max-width:min(100%,280px)}
+.issue-filter-chips .removable-tag-text > span{flex:none}
 .issue-filter-chips strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--theme-text);font-weight:600}
 .issue-search-feedback{flex-shrink:0;padding:0 var(--issue-gutter) 10px}
 :is(.issue-search-feedback,.document-search-feedback){gap:8px;font-size:12px;line-height:18px;color:var(--theme-danger)}
 .document-search-feedback{display:flex;align-items:center;flex-wrap:wrap;padding:0 12px 8px}
 :is(.issue-search-feedback,.document-search-feedback) button{min-height:24px;color:var(--theme-danger);text-decoration:underline;text-underline-offset:2px}
 .management-search-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.issue-workspace :is(.issue-select-control select,.issue-filter-chips button,.tree-toggle,.management-actions button):focus-visible{outline:2px solid var(--theme-accent);outline-offset:-2px}
+.issue-workspace :is(.issue-select-control select,.tree-toggle,.management-actions button):focus-visible{outline:2px solid var(--theme-accent);outline-offset:-2px}
 :root .issue-workspace .issue-select-control > select:focus-visible{border-color:var(--theme-accent)}
 .item-table-scroll{flex:0 1 auto;min-height:0;overflow:auto;scrollbar-gutter:stable;margin:0 var(--issue-gutter) 12px;border:1px solid var(--theme-line);border-radius:8px}
 .issue-table-scroll.is-compact{border-color:transparent}
@@ -167,7 +167,7 @@
   .issue-filter-controls{grid-template-columns:minmax(0,1fr);width:100%}
 }
 @media (prefers-reduced-motion:reduce){
-  .issue-workspace :is(.issue-select-control select,.issue-filter-chips button,.tree-toggle,.item-table tr){transition:none}
+  .issue-workspace :is(.issue-select-control select,.tree-toggle,.item-table tr){transition:none}
 }
 .document-workspace .management-body{overflow:auto}
 .document-workspace :is(.management-list,.management-detail,.document-sidebar){scrollbar-width:none;scrollbar-gutter:auto}
