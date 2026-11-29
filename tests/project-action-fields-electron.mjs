@@ -57,8 +57,8 @@ test('project fields retain invalid input and attach errors to the affected fiel
   })`), [[36, '8px'], [36, '8px'], [36, '8px']]);
   await f.screenshot('project-field-error.png');
 
-  const destination = projectDirectory(f.fixture, 'created-project');
-  const selected = destination + sep + '.';
+  const destination = projectDirectory(f.fixture, 'created-projÉct');
+  const selected = (sep === '\\' ? destination.toLowerCase() : destination) + sep + sep + '.';
   f.rejectNext(command=>command.type==='create_project', "EACCES: permission denied, mkdir '" + destination + '-other' + sep + ".mixcat'");
   await f.fill(directory, selected);
   await press(f, 'Enter', 13);

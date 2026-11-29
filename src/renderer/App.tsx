@@ -24,9 +24,9 @@ function isProjectDirectoryPermissionError(message: string, directory: string) {
   const deniedPaths = /\b(?:EACCES|EPERM):[^\r\n]*?'([^\r\n]+)'/.exec(message)?.[1];
   if (!deniedPaths) return false;
   function pathKey(path: string) {
-    const escaped = path.replaceAll('\\', '/').replace(/^\/\/\?\//, '').replace(/[%?#]/g, encodeURIComponent);
+    const escaped = path.replaceAll('\\', '/').replace(/^\/\/\?\//, '').replace(/(?<=.)\/+/g, '/').replace(/[%?#]/g, encodeURIComponent);
     const url = new URL(/^[a-z]:\//i.test(escaped) ? 'file:///' + escaped : escaped, window.location.href);
-    const normalized = url.pathname.replace(/\/+$/, '');
+    const normalized = decodeURIComponent(url.pathname).replace(/\/+$/, '');
     return /^\/[a-z]:/i.test(normalized) ? normalized.toLowerCase() : normalized;
   }
   try {
