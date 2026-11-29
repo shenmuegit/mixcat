@@ -10,6 +10,7 @@
 }
 
 .session-pane .session-node-title {
+  position: relative;
   justify-content: flex-start;
   margin-top: 0;
   gap: 8px;
@@ -28,6 +29,40 @@
 
 .session-node-status { flex: none; }
 .session-node-title .icon-button { flex: none; width: 32px; height: 32px; margin-inline-start: auto; }
+.session-node-title > .node-avatar { align-self: flex-start; }
+.session-pane .session-node-title .session-node-status > .node-status-dot {
+  position: absolute;
+  inset-inline-start: 23px;
+  inset-block-start: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--theme-surface);
+}
+.session-node-title .node-status-dot::before { transition: background-color 120ms ease-out; }
+.session-node-title .node-status-dot::after { transition: border-color 120ms ease-out; }
+
+.node-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: var(--theme-subtle);
+  color: var(--theme-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.node-avatar[data-accent] { background: var(--theme-accent-bg); color: var(--theme-accent); }
+.node-avatar[data-size="detail"] { width: 32px; height: 32px; font-size: 14px; }
+.node-avatar[data-shape="round"] { border-radius: 50%; }
+.node-avatar[data-shape="rounded"] { border-radius: 23%; }
+.node-avatar[data-shape="cut"] { clip-path: polygon(23% 0, 77% 0, 100% 23%, 100% 77%, 77% 100%, 23% 100%, 0 77%, 0 23%); }
+.node-source { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; }
+.node-source-label { min-width: 0; color: var(--theme-text); overflow-wrap: anywhere; }
+.node-source-id { color: var(--theme-muted); font: 12px/18px Consolas, monospace; overflow-wrap: anywhere; }
+.node-source-label .node-source-id { display: block; }
 
 .session-pane .detail-tabs {
   position: relative;
@@ -429,8 +464,10 @@ dialog.modal:has(> .review-inbox) .modal-heading .icon-button { width: 24px; hei
   background: var(--theme-surface);
 }
 
-.review-inbox-question > header { display: flex; flex-wrap: wrap; gap: 4px 8px; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
+.review-inbox-question > header,
+.review-source { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
 .review-inbox-question > header strong { color: var(--theme-accent); }
+.review-source time { overflow-wrap: anywhere; }
 .review-inbox-question .native-request { margin: 8px 0 0; padding: 0; border: 0; background: transparent; }
 .review-inbox .human-reviews { margin: 0; padding: 0; }
 
@@ -460,7 +497,7 @@ dialog.project-history-modal[open] {
 .project-timeline .chat-entry {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
-  gap: 4px 10px;
+  gap: 4px 8px;
   align-items: start;
   align-self: stretch;
   width: 100%;
@@ -488,20 +525,7 @@ dialog.project-history-modal[open] {
   pointer-events: none;
 }
 .project-timeline .chat-entry > :not(.timeline-identity) { grid-column: 2; min-width: 0; }
-.timeline-identity {
-  position: relative;
-  grid-area: 1 / 1;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  color: var(--theme-text);
-  background: var(--theme-subtle);
-  font-size: 12px;
-  font-weight: 600;
-}
-.timeline-identity[data-origin="user"] { color: var(--theme-accent); background: var(--theme-accent-bg); }
+.timeline-identity { grid-area: 1 / 1; }
 .project-timeline .feed-meta { min-height: 24px; justify-content: flex-start; flex-wrap: wrap; gap: 4px 10px; margin: 0; line-height: 18px; }
 .project-timeline .feed-meta strong { color: var(--theme-text); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .project-timeline .chat-entry .chat-bubble { padding: 0; border: 0; background: transparent; color: var(--theme-text); }
@@ -535,6 +559,7 @@ dialog.project-history-modal[open] {
 
 @media (prefers-reduced-motion: reduce) {
   .session-pane .detail-tabs::after, .review-inbox-filters::before { transition: none; }
+  .session-node-title .node-status-dot::before, .session-node-title .node-status-dot::after { transition: none; }
   .session-pane .current-activity, dialog.modal:has(> .review-inbox)[open] { animation: none; }
   .session-attachment:is([data-arriving], [data-departing]) { animation: none; }
   .session-pane .attachment-list .session-attachment[data-file] .icon-button { transition: none; }

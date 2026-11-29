@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, NativeInput, NodeView, PendingNativeRequest, ProjectSnapshot, TaskView } from '../shared/types';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
+import { NodeAvatar, NodeSource } from './NodeAvatar';
 import { NodeDetailsButton } from './NodeDetailsButton';
 import { updateScrollEdge } from './ReadingFeedback';
 import { NodeConfig, nodeConfigLockReason, nodeConfigModel, type DraftNode } from './NodeSettings';
@@ -550,6 +551,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       {runtime?.error && <p className="runtime-error" role="alert">{runtime.error}</p>}
       <div className="detail-heading">
         <div className="session-node-title">
+          {selected && <NodeAvatar name={selected.name} nodeId={selected.id} detail />}
           <h2 title={selected?.name}>{selected?.name ?? '节点详情'}</h2>
           {selected && <span className="session-node-status status-chip" data-status={selected.status}>
             <span className="node-status-dot" aria-hidden="true" />{nodeStatus}
@@ -667,8 +669,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           <div hidden={reviewFilter === 'reviews'}>
             {questions.map(request => <div className="review-inbox-question" key={request.key}>
               <header>
+                <NodeSource nodes={historyNodes} nodeId={request.nodeId ?? undefined} fallback={request.nodeId ? '节点' : '项目会话'} />
                 <strong>待回答</strong>
-                <span>{historyNodes.find(node => node.id === request.nodeId)?.name ?? '项目会话'}</span>
                 <span>原生请求未提供时间</span>
               </header>
               {renderNativeRequest(request)}

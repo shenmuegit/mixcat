@@ -55,6 +55,12 @@ try {
   await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await poll(() => evaluate("!!document.querySelector('dialog[open]')"));
   assert.match(await evaluate("document.querySelector('dialog').getAttribute('aria-label')"), /产品经理 · 待人工核对 1/);
+  assert.deepEqual(await evaluate(`(() => {
+    const source = document.querySelector('dialog .review-inbox-question .node-source');
+    if (!source) return null;
+    const mark = source.querySelector('.node-avatar');
+    return { name: source.textContent.slice(mark.textContent.length), width: mark.getBoundingClientRect().width, hidden: mark.getAttribute('aria-hidden') };
+  })()`), { name: '产品经理', width: 24, hidden: 'true' });
   assert.doesNotMatch(await evaluate("document.querySelector('dialog').textContent"), /确认交付范围/);
   await click('dialog .review-inbox-filters button', '待回答');
   assert.equal(await evaluate("document.querySelector('dialog .review-inbox-filters [aria-pressed=true]').textContent"), '待回答1');
@@ -98,6 +104,10 @@ try {
   await poll(() => evaluate("document.querySelector('.detail-heading h2')?.textContent==='设计' && document.querySelector('.session-detail .native-request')?.textContent.includes('Codex 请求批准')"));
   await openReview('design');
   await poll(() => evaluate("!!document.querySelector('dialog .review-card .question-option')"));
+  assert(await evaluate(`(() => {
+    const row = document.querySelector('dialog .review-card .node-source');
+    return row?.textContent.includes('设计') && row.querySelector('.node-avatar').getBoundingClientRect().width === 24;
+  })()`));
   await evaluate("[...document.querySelectorAll('dialog .review-card button.question-option')].find(e=>e.textContent.includes('B. 界面设计稿')).focus()");
   assert(await evaluate("document.activeElement?.textContent.includes('B. 界面设计稿')"));
   await rpc('Input.dispatchKeyEvent', { type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r' });
