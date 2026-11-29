@@ -11,9 +11,9 @@
 }
 
 .project-create-dialog { --project-dialog-width: 640px; }
-.projects-page .page-heading h1,
+.project-home .page-heading h1,
 .project-create-dialog .modal-heading h2 { font-size: 24px; line-height: 32px; font-weight: 600; }
-.projects-page :is(.page-heading, .empty-workspace) > .button { font-size: 14px; line-height: 20px; font-weight: 600; }
+.project-home :is(.page-heading, .empty-workspace) > .button { font-size: 14px; line-height: 20px; font-weight: 600; }
 .project-dialog::backdrop { animation: project-backdrop-enter 160ms ease-out both; }
 
 @keyframes project-dialog-enter {

@@ -102,13 +102,13 @@ test('project fields retain invalid input and attach errors to the affected fiel
   const validName = '字段反馈验收';
   const projectCount = async () => (await f.engine.command({ type: 'snapshot' })).snapshot.projects.length;
   await f.click('.icon-rail button', '项目');
-  assert.deepEqual(await f.evaluate(`[...document.querySelectorAll('.projects-page .page-heading > button,.projects-page .empty-workspace > button')].map(button => {
+  assert.deepEqual(await f.evaluate(`[...document.querySelectorAll('.project-home .page-heading > button,.project-home .empty-workspace > button')].map(button => {
     const style = getComputedStyle(button);
     return [style.fontSize, style.lineHeight, style.fontWeight];
   })`), [['14px','20px','600'], ['14px','20px','600']]);
   await f.click('.projects-page button', '新建项目');
   await f.poll(() => f.evaluate('!!document.querySelector(".project-create-dialog[open]")'));
-  assert.deepEqual(await f.evaluate(`['.projects-page h1','.project-create-dialog h2','.project-create-form .button.primary'].map(selector => {
+  assert.deepEqual(await f.evaluate(`['.project-home h1','.project-create-dialog h2','.project-create-form .button.primary'].map(selector => {
     const style = getComputedStyle(document.querySelector(selector));
     return [style.fontSize, style.lineHeight, style.fontWeight];
   })`), [['24px','32px','600'], ['24px','32px','600'], ['14px','20px','600']]);
