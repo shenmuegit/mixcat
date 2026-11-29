@@ -55,6 +55,8 @@
 
 [Issue #342](https://github.com/shenmuegit/mixcat/issues/342) 补齐 035、040。创建、发送与确认重置共用 36 px、8 px 圆角和 120 ms 颜色反馈。项目名称、目录及节点名称的校验在对应输入下方显示。
 
+[Issue #344](https://github.com/shenmuegit/mixcat/issues/344) 补齐 013、018 的正式选择入口。模型与思考强度在可用空间内并排，技能和插件结果默认收起，可从搜索框和箭头展开。下拉、文档树和路径使用各自的箭头。
+
 <a name="foundations"></a>
 
 ## 可视基础（6 项）

@@ -101,6 +101,12 @@ test('project history and document references preserve the original targets', as
 
   await rpc('Emulation.clearDeviceMetricsOverride');
   await choose('文档'); await click('.document-file', '校对笔记');
+  const treeArrow = '.document-tree-chevron svg';
+  const arrowStyle = () => evaluate(`(() => { const arrow=document.querySelector(${JSON.stringify(treeArrow)});return [arrow.getAttribute('width'), getComputedStyle(arrow).transitionDuration]; })()`);
+  assert.deepEqual(await arrowStyle(), ['16', '0s']);
+  await rpc('Emulation.setEmulatedMedia', { features: [] });
+  assert.deepEqual(await arrowStyle(), ['16', '0.12s']);
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   const reference = '.document-sidebar .item-links .link-action';
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(reference)})?.textContent.includes(${JSON.stringify(itemNumber(targetDocument))})`));
   await evaluate(`document.querySelector('.document-sidebar nav button').focus()`); await key('Enter', 13);
@@ -112,6 +118,7 @@ test('project history and document references preserve the original targets', as
   await key('Enter', 13);
   const selectedDocument = `[data-document-path="${targetDocument.path}"] [aria-current=page]`;
   await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && document.querySelector('.document-reading')?.innerText.includes('第二份说明')`));
+  assert.deepEqual(await evaluate("(() => { const arrow=document.querySelector('.item-path > svg');return [arrow.getAttribute('width'),arrow.getAttribute('stroke-width'),getComputedStyle(arrow).transitionDuration]; })()"), ['12', '1.5', '0s']);
   await click('.document-file', '校对笔记');
   await click('.document-sidebar .item-links .link-action', '查看引用记录');
   await poll(() => evaluate(`/找不到|读取文档失败/.test(document.querySelector('.management-detail [role=alert]')?.textContent ?? '') && !document.querySelector('.document-reading')`));

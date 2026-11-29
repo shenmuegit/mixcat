@@ -150,7 +150,8 @@ async function run() {
   await fill('.node-config > label > input', '自动保存节点');
   await choose('.node-config select[aria-label="模型"]', 'model-b');
   await choose('.node-config select[aria-label="思考强度"]', 'low');
-  await click('.node-config .tool-choice', 'Fixture skill'); await click('.node-config .tool-choice', 'Fixture plugin');
+  await click('.node-config input[aria-label="搜索技能"]'); await click('.node-config .tool-choice', 'Fixture skill');
+  await click('.node-config input[aria-label="搜索插件"]'); await click('.node-config .tool-choice', 'Fixture plugin');
   await click('.node-config input[aria-label="get_project_context"]');
   await poll(async () => { const n = await readNode('plan'); return n.name === '自动保存节点' && n.model === 'model-b' && n.reasoningEffort === 'low' && n.skills?.length === 1 && n.plugins?.length === 1 && n.tools.includes('get_project_context') !== originalTools.includes('get_project_context'); });
   await clean(); const beforeSearch = writes;

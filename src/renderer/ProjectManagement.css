@@ -48,7 +48,7 @@
   display:grid;place-items:center;flex:0 0 16px;width:16px;height:18px;
   padding:0;border:0;background:transparent;color:var(--theme-muted);cursor:inherit;
 }
-.document-tree-chevron svg{transition:transform 140ms ease}
+.document-tree-chevron svg{transition:transform 120ms ease}
 .document-folder[aria-expanded="true"] .document-tree-chevron svg{transform:rotate(90deg)}
 .document-folder-name,.document-file-title,.document-file-label small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .document-file-label{display:grid;gap:3px;min-width:0}

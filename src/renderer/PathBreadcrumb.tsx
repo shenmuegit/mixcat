@@ -12,7 +12,7 @@ export function PathBreadcrumb({ label, root, ancestors, current }: {
   const [fold, setFold] = useState(false);
   const earlier = fold ? ancestors.slice(0, -1) : [];
   const visible = fold ? ancestors.slice(-1) : ancestors;
-  const separator = <Icon name="chevron" size={12} />;
+  const separator = <Icon name="chevron" size={12} strokeWidth={1.5} />;
   function dismiss() { if (menu.current) menu.current.open = false; summary.current?.focus({ preventScroll: true }); }
 
   useLayoutEffect(() => {
