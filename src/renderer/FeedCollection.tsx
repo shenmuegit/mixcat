@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FeedCollectionDetail, FeedCommand, FeedConversationEntry, FeedEntry, FeedRun, FeedRunResult, FeedSchedule } from '../shared/feed';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
@@ -15,6 +15,39 @@ export function scheduleLabel(schedule: FeedSchedule) { return schedule.frequenc
 export function FeedResult({ entry, collectedAt }: { entry: FeedEntry; collectedAt: string }) {
   return <article className="feed-result feed-results" aria-label="执行结果"><p className="feed-result-label">执行结果 · {feedTime(collectedAt)}</p><h3>{entry.title}</h3><ReferenceNavigation.Provider value={null}><ProjectMarkdown text={entry.body} /></ReferenceNavigation.Provider></article>;
 }
+type FeedPageState = Pick<ReturnType<typeof useFeedPage>, 'cursor' | 'loading' | 'more' | 'moreError'>;
+
+function FeedPageControl({ page, label, retryLabel }: { page: FeedPageState; label: string; retryLabel: string }) {
+  const errorId = useId();
+  if (!page.cursor) return null;
+  return <div className="feed-page-control">
+    <button type="button" className="button secondary" aria-disabled={page.loading || undefined}
+      aria-describedby={page.moreError ? errorId : undefined} onClick={() => { if (!page.loading) page.more(); }}>
+      {page.loading ? '正在加载…' : page.moreError ? retryLabel : label}
+    </button>
+    {page.loading && <span className="visually-hidden" role="status">正在加载…</span>}
+    {page.moreError && <p id={errorId} className="inline-error" role="alert">{page.moreError}</p>}
+  </div>;
+}
+
+type FeedRecordOffset = { id: string; offset: number };
+type FeedHistoryAnchor = FeedRecordOffset & {
+  tool?: FeedRecordOffset;
+  standaloneTool?: { rawOpen: boolean; outputTop: number; rawTop: number };
+};
+const transcriptRecords = '.feed-transcript > [data-feed-item]';
+function visibleFeedRecord(viewport: HTMLElement, selector: string) {
+  const bounds = viewport.getBoundingClientRect();
+  for (const row of viewport.querySelectorAll<HTMLElement>(selector)) {
+    const box = row.getBoundingClientRect();
+    if (box.bottom > bounds.top && box.top < bounds.bottom) return { row, id: row.dataset.feedItem!, offset: box.top - bounds.top };
+  }
+  return null;
+}
+function restoreRecordOffset(viewport: HTMLElement, row: HTMLElement, offset: number) {
+  viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
+}
+
 function FeedResultDrawer({ id, page, execute, revision, error, active, overlay, onRetry, onClose }: { id: string; page: ReturnType<typeof useFeedPage<FeedRunResult>>; execute: FeedExecute; revision: string; error: string; active: boolean; overlay: boolean; onRetry(): void; onClose(): void }) {
   const results = page.items;
   const [selected, select] = useState<FeedRunResult | undefined>(results[0]);
@@ -63,7 +96,8 @@ function FeedResultDrawer({ id, page, execute, revision, error, active, overlay,
     {error && <p className="inline-error" role="alert">{error}<button className="text-button" onClick={onRetry}>重试读取列表</button></p>}
     <nav className="feed-result-list scroll-edge" aria-label="已保存成果" tabIndex={0} onScroll={updateScrollEdge}>
       {!error && !results.length && !selected && !page.loaded && <ReadingPlaceholder label="正在读取结果…" list />}
-      {results.filter(result => !missing.current.has(result.entryId)).map(result => <button type="button" key={result.discoveryId} data-result-id={result.entryId} aria-pressed={selected?.discoveryId === result.discoveryId} onClick={() => select(result)}><span title={result.title}>{result.title}</span><time dateTime={result.collectedAt}>{feedTime(result.collectedAt)}</time></button>)}{page.cursor && <button type="button" className="text-button" disabled={page.loading} onClick={page.more}>加载更多结果</button>}
+      {results.filter(result => !missing.current.has(result.entryId)).map(result => <button type="button" key={result.discoveryId} data-result-id={result.entryId} aria-pressed={selected?.discoveryId === result.discoveryId} onClick={() => select(result)}><span title={result.title}>{result.title}</span><time dateTime={result.collectedAt}>{feedTime(result.collectedAt)}</time></button>)}
+      <FeedPageControl page={page} label="加载更多结果" retryLabel="重试加载更多结果" />
     </nav>
     {!error && !results.length && !selected && page.loaded && <p className="muted" role="status">暂无已保存的执行结果</p>}
     <div className="feed-result-drawer-content" aria-label="结果正文" tabIndex={0}>
@@ -102,11 +136,11 @@ export function FeedMessage({ item, run }: { item: FeedConversationEntry; run?: 
       : <ProjectMarkdown text={item.text} />}
   </article>;
 }
-function FeedActivityGroup({ items, run }: { items: FeedConversationEntry[]; run?: FeedRun }) {
+function FeedActivityGroup({ items, run, recordId }: { items: FeedConversationEntry[]; run?: FeedRun; recordId: string }) {
   const failed = items.filter(item => toolSummary(item).failed).length, pending = items.filter(item => !item.completed).length;
   const kinds = [...new Set(items.map(item => { const raw = item.rawItem as Record<string, any>; return raw.type === 'commandExecution' ? '运行命令' : raw.type === 'fileChange' ? '编辑文件' : raw.type === 'webSearch' ? '搜索' : raw.type === 'mcpToolCall' ? `${raw.server ?? 'MCP'} 集成` : '调用工具'; }))];
   const label = `${items.length} 项工具操作 · ${kinds.join('、')}${pending ? ` · ${pending} 项${feedRunActive(run) ? '正在执行' : '尚未完成'}` : ''}${failed ? ` · ${failed} 项失败` : ''}`;
-  return <details className="feed-activity-group"><summary><Icon name="nodes" size={16} /><span className="feed-activity-label" title={label}>{label}</span><Icon name="chevron" size={12} /></summary><div className="feed-activity-list" role="region" aria-label="工具操作明细" tabIndex={0}>{items.map(item => <FeedMessage key={item.id} item={item} run={run} />)}</div></details>;
+  return <details className="feed-activity-group" data-feed-item={recordId}><summary><Icon name="nodes" size={16} /><span className="feed-activity-label" title={label}>{label}</span><Icon name="chevron" size={12} /></summary><div className="feed-activity-list" role="region" aria-label="工具操作明细" tabIndex={0}>{items.map(item => <FeedMessage key={item.id} item={item} run={run} />)}</div></details>;
 }
 const emptyMessage = { text: '', model: undefined as string | null | undefined, reasoningEffort: undefined as string | null | undefined };
 export function FeedCollection({ detail, execute, onBack, onError, memory, notionDirectory, revision = 0, disabled = false, active = true, onRefresh }: { detail: FeedCollectionDetail; execute: FeedExecute; onBack(): void; onError(message: string): void; memory?: FeedFormMemory; notionDirectory: FeedNotionDirectory; revision?: number | string; disabled?: boolean; active?: boolean; onRefresh?(): void }) {
@@ -122,6 +156,8 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     requestAnimationFrame(() => resultsTrigger.current?.focus({ preventScroll: true }));
   }
   const viewport = useRef<HTMLDivElement>(null), following = useRef(true);
+  const historyAnchor = useRef<FeedHistoryAnchor | null>(null);
+  const previousGroupKeys = useRef(new Set<string>());
   const heading = useRef<HTMLHeadingElement>(null), alive = useRef(true), activeRef = useRef(active); activeRef.current = active;
   useLayoutEffect(() => { heading.current?.focus(); return () => { alive.current = false; }; }, []);
   useLayoutEffect(() => {
@@ -135,8 +171,31 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   function fail(message: string) { if (alive.current) { setError(message); if (activeRef.current) onError(message); } }
   function refreshed() { setError(''); setRefresh(n => n + 1); onRefresh?.(); }
   const version = `${revision}:${refresh}`;
-  const history = useFeedPage<FeedConversationEntry>({ type: 'read_feed_history', collectionId: c.id }, 'history', execute, version, fail);
-  const results = useFeedPage<FeedRunResult>({ type: 'list_feed_results', collectionId: c.id }, 'results', execute, version, fail);
+  function rememberVisibleRecord() {
+    const scroll = viewport.current;
+    if (!scroll || !scroll.clientHeight) return;
+    const record = visibleFeedRecord(scroll, transcriptRecords);
+    if (!record) return;
+    const { row, id, offset } = record;
+    const tools = row instanceof HTMLDetailsElement && row.open ? row.querySelector<HTMLElement>('.feed-activity-list') : null;
+    const tool = tools && visibleFeedRecord(tools, ':scope > [data-feed-item]');
+    const standalone = row.classList.contains('feed-activity') && row.querySelector('.native-tool[open]');
+    const raw = standalone ? standalone.querySelector('.feed-activity-record[open]') : null;
+    historyAnchor.current = {
+      id, offset,
+      tool: tool ? { id: tool.id, offset: tool.offset } : undefined,
+      standaloneTool: standalone ? {
+        rawOpen: !!raw,
+        outputTop: standalone.querySelector('.native-output')?.scrollTop ?? 0,
+        rawTop: raw?.querySelector('.native-output')?.scrollTop ?? 0,
+      } : undefined,
+    };
+    following.current = false;
+  }
+  const history = useFeedPage<FeedConversationEntry>({ type: 'read_feed_history', collectionId: c.id }, 'history', execute, version, fail, {
+    localMoreError: true, beforeMoreCommit: rememberVisibleRecord,
+  });
+  const results = useFeedPage<FeedRunResult>({ type: 'list_feed_results', collectionId: c.id }, 'results', execute, version, fail, { localMoreError: true });
   const runs = useFeedPage<FeedRun>({ type: 'list_feed_runs', collectionId: c.id }, 'runs', execute, version, fail);
   useEffect(() => {
     if (!error && runs.cursor && !runs.loading && history.items.some(item => item.id.startsWith('input:') && item.runId && !runs.items.some(run => run.id === item.runId))) runs.more();
@@ -181,7 +240,43 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     if (entry.item && previous && feedTool(entry.item) && feedTool(previous) && entry.item.runId && entry.item.runId === previous.runId && entry.item.turnId === previous.turnId) groups.at(-1)!.push(entry);
     else groups.push([entry]);
   }
-  useLayoutEffect(() => { if (following.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight; }, [history.items, results.items, entries, detail.requests]);
+  // The same tool group can gain entries at either end without losing its open details.
+  const groupKeys = groups.map(group => (group.length > 1 ? group.find(entry => previousGroupKeys.current.has(entry.id)) : undefined)?.id ?? group[0].id);
+  useLayoutEffect(() => {
+    previousGroupKeys.current = new Set(groupKeys.filter((_key, index) => groups[index].length > 1));
+  });
+  useLayoutEffect(() => {
+    const scroll = viewport.current;
+    if (!scroll) return;
+    const anchor = historyAnchor.current;
+    historyAnchor.current = null;
+    if (anchor) {
+      const record = scroll.querySelector<HTMLElement>(`[data-feed-item="${CSS.escape(anchor.id)}"]`);
+      const row = record?.closest<HTMLElement>(transcriptRecords);
+      if (!record || !row) return;
+      if (row instanceof HTMLDetailsElement && (anchor.tool || row !== record)) {
+        row.open = true;
+        // A formerly separate record remounts inside the joined group.
+        if (row !== record && anchor.standaloneTool) {
+          const detail = record.querySelector<HTMLDetailsElement>('.native-tool');
+          if (detail) {
+            detail.open = true;
+            const raw = detail.querySelector<HTMLDetailsElement>('.feed-activity-record');
+            if (raw) raw.open = anchor.standaloneTool.rawOpen;
+            const output = detail.querySelector('.native-output');
+            if (output) output.scrollTop = anchor.standaloneTool.outputTop;
+            const rawOutput = raw?.querySelector('.native-output');
+            if (rawOutput) rawOutput.scrollTop = anchor.standaloneTool.rawTop;
+          }
+        }
+        const tools = row.querySelector<HTMLElement>('.feed-activity-list');
+        const tool = anchor.tool ? tools?.querySelector<HTMLElement>(`[data-feed-item="${CSS.escape(anchor.tool.id)}"]`) : record;
+        // Move a deeply scrolled standalone record into the inner viewport before aligning the transcript.
+        if (tools && tool) restoreRecordOffset(tools, tool, anchor.tool?.offset ?? Math.min(anchor.offset, 0));
+      }
+      restoreRecordOffset(scroll, record, anchor.offset);
+    } else if (following.current) scroll.scrollTop = scroll.scrollHeight;
+  }, [history.items, results.items, entries, detail.requests]);
   return <section className="feed-collection" aria-label="采集详情">
     <header><button className="text-button feed-back" onClick={onBack}><Icon name="back" size={16} />返回信息流</button><h2 ref={heading} tabIndex={-1}>{c.name}</h2><details className="feed-plan" aria-label="采集目标与计划"><summary>目标与计划<span>{scheduleLabel(c.schedule)}</span></summary><p>{c.instruction || '待沟通目标'}</p><p className="muted">{c.nextDueAt && `下次 ${feedTime(c.nextDueAt, c.schedule.frequency === 'manual' ? undefined : c.schedule.timeZone)}`}</p>{c.directory && <p className="muted">工作目录：{c.directory}</p>}</details><button ref={notionTrigger} type="button" className="button secondary compact feed-notion-trigger" disabled={disabled} onClick={() => setNotionOpen(true)}>Notion</button><button ref={resultsTrigger} type="button" className="button secondary compact feed-results-trigger" disabled={disabled} aria-expanded={resultsOpen} aria-controls={`feed-results-${c.id}`} onClick={() => resultsOpen ? closeResults() : setResultsOpen(true)}>执行结果</button></header>
     {(c.notion || notionOpen) && <FeedNotion open={notionOpen} collection={c} execute={execute} revision={JSON.stringify(c.notion)} login={detail.notionLogin} disabled={blocked || notionBusy} executing={notionBusy} cache={notionDirectory} onSaved={refreshed} onClose={() => { setNotionOpen(false); requestAnimationFrame(() => notionTrigger.current?.focus({ preventScroll: true })); }} />}
@@ -189,6 +284,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     <section className="feed-conversation" aria-label="与 Codex 对话">
       <div className="feed-conversation-history" ref={viewport} onScroll={event => { const e = event.currentTarget; following.current = e.scrollHeight - e.scrollTop - e.clientHeight < 48; }}>
       <div className="feed-transcript">
+    <FeedPageControl page={history} label="加载更早对话" retryLabel="重试加载更早对话" />
     {detail.activeRun && <p role="status">{feedRunLabel(detail.activeRun)}</p>}
     {queued.some(run => run.status === 'waiting_account') && <p role="status">正在重新连接 Codex；已排队输入会保留。</p>}
     {detail.runtime?.error && <p className="inline-error" role="status">{detail.runtime.error}</p>}
@@ -204,12 +300,11 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     {queued.map(run => <div className="feed-queued" key={run.id}><span>{feedRunLabel(run)}：{run.inputSnapshot.text || '定时采集'}{run.error && <small role="status">{run.error}</small>}</span>{run.trigger === 'message' && detail.activeRun?.status === 'running' && !c.queueHeld && <button className="text-button" disabled={blocked || action.busy} onClick={() => void perform({ type: 'steer_feed_run', runId: run.id, activeRunId: detail.activeRun!.id, requestId: crypto.randomUUID() })}>插队</button>}<button className="text-button" disabled={blocked || action.busy} onClick={() => void perform({ type: 'cancel_feed_run', runId: run.id, requestId: crypto.randomUUID() })}>撤回排队输入</button></div>)}
     {detail.queuedCount > queued.length && runs.cursor && <button className="text-button" disabled={runs.loading} onClick={() => void runs.more()}>更多排队输入</button>}
         {detail.requests.map(({ key, request }) => <NativeRequestCard key={key} request={{ ...request, key }} onRespond={async result => { await execute({ type: 'respond_feed_native', collectionId: c.id, requestKey: key, result }); refreshed(); }} onError={fail} onOpenUrl={url => void window.mixcat.openExternal?.(url).catch(caught => fail(String(caught)))} />)}
-        {history.cursor && <button className="button secondary" disabled={history.loading} onClick={() => void history.more()}>加载更早对话</button>}
-        {results.cursor && <button className="button secondary" disabled={results.loading} onClick={() => void results.more()}>加载更多结果</button>}
-        <ReferenceNavigation.Provider value={null}>{groups.map(group => {
+        <ReferenceNavigation.Provider value={null}>{groups.map((group, index) => {
           const { id, item, result } = group[0];
           const run = item ? runs.items.find(run => run.id === item.runId) : undefined;
-          return group.length > 1 ? <FeedActivityGroup key={id} items={group.map(entry => entry.item!)} run={run} /> : item ? <FeedMessage key={id} item={item} run={run} /> : <div key={id} data-feed-item={id}>{result && entries[result.entryId] ? <FeedResult entry={entries[result.entryId]} collectedAt={result.collectedAt} /> : <p role="status">正在读取结果…</p>}</div>;
+          const groupKey = groupKeys[index];
+          return group.length > 1 ? <FeedActivityGroup key={groupKey} recordId={groupKey} items={group.map(entry => entry.item!)} run={run} /> : item ? <FeedMessage key={id} item={item} run={run} /> : <div key={id} data-feed-item={id}>{result && entries[result.entryId] ? <FeedResult entry={entries[result.entryId]} collectedAt={result.collectedAt} /> : <p role="status">正在读取结果…</p>}</div>;
         })}</ReferenceNavigation.Provider>
         {!transcript.length && <p className="muted">和 Codex 沟通你想持续关注的内容。</p>}
         </div>

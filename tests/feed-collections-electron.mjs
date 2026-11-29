@@ -67,16 +67,173 @@ test('result and conversation page depth survive an unrelated saved entry update
     saveResult(f, a, `结果 ${i}`, `完整正文 ${i}`);
   } }); f.engine.feed.changed(); await openCollection(f, '分页采集');
   await f.poll(() => f.evaluate('document.querySelectorAll(".feed-result").length===50'));
-  const held = f.hold(c => c.type === 'list_feed_results' && !!c.cursor); await f.click('.feed-conversation-history button', '加载更多结果'); await held.arrived;
+  await f.click('.feed-results-trigger');
+  const held = f.hold(c => c.type === 'list_feed_results' && !!c.cursor); await f.click('.feed-result-list button', '加载更多结果'); await held.arrived;
   const refreshed = f.hold(c => c.type === 'list_feed_results' && !c.cursor);
   await f.engine.command({ type: 'update_feed_entry', mutation: { operation: 'createText', input: { title: 'Standalone', body: 'Unrelated durable update', coverage: 'full' }, requestId: 'page-push' } });
   await refreshed.arrived; refreshed.release(); held.release();
-  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-result").length===65'));
+  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-transcript .feed-result").length===65'));
+  await f.click('[aria-label="关闭执行结果"]');
   await f.click('.feed-conversation button', '加载更早对话'); await f.poll(() => f.evaluate('document.querySelectorAll(".feed-message").length===66'));
   await f.fill('[aria-label="继续沟通目标"]', '保留分页');
   assert.equal(await f.evaluate('document.querySelectorAll(".feed-result").length'), 65);
   assert.equal(await f.evaluate('document.querySelectorAll(".feed-message").length'), 66);
 });
+
+test('collection paging keeps errors at the original control and anchors earlier messages', async t => {
+  const pageReads = [];
+  const f = await openFeedFixture(t, {
+    onCommand(command) { pageReads.push({ type: command.type, cursor: command.cursor }); },
+  });
+  const admission = await createCollection(f, '采集分页验收');
+  await f.engine.command({ type: 'stop_feed_run', runId: admission.runId, requestId: 'hold-collection-paging' });
+  await f.engine.command({ type: 'continue_feed_queue', collectionId: admission.collectionId, requestId: 'resume-collection-paging' });
+  const collections = f.engine.feed.collections;
+  f.engine.feed.service.store.transaction(() => {
+    for (let index = 0; index < 105; index++) {
+      const activityTurn = index >= 40 && index <= 70 ? 'paging-turn' : index <= 5 ? 'single-tool-turn' : null;
+      collections.historySave({
+        id: `page-message-${index}`, seq: 0, collectionId: admission.collectionId, runId: admission.runId,
+        threadId: null, turnId: activityTurn, itemId: null, source: 'assistant',
+        ...(activityTurn ? { rawItem: {
+          type: 'commandExecution', command: `整理来源 ${index}`, status: 'completed',
+          ...(activityTurn === 'single-tool-turn' ? { entries: Array.from({ length: 32 }, (_, row) => `原始记录 ${row}`) } : {}),
+        } } : {}),
+        text: activityTurn === 'single-tool-turn' ? `来源 ${index} 的详细记录\n`.repeat(32) : `已保存的采集对话 ${index}`,
+        createdAt: new Date(1793260800000 + index).toISOString(), completed: true, revision: 1,
+      });
+      saveResult(f, admission, `已保存的采集成果 ${index}`, `第 ${index} 条成果的完整正文`);
+    }
+  });
+  f.engine.feed.changed();
+  await openCollection(f, '采集分页验收');
+  const history = '.feed-transcript > .feed-page-control:first-child button';
+  const results = '.feed-result-list > .feed-page-control:last-child button';
+  const pageButton = selector => JSON.stringify(selector);
+  const enter = async () => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await f.rpc('Input.dispatchKeyEvent', {
+        type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}),
+      });
+    }
+  };
+  const focus = async selector => assert(await f.evaluate(`(() => {
+    const button = document.querySelector(${pageButton(selector)});
+    button.focus({ preventScroll: true });
+    return button === document.activeElement;
+  })()`), `could not focus ${selector}`);
+  const firstOnScreen = () => f.evaluate(`(() => {
+    const viewport = document.querySelector('.feed-conversation-history').getBoundingClientRect();
+    const first = [...document.querySelectorAll('.feed-transcript > [data-feed-item]')]
+      .find(row => {const box = row.getBoundingClientRect(); return box.bottom > viewport.top && box.top < viewport.bottom;});
+    return first && { id: first.dataset.feedItem, offset: first.getBoundingClientRect().top - viewport.top };
+  })()`);
+  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-message").length === 50'));
+  assert(await f.evaluate(`!!document.querySelector(${pageButton(history)})`), 'history paging belongs at the top');
+  assert.equal(await f.evaluate('document.querySelector(".feed-transcript").innerText.includes("加载更多结果")'), false);
+  await f.evaluate('document.documentElement.dataset.theme = "dark"; document.querySelector(".feed-conversation-history").scrollTop = 0');
+  await f.evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+    const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition);
+    Promise.allSettled(transitions.map(transition => transition.finished)).then(resolve);
+  }))`);
+  await f.screenshot('paging-history.png');
+  await f.evaluate('document.querySelector(".feed-conversation-history").scrollTop = 175');
+  await f.poll(() => f.evaluate('document.querySelector(".feed-conversation-history").scrollTop === 175'));
+  async function failOnce(selector, commandType, reason) {
+    const match = command => command.type === commandType && !!command.cursor;
+    const gate = f.hold(match, { before: true });
+    f.rejectNext(match, reason);
+    const index = pageReads.length;
+    await focus(selector); await enter();
+    await gate.arrived.catch(error => { throw new Error(`${commandType} did not read the next page`, { cause: error }); });
+    await f.poll(() => f.evaluate(`document.activeElement === document.querySelector(${pageButton(selector)}) &&
+      document.activeElement.textContent === "正在加载…" && document.activeElement.getAttribute("aria-disabled") === "true"`));
+    await enter();
+    const cursorReads = pageReads.slice(index).filter(read => read.type === commandType && read.cursor);
+    assert.equal(cursorReads.length, 1);
+    gate.release();
+    await f.poll(() => f.evaluate(`document.activeElement === document.querySelector(${pageButton(selector)}) &&
+      document.activeElement.parentElement.querySelector('[role="alert"]')?.textContent.includes(${JSON.stringify(reason)})`));
+    return cursorReads[0].cursor;
+  }
+  const failedHistoryCursor = await failOnce(history, 'read_feed_history', '更早的对话暂时不可读取');
+  assert.equal(await f.evaluate('document.querySelectorAll(".feed-message").length'), 50);
+  await f.evaluate(`(() => {
+    const scroll = document.querySelector('.feed-conversation-history');
+    const group = scroll.querySelector('.feed-activity-group');
+    group.open = true;
+    const list = group.querySelector('.feed-activity-list');
+    list.querySelector('.native-tool').open = true;
+    list.scrollTop = 24;
+    scroll.scrollTop += group.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 40;
+  })()`);
+  const toolViewport = () => f.evaluate(`(() => {
+    const list = document.querySelector('.feed-activity-group[open] .feed-activity-list');
+    if (!list) return null;
+    const bounds = list.getBoundingClientRect();
+    const row = [...list.children].find(child => child.getBoundingClientRect().bottom > bounds.top);
+    return { id: row.dataset.feedItem, offset: row.getBoundingClientRect().top - bounds.top, open: row.querySelector('.native-tool').open };
+  })()`);
+  const toolBefore = await toolViewport();
+  assert(toolBefore?.open, 'the first visible tool is expanded before prepending');
+  const anchor = await firstOnScreen();
+  assert(anchor && anchor.offset < 0, 'the tool group header is above the reading position');
+  const retryHistoryIndex = pageReads.length;
+  await enter();
+  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-message").length === 100'));
+  assert.deepEqual(pageReads.slice(retryHistoryIndex).filter(read => read.type === 'read_feed_history').map(read => read.cursor), [failedHistoryCursor]);
+  const toolAfter = await toolViewport();
+  assert.equal(toolAfter?.id, toolBefore.id);
+  assert(toolAfter?.open && Math.abs(toolAfter.offset - toolBefore.offset) <= 1, 'the expanded tool and its inner reading position are preserved');
+  const restored = await firstOnScreen();
+  assert.equal(restored?.id, anchor.id);
+  assert(Math.abs(restored.offset - anchor.offset) <= 1, 'the same record retains its vertical offset');
+  await f.evaluate(`(() => {
+    const scroll = document.querySelector('.feed-conversation-history');
+    const row = scroll.querySelector('.feed-transcript > [data-feed-item="page-message-5"]');
+    const detail = row.querySelector('.native-tool');
+    detail.open = true;
+    detail.querySelector('.native-output').scrollTop = 56;
+    const raw = detail.querySelector('.feed-activity-record');
+    raw.open = true;
+    raw.querySelector('.native-output').scrollTop = 32;
+    scroll.scrollTop += row.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 300;
+  })()`);
+  const standalonePosition = await firstOnScreen();
+  assert.equal(standalonePosition.id, 'page-message-5');
+  assert(standalonePosition.offset < -240);
+  await focus(history); await enter();
+  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-message").length === 106'));
+  assert(await f.evaluate(`(() => {
+    const row = document.querySelector('.feed-activity-group[open] [data-feed-item="page-message-5"]');
+    const tool = row?.querySelector('.native-tool[open]');
+    const raw = tool?.querySelector('.feed-activity-record[open]');
+    if (!raw) return false;
+    const readingWindow = document.querySelector('.feed-conversation-history').getBoundingClientRect();
+    const list = row.closest('.feed-activity-list').getBoundingClientRect();
+    const box = row.getBoundingClientRect();
+    const visibleHeight = Math.min(readingWindow.bottom, list.bottom, box.bottom) - Math.max(readingWindow.top, list.top, box.top);
+    return visibleHeight > 0 && tool.querySelector('.native-output').scrollTop === 56
+      && raw.querySelector('.native-output').scrollTop === 32;
+  })()`), 'a deeply scrolled standalone tool stays visible and keeps both expanded records');
+  assert.equal(await f.evaluate('new Set([...document.querySelectorAll(".feed-message")].map(row => row.dataset.feedItem)).size'), 106);
+
+  await f.click('.feed-results-trigger');
+  await f.poll(() => f.evaluate(`document.querySelector(${pageButton(results)})?.textContent === "加载更多结果"`));
+  const failedResultsCursor = await failOnce(results, 'list_feed_results', '更多成果暂时不可读取');
+  assert.equal(await f.evaluate('document.querySelectorAll(".feed-result-list [data-result-id]").length'), 50);
+  assert.equal(await f.evaluate('document.querySelector(".feed-result-list [role=alert]").textContent'), '更多成果暂时不可读取');
+  await f.evaluate('const list = document.querySelector(".feed-result-list"); list.scrollTop = list.scrollHeight;');
+  await f.screenshot('paging-results-retry.png');
+  const retryResultsIndex = pageReads.length;
+  await enter();
+  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-result-list [data-result-id]").length === 100'));
+  assert.deepEqual(pageReads.slice(retryResultsIndex).filter(read => read.type === 'list_feed_results').map(read => read.cursor), [failedResultsCursor]);
+  await focus(results); await enter();
+  await f.poll(() => f.evaluate('document.querySelectorAll(".feed-result-list [data-result-id]").length === 105'));
+  assert.equal(await f.evaluate('new Set([...document.querySelectorAll(".feed-result-list [data-result-id]")].map(row => row.dataset.resultId)).size'), 105);
+});
+
 test('late result body response cannot cross collection navigation', async t => {
   const f = await openFeedFixture(t), a = await createCollection(f, '结果 A'), b = await createCollection(f, '结果 B');
   const entry = saveResult(f, a, 'A 独立结果', '只能属于 A'); saveResult(f, b, 'B 独立结果', '只能属于 B'); f.engine.feed.changed();
