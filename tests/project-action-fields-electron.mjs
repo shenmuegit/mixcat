@@ -48,7 +48,8 @@ test('template radios align with their titles and fade on native keyboard select
   const metrics = () => f.evaluate(`[...document.querySelectorAll('input[name=template]')].map(radio => {
     const title = radio.closest('label').querySelector('.template-choice-heading > strong');
     const marker = radio.getBoundingClientRect(), heading = title.getBoundingClientRect();
-    return { width: marker.width, height: marker.height, centerDifference: Math.abs((marker.top + marker.bottom - heading.top - heading.bottom) / 2) };
+    const centerDifference = Math.abs((marker.top + marker.bottom - heading.top - heading.bottom) / 2);
+    return { width: marker.width, height: marker.height, centerDifference: Math.round(centerDifference * 100) / 100 };
   })`);
   const initial = await metrics();
   assert.equal(initial.length, 4);
@@ -101,8 +102,21 @@ test('project fields retain invalid input and attach errors to the affected fiel
   const validName = '字段反馈验收';
   const projectCount = async () => (await f.engine.command({ type: 'snapshot' })).snapshot.projects.length;
   await f.click('.icon-rail button', '项目');
+  assert.deepEqual(await f.evaluate(`[...document.querySelectorAll('.project-home .page-heading > button,.project-home .empty-workspace > button')].map(button => {
+    const style = getComputedStyle(button);
+    return [style.fontSize, style.lineHeight, style.fontWeight];
+  })`), [['14px','20px','600'], ['14px','20px','600']]);
   await f.click('.projects-page button', '新建项目');
   await f.poll(() => f.evaluate('!!document.querySelector(".project-create-dialog[open]")'));
+  assert.deepEqual(await f.evaluate(`['.project-home h1','.project-create-dialog h2','.project-create-form .button.primary'].map(selector => {
+    const style = getComputedStyle(document.querySelector(selector));
+    return [style.fontSize, style.lineHeight, style.fontWeight];
+  })`), [['24px','32px','600'], ['24px','32px','600'], ['14px','20px','600']]);
+  assert.equal(await f.evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('.project-create-form .input-with-button button'));
+    return style.fontSize + '/' + style.lineHeight;
+  })()`), '14px/20px');
+  assert.equal(await f.evaluate('getComputedStyle(document.querySelector(".template-choice small")).fontVariantNumeric'), 'tabular-nums');
   await f.screenshot('project-form-initial.png');
   await f.fill(directory, 'C:/mixcat-issue-342-validation');
   await f.fill(name, invalidName);

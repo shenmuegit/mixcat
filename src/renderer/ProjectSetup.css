@@ -11,6 +11,9 @@
 }
 
 .project-create-dialog { --project-dialog-width: 640px; }
+.project-home .page-heading h1,
+.project-create-dialog .modal-heading h2 { font-size: 24px; line-height: 32px; font-weight: 600; }
+.project-home :is(.page-heading, .empty-workspace) > .button { font-size: 14px; line-height: 20px; font-weight: 600; }
 .project-dialog::backdrop { animation: project-backdrop-enter 160ms ease-out both; }
 
 @keyframes project-dialog-enter {
@@ -55,6 +58,11 @@
 }
 
 .project-create-form .modal-actions { flex: none; }
+.project-create-form .modal-actions .button,
+.project-create-form .input-with-button > .button,
+.session-pane .composer-bottom .session-send { font-size: 14px; line-height: 20px; }
+.project-create-form .modal-actions .button.primary,
+.session-pane .composer-bottom .session-send { font-weight: 600; }
 .project-dialog [role=alert] { max-height: 80px; overflow: auto; overflow-wrap: anywhere; }
 .modal.template-setup-dialog { width: min(528px, calc(100vw - 48px)); }
 
@@ -251,6 +259,7 @@
 
 .template-choice small {
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .template-choices > .field-note {

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, NativeInput, NodeView, PendingNativeRequest, ProjectSnapshot, TaskView } from '../shared/types';
 import { Dialog } from './Dialog';
@@ -89,27 +89,30 @@ function AttachmentTile({ projectId, nodeId, item, label, mime, arriving, depart
   const unavailable = thumbnailFailed || !!(thumbnail && 'error' in thumbnail);
   const visual = thumbnail && 'url' in thumbnail && !thumbnailFailed
     ? <img src={thumbnail.url} alt="" onError={() => setThumbnailFailed(true)} />
-    : <Icon name={unavailable ? 'alert' : image ? 'canvas' : mime ? 'play' : 'note'} size={20} />;
+    : <Icon name={unavailable ? 'alert' : image ? 'canvas' : mime ? 'play' : 'note'} size={onPreview ? 20 : 16} />;
   const previewLabel = `预览 ${label}${unavailable ? '，缩略图不可用' : ''}`;
-  return <div className="session-attachment" data-attachment-id={departing ? undefined : registration?.artifact_id}
+  const name = <span className="session-attachment-label" title={label}>{label}</span>;
+  const removeButton = <button type="button" className="icon-button attachment-remove-button"
+    title={`移除附件 ${label}`} aria-label={`移除附件 ${label}`} onClick={event => {
+      const remove = event.currentTarget;
+      if (document.activeElement === remove) {
+        const controls = Array.from(remove.closest('.session-attachments')?.querySelectorAll<HTMLButtonElement>('.session-attachment:not([inert]) .attachment-remove-button') ?? []);
+        const index = controls.indexOf(remove);
+        const next = controls[index + 1] ?? controls[index - 1] ?? remove.form?.querySelector<HTMLElement>('.session-attach:not(:disabled)');
+        (next ?? remove.form?.querySelector('textarea'))?.focus();
+      }
+      onRemove();
+    }}><Icon name="close" size={14} /></button>;
+  return <div className="session-attachment" data-attachment-id={departing ? undefined : registration?.artifact_id} data-file={!onPreview || undefined}
     data-arriving={arriving || undefined} data-departing={departing || undefined} inert={departing} aria-hidden={departing || undefined} ref={tile}>
-    <div className="session-attachment-visual">
-      {onPreview ? <button type="button" className="session-attachment-surface attachment-preview-button" title={previewLabel}
-        data-unavailable={unavailable || undefined} aria-label={previewLabel} onClick={event => onPreview(event.currentTarget)}>{visual}</button>
-        : <span className="session-attachment-surface" aria-hidden="true">{visual}</span>}
-      <button type="button" className="icon-button attachment-remove-button" title={`移除 ${label}`}
-        aria-label={`移除 ${label}`} onClick={event => {
-          const remove = event.currentTarget;
-          if (document.activeElement === remove) {
-            const controls = Array.from(remove.closest('.attachment-list')?.querySelectorAll<HTMLButtonElement>('.session-attachment:not([inert]) .attachment-remove-button') ?? []);
-            const index = controls.indexOf(remove);
-            const next = controls[index + 1] ?? controls[index - 1] ?? remove.form?.querySelector<HTMLElement>('.session-attach:not(:disabled)');
-            (next ?? remove.form?.querySelector('textarea'))?.focus();
-          }
-          onRemove();
-        }}><Icon name="close" size={14} /></button>
-    </div>
-    <span className="session-attachment-label" title={label}>{label}</span>
+    {onPreview ? <>
+      <div className="session-attachment-visual">
+        <button type="button" className="session-attachment-surface attachment-preview-button" title={previewLabel}
+          data-unavailable={unavailable || undefined} aria-label={previewLabel} onClick={event => onPreview(event.currentTarget)}>{visual}</button>
+        {removeButton}
+      </div>
+      {name}
+    </> : <>{visual}{name}{removeButton}</>}
   </div>;
 }
 
@@ -156,6 +159,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const historyDestination = useRef<string | null>(null);
   const replacementFocus = useRef<{ nodeId: string; artifactId?: string; trigger: HTMLButtonElement } | null>(null);
   const [attaching, setAttaching] = useState(false);
+  const [attachmentErrors, setAttachmentErrors] = useState<Record<string, string | undefined>>({});
+  const attachmentErrorId = useId();
+  const attachmentError = selected && attachmentErrors[selected.id];
   const [configDrafts, setConfigDrafts] = useState<Record<string, DraftNode>>({});
   const configAutosave = useDocumentAutosave(Object.values(configDrafts).filter(draft => {
     const node = snapshot.nodes.find(node => node.id === draft.id);
@@ -434,7 +440,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       const timer = window.setTimeout(() => {
         removalTimers.current.delete(timer);
         setDepartingAttachments(current => current.filter(entry => entry !== departing));
-      }, 140);
+      }, attachmentPreviewMime(attachmentLabel(item)) ? 140 : 120);
       removalTimers.current.add(timer);
     }
     updateDraft({ attachments: draft.attachments.filter(attachment => artifactId ? attachment.mixcatAttachment?.artifact_id !== artifactId : attachment !== item) });
@@ -442,6 +448,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   async function attach(replace?: { artifactId: string; trigger: HTMLButtonElement }) {
     if (!selected || attaching) return;
     const nodeId = selected.id, request = sessionRequest.current;
+    setAttachmentErrors(current => current[nodeId] ? { ...current, [nodeId]: undefined } : current);
     setAttaching(true);
     try {
       const input = await window.mixcat.chooseAttachments(project.id, nodeId);
@@ -455,7 +462,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         return { ...current, [nodeId]: { ...previous, attachments } };
       });
     } catch (error) {
-      if (request === sessionRequest.current) onError(error instanceof Error ? error.message : String(error));
+      if (request === sessionRequest.current) {
+        const detail = error instanceof Error ? error.message : String(error);
+        const reason = detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+        setAttachmentErrors(current => ({ ...current, [nodeId]: reason || '请重新选择附件。' }));
+      }
     } finally {
       if (request === sessionRequest.current) setAttaching(false);
     }
@@ -491,6 +502,27 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }, [selected?.id, tab, visible, modalOpen]);
   const arrivingAttachments = useArrivingRecords(draft.attachments.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []), selected?.id,
     windowFocused && visible && tab === 'conversation' && !modalOpen);
+  function renderAttachments() {
+    if (!selected || !tiles.length) return null;
+    const nodeId = selected.id;
+    const media: ReactElement[] = [], files: ReactElement[] = [];
+    for (const [index, { item, departing }] of tiles.entries()) {
+      const label = attachmentLabel(item);
+      const artifactId = item.mixcatAttachment?.artifact_id;
+      const mime = attachmentPreviewMime(label) ?? undefined;
+      const preview = artifactId && mime
+        ? (trigger: HTMLButtonElement) => setAttachmentPreview({ projectId: project.id, nodeId, artifactId, label, trigger })
+        : undefined;
+      const group = preview ? media : files;
+      group.push(<AttachmentTile key={artifactId ?? index} projectId={project.id} nodeId={nodeId} item={item} label={label} mime={mime}
+        arriving={!!artifactId && arrivingAttachments.has(artifactId)} departing={departing} onPreview={preview}
+        onRemove={() => removeAttachment(item, index)} />);
+    }
+    return <div className="session-attachments" role="group" aria-label="已选附件">
+      {media.length > 0 && <div className="attachment-list">{media}</div>}
+      {files.length > 0 && <div className="attachment-list session-file-attachments">{files}</div>}
+    </div>;
+  }
   useEffect(() => { if (obscured && historyOpen) closeProjectHistory(); }, [obscured, historyOpen]);
   useEffect(() => { onObscured?.(historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview); }, [historyOpen, reviewsOpen, retry, attaching, activeAttachmentPreview, onObscured]);
   useEffect(() => {
@@ -502,8 +534,12 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     history: () => { setLocation(null); void openProjectHistory(); }, reviews: nodeId => { reviewPositions.current = {}; setReviewFilter('all'); setReviewScope({ nodeId }); }, config: () => setTab('config'), conversation: () => setTab('conversation'),
     latest: (targetId = nodeId) => { setLocation(null); setLatestConversation({ nodeId: targetId }); },
     open: path => setResourceIntent({ nodeId, path }),
-    reset: () => { sessionRequest.current++; resourceRequest.current++; loadedHistory.current.clear(); for (const [key, action] of actionStore) if ('projectId' in action.command && action.command.projectId === project.id) actionStore.delete(key); setDrafts({}); setAttaching(false); setAttachmentPreview(null); setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory(); setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation'); },
-    discard: id => { updateConfigDraft(id, null); setDrafts(current => { const next = { ...current }; delete next[id]; return next; }); }
+    reset: () => { sessionRequest.current++; resourceRequest.current++; loadedHistory.current.clear(); for (const [key, action] of actionStore) if ('projectId' in action.command && action.command.projectId === project.id) actionStore.delete(key); setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null); setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory(); setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation'); },
+    discard: id => {
+      updateConfigDraft(id, null);
+      setDrafts(current => { const next = { ...current }; delete next[id]; return next; });
+      setAttachmentErrors(current => current[id] ? { ...current, [id]: undefined } : current);
+    }
   }));
   return <div className="session-pane" onKeyDown={event => {
     if (!event.defaultPrevented && event.key === 'Escape' && !event.nativeEvent.isComposing) {
@@ -590,23 +626,15 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
               <span>已关联 Issue</span><button type="button" className="text-button" onClick={() => updateDraft({ context: undefined })}>解除工作关联</button>
             </>}
           </p>}
-          {(tiles.length > 0 || attaching) && <div className="attachment-list" role="group" aria-label="已选附件">
-            {tiles.map(({ item, departing }, index) => {
-              const label = attachmentLabel(item);
-              const artifactId = item.mixcatAttachment?.artifact_id;
-              const mime = attachmentPreviewMime(label) ?? undefined;
-              return <AttachmentTile key={artifactId ?? index} projectId={project.id} nodeId={selected.id} item={item} label={label} mime={mime}
-                arriving={!!artifactId && arrivingAttachments.has(artifactId)} departing={departing}
-                onPreview={artifactId && mime ? trigger => setAttachmentPreview({ projectId: project.id, nodeId: selected.id, artifactId, label, trigger }) : undefined}
-                onRemove={() => removeAttachment(item, index)} />;
-            })}
-            {attaching && <span className="session-attachment-pending" role="status">正在选择或导入…</span>}
-          </div>}
+          {renderAttachments()}
+          {attaching && <span className="visually-hidden" role="status">正在选择或导入附件…</span>}
+          {attachmentError && <p id={attachmentErrorId} className="inline-error session-attachment-error" role="alert">添加附件失败。{attachmentError}</p>}
           <div className="session-editor">
             <ReferenceEditor key={selected.id} submitOnEnter id="task-instruction" projectId={project.id} value={draft.text} onChange={text => updateDraft({ text })}
               execute={execute} label="节点消息" placeholder="输入消息，@ 引用项目内容" rows={3} />
             <div className="composer-bottom">
-              <button type="button" className="text-button session-attach" disabled={attaching} onClick={() => void attach()}>
+              <button type="button" className="text-button session-attach" disabled={attaching}
+                aria-describedby={attachmentError ? attachmentErrorId : undefined} onClick={() => void attach()}>
                 <Icon name="plus" size={16} />{attaching ? '添加中…' : '添加附件'}
               </button>
               <button type="submit" className="button primary session-send" disabled={busy || sendingMessage || (!draft.text.trim() && !draft.attachments.length)}>{sendingMessage ? '发送中…' : '发送'}</button>

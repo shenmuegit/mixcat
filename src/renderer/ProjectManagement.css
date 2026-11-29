@@ -115,7 +115,8 @@
 .issue-select-control > svg{position:absolute;inset-inline-end:10px;inset-block-start:11px;pointer-events:none;rotate:90deg;color:var(--theme-muted)}
 .issue-select-control > select:hover:not(:disabled){background:var(--theme-subtle)}
 .issue-select-control > select:disabled{cursor:default}
-.issue-workspace .management-actions .button{min-height:32px;padding:0 12px;border-radius:8px}
+.issue-workspace .management-actions .button{min-height:32px;padding:0 12px;border-radius:8px;font-size:14px;line-height:20px}
+.issue-workspace .management-actions .button.primary{font-weight:600}
 .issue-filter-chips,.issue-search-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
 .issue-filter-chips button{min-height:24px;max-width:min(100%,280px);background:var(--theme-accent-bg);color:var(--theme-accent);text-align:left;transition:background-color 120ms,color 120ms}
 .issue-filter-chips button:hover,.issue-filter-chips button:focus-visible{background:var(--theme-hover);color:var(--theme-text)}
@@ -140,6 +141,7 @@
 .item-title{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:2px 0;border:0;border-radius:4px;background:transparent;text-align:left;font:inherit;color:var(--theme-text)}
 .item-title strong{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-number{color:var(--theme-muted);font-size:12px;line-height:18px;flex-shrink:0;font-variant-numeric:tabular-nums}
 .issue-title-meta{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:12px;line-height:18px}
+.issue-title-updated{display:none}
 .issue-table .is-ancestor .issue-title strong{color:var(--theme-muted)}
 .todo-table button.tree-toggle{height:24px;border-radius:4px}
 .todo-table .tree-toggle[aria-expanded=true]>svg{rotate:90deg}
@@ -156,6 +158,10 @@
   .issue-table :is(th:first-child, tbody tr:not(.issue-empty-row) td:first-child){position:sticky;inset-inline-start:var(--issue-title-inset)}
   .issue-table th:first-child{z-index:3}
   .issue-table tbody tr:not(.issue-empty-row) td:first-child{z-index:1;background-color:inherit;border-inline-end:1px solid var(--theme-line)}
+  .issue-title{flex-direction:column;align-items:flex-start;gap:2px;padding-block:4px;min-width:0}
+  .issue-title strong{white-space:normal;overflow-wrap:anywhere}
+  .issue-title-meta{flex-wrap:wrap;max-width:100%;white-space:normal}
+  .issue-title-updated{display:inline}
 }
 @container issue-list (max-width:390px){
   .issue-filter-controls{grid-template-columns:minmax(0,1fr);width:100%}

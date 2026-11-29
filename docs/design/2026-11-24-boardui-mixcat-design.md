@@ -61,6 +61,8 @@
 
 [Issue #348](https://github.com/shenmuegit/mixcat/issues/348) 落实 014 的正式桌面标题栏标志与 044 的模板单选。标题栏复用 16 px 像素猫。模板圆点与标题首行对齐，选中圆心以 120 ms 淡变，减少动态时即时切换。
 
+[Issue #350](https://github.com/shenmuegit/mixcat/issues/350) 补齐 006、054 在正式页面的文字层级与附件选择。窄节点栏与 Issue 表支持长标题换行，Issue 编号和更新时间随标题阅读。普通文件折行，媒体预览使用独立横滚条。附件读取失败在对应节点输入区反馈，长错误可滚动查看。
+
 <a name="foundations"></a>
 
 ## 可视基础（6 项）

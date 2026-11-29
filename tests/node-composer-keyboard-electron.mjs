@@ -10,17 +10,29 @@ const path = name => insideProject(root, join(fixture, name));
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAA/UlEQVR42u3dMQ2AMBBA0bpACVYwgAE8saOFCQUMTATGbhjo2qYtL/kGem/pcrlw3lEdF4wAsAALsAALsAALMGABFmABFmABFmDAAqw/AQ/jpJIBBgwYMGDAgAELsACrYuD3OqoNMGDAgAED9skSYAEGDBgwYMCAAQuw+gCet725kg951qVYgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAFbALcADhgwYMACLMACDBgwYMCAAQMWYDULLBfABViABViAAQuwAAuwAAuwAAswYAEWYAFWnj7SWWGkj5frCgAAAABJRU5ErkJggg==';
 await build({ stdin: { contents: `
 import React,{useState}from'react';import{createRoot}from'react-dom/client';import{Workbench}from'./src/renderer/Workbench.tsx';import{ReferenceEditor}from'./src/renderer/ReferenceEditor.tsx';import '@xyflow/react/dist/style.css';import './src/renderer/styles.css';import './src/renderer/theme.css';import './src/renderer/WorkbenchChrome.css';import './src/renderer/SessionPane.css';import './src/renderer/WorkspaceNavigation.css';
+import './src/renderer/ProjectSetup.css';
 const node=(id,x)=>({id,name:'节点 '+id.toUpperCase(),instructions:'键盘消息',tools:[],resultSchema:{},position:{x,y:100},revision:1,threadId:null,status:'idle'});
 const initial={project:{id:'p',name:'消息快捷键',root:${JSON.stringify(fixture)},goal:'Composer keyboard',mode:'codex',status:'idle',updatedAt:''},nodes:[node('a',30),node('b',300)],tasks:[],handoffs:[],activities:[],reviewPolicy:{revision:0,checkpoints:[]},humanReviews:[],requests:[],messages:[],conversation:[]};
 const commands=[];let sendMode='success',searchMode='ready',pendingSend,pendingSearch;
 const item={id:'i',kind:'issue',number:1,title:'引用示例',status:'open',priority:'normal',ownerId:null,parentId:null,position:0,issueType:'task',path:null,archived:false,revision:1,createdAt:'',updatedAt:'',excerpt:''};
 const image={type:'localImage',path:${JSON.stringify(path('attachment.png'))}};
-let attachmentChoices=0;
+const file=(artifact_id,name)=>({type:'text',text:'附件：'+name,mixcatAttachment:{artifact_id,name,path:${JSON.stringify(path('artifacts'))}+'/'+name}});
+const fileA='内容校对参考资料与背景研究访谈纪要及原始引用清单（修订版）.md';
+const fileB='最终证据与来源索引和跨部门交接资料说明（供审阅）.txt';
+let attachmentChoices=0, fileMode;
 window.mixcat={panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},
-chooseAttachments:async()=>(++attachmentChoices===1?['removed','kept']:['replacement']).map(artifact_id=>({...image,mixcatAttachment:{artifact_id,name:'同名附件.png',path:image.path}})),
+chooseAttachments:async()=>{
+  if(fileMode==='fail')throw Error("Error invoking remote method 'mixcat:attachments': Error: 本地文件暂不可读取。");
+  if(fileMode==='long-error')throw Error('无法读取文件：D:/mixcat/'+ 'source-material-library/'.repeat(42) + 'interviews.txt');
+  if(fileMode==='cancel')return [];
+  if(fileMode==='files')return [file('document-a',fileA),file('document-b',fileB)];
+  if(fileMode==='add')return [file('document-c','补充材料.txt')];
+  if(fileMode==='media')return Array.from({length:7},(_,index)=>({...image,mixcatAttachment:{artifact_id:'media-'+index,name:'审阅图片 '+index+'.png',path:image.path}}));
+  return (++attachmentChoices===1?['removed','kept']:['replacement']).map(artifact_id=>({...image,mixcatAttachment:{artifact_id,name:'同名附件.png',path:image.path}}));
+},
 previewAttachment:async(_project,node,id,thumbnail)=>{
   if(id==='removed'&&thumbnail)throw Error('无法读取缩略图。');
-  if(node!=='a'||id==='kept'&&!thumbnail&&attachmentChoices===1&&window.fixture.missingMedia)throw Error('附件没有可读取的预览。');
+  if(node!=='a'&&!id.startsWith('media-')||id==='kept'&&!thumbnail&&attachmentChoices===1&&window.fixture.missingMedia)throw Error('附件没有可读取的预览。');
   return {mime:'image/png',url:'data:image/png;base64,${png}'};
 }};
 let missingMedia=false;
@@ -59,6 +71,14 @@ window.fixture.startReply=()=>setSnapshot(s=>({...s,nodes:s.nodes.map(node=>node
   {id:'active-reply',nodeId:'a',status:'running',threadId:'native-thread',turnId:'native-turn'},
 ]}));
 window.fixture.guides=()=>commands.filter(command=>command.type==='steer_node_message');
+window.fixture.fileMode=value=>{fileMode=value};
+window.fixture.fileName=()=>fileA;
+window.fixture.longTitle=(name,resource)=>{
+  setSnapshot(s=>({...s,nodes:s.nodes.map(node=>node.id==='b'?{...node,name}:node),conversation:[...s.conversation,
+    {id:'typography-path',seq:s.conversation.length+1,nodeId:'b',taskId:null,threadId:null,turnId:null,itemId:null,
+     direction:'output',source:{kind:'node',name},text:'文件路径： '+String.fromCharCode(96)+resource+String.fromCharCode(96),
+     content:{},createdAt:new Date().toISOString(),status:'completed'}]}));
+};
 return <><Workbench snapshot={snapshot} runtime={{mode:'codex',connected:true,authenticated:true,accountLabel:'fixture',error:null}} execute={execute} busy={busy} error={null} workRequest={workRequest} onError={message=>{throw Error(message)}}/><div style={{position:'absolute',left:20,bottom:20,width:240}}><ReferenceEditor projectId="p" id="other-editor" label="正文示例" value={other} onChange={setOther} execute={execute} rows={2}/></div></>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);`, resolveDir: root, loader: 'tsx' }, outfile: path('renderer.js'), bundle: true, format: 'iife', platform: 'browser', logLevel: 'silent' });
 writeFileSync(path('index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root" style="height:100vh;display:flex"></div><script src="renderer.js"></script>');
@@ -294,5 +314,117 @@ try {
   await poll(() => evaluate(`!document.querySelector('[data-queued-message="queued-7"]') && document.activeElement?.id==='task-instruction'`));
   assert.deepEqual(await evaluate('window.fixture.guides()'), [{ type: 'steer_node_message', projectId: 'p', nodeId: 'a', taskId: 'queued-7', activeTaskId: 'active-reply', expectedTurnId: 'native-turn' }]);
   assert(await evaluate(`document.querySelector(${JSON.stringify(queue)}).innerText.includes('等回复完成再补充第二段')`));
+
+  await click('.react-flow__node[data-id=b] h3');
+  await fill('#task-instruction', '');
+  const longName = '跨部门内容交付和原始资料核对及引用链接复审节点';
+  const resource = 'D:/mixcat/evidence/content-audit/2026-november/research-and-communications/source-reference-audit-and-publication-review.md';
+  await evaluate(`window.fixture.longTitle(${JSON.stringify(longName)}, ${JSON.stringify(resource)})`);
+  await poll(() => evaluate(`document.querySelector('.session-node-title h2').textContent === ${JSON.stringify(longName)}`));
+  assert(await evaluate(`(() => {
+    const title = document.querySelector('.session-node-title h2'), style = getComputedStyle(title);
+    const badge = title.nextElementSibling, close = badge.nextElementSibling;
+    return style.fontSize === '16px' && style.lineHeight === '24px' && title.getBoundingClientRect().height >= 48
+      && title.getBoundingClientRect().right <= badge.getBoundingClientRect().left
+      && close.getBoundingClientRect().right <= title.closest('#node-details-drawer').getBoundingClientRect().right;
+  })()`), 'a full 16/24 title wraps beside the status and the close button');
+  const pathReadback = await evaluate(`(() => {
+    const code = document.querySelector('[data-entry-id=typography-path] code');
+    const selection = window.getSelection(), range = document.createRange();
+    selection.removeAllRanges(); range.selectNodeContents(code); selection.addRange(range);
+    const text = selection.toString(); selection.removeAllRanges();
+    return { text, font: getComputedStyle(code).fontFamily };
+  })()`);
+  assert.equal(pathReadback.text, resource);
+  assert.match(pathReadback.font, /Consolas|monospace/);
+
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await evaluate(`window.dispatchEvent(new Event('focus'));
+    document.addEventListener('animationstart', event => {
+      if (event.animationName === 'session-file-enter') window.fileArrivalDuration = getComputedStyle(event.target).animationDuration;
+    })`);
+  await evaluate("window.fixture.fileMode('files')");
+  const fileIds = () => evaluate("[...document.querySelectorAll('.attachment-list [data-attachment-id]')].map(tile => tile.dataset.attachmentId)");
+  const messagesBefore = await evaluate('window.fixture.messages().length');
+  await click('.session-attach');
+  await poll(async () => (await fileIds()).length === 2);
+  await poll(() => evaluate("window.fileArrivalDuration === '0.12s'"));
+  const compactFile = '[data-attachment-id=document-a]';
+  assert(await evaluate(`(() => {
+    const files = [...document.querySelectorAll('.attachment-list [data-attachment-id]')];
+    const first = files[0], chip = first.getBoundingClientRect();
+    const label = first.querySelector('.session-attachment-label'), remove = first.querySelector('button').getBoundingClientRect();
+    return getComputedStyle(first).borderRadius === '6px' && chip.height >= 24 && chip.height <= 32
+      && first.querySelector('svg').getBoundingClientRect().width === 16 && remove.width >= 24 && remove.height >= 24
+      && label.title === window.fixture.fileName() && label.scrollWidth > label.clientWidth
+      && files[1].getBoundingClientRect().top > chip.top;
+  })()`), 'ordinary file chips wrap and retain an accessible full name in a 320px drawer');
+
+  await evaluate("window.fixture.fileMode('fail')");
+  await click('.session-attach');
+  await poll(() => evaluate("document.querySelector('.node-composer [role=alert]')?.textContent.includes('本地文件暂不可读取。')"));
+  assert.equal(await evaluate("document.querySelector('.node-composer [role=alert]').textContent.includes('remote method')"), false);
+  assert.deepEqual(await fileIds(), ['document-a', 'document-b']);
+  await screenshot('file-attachment-error.png');
+  await click('.react-flow__node[data-id=a] h3');
+  assert.equal(await evaluate("!!document.querySelector('.node-composer [role=alert]')"), false);
+  await click('.react-flow__node[data-id=b] h3');
+  assert(await evaluate("!!document.querySelector('.node-composer [role=alert]')"));
+  await evaluate("window.fixture.fileMode('long-error')");
+  await click('.session-attach');
+  await poll(() => evaluate("document.querySelector('.node-composer [role=alert]')?.textContent.includes('interviews.txt')"));
+  assert(await evaluate(`(() => {
+    const error = document.querySelector('.node-composer [role=alert]');
+    const panel = error.closest('#node-details-drawer');
+    return error.clientHeight <= 72 && error.scrollHeight > error.clientHeight
+      && ['.session-attach', '.session-send'].every(selector => {
+        const button = panel.querySelector(selector).getBoundingClientRect();
+        return button.bottom <= Math.min(innerHeight, panel.getBoundingClientRect().bottom);
+      });
+  })()`), 'long import errors preserve both composer actions');
+  await evaluate("window.fixture.fileMode('cancel')");
+  await click('.session-attach');
+  await poll(() => evaluate("!document.querySelector('.node-composer [role=alert]') && !document.querySelector('.session-attach').disabled"));
+  assert.deepEqual(await fileIds(), ['document-a', 'document-b']);
+  assert.equal(await evaluate('window.fixture.messages().length'), messagesBefore);
+
+  await evaluate(`(() => {
+    const chip = document.querySelector(${JSON.stringify(compactFile)});
+    chip.addEventListener('animationstart', () => {
+      if (chip.inert) window.fileRemovalDuration = getComputedStyle(chip).animationDuration;
+    });
+    chip.querySelector('button').focus();
+  })()`);
+  await enter();
+  await poll(() => evaluate("window.fileRemovalDuration === '0.12s'"));
+  assert.equal(await evaluate("document.activeElement.closest('[data-attachment-id]').dataset.attachmentId"), 'document-b');
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await evaluate("window.fixture.fileMode('add')");
+  await click('.session-attach');
+  await poll(() => evaluate("!!document.querySelector('[data-attachment-id=document-c]')"));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[data-attachment-id=document-c]')).animationName"), 'none');
+  assert.deepEqual(await fileIds(), ['document-b', 'document-c']);
+  assert.equal(await evaluate('window.fixture.messages().length'), messagesBefore);
+  await evaluate("window.fixture.fileMode('media')");
+  await click('.session-attach');
+  await poll(() => evaluate("!!document.querySelector('[data-attachment-id=media-6]')"));
+  assert(await evaluate(`(() => {
+    const first = document.querySelector('[data-attachment-id=media-0]');
+    const last = document.querySelector('[data-attachment-id=media-6]');
+    const media = first.closest('.attachment-list');
+    const files = document.querySelector('[data-attachment-id=document-b]').closest('.attachment-list');
+    return media !== files && media.getBoundingClientRect().height === 72 && media.scrollWidth > media.clientWidth
+      && first.getBoundingClientRect().top === last.getBoundingClientRect().top
+      && document.querySelector('.session-send').getBoundingClientRect().bottom <= innerHeight;
+  })()`), 'mixed attachments keep a 72px horizontal media rail and a separate file region');
+  await evaluate("document.querySelector('[data-attachment-id=media-6] .attachment-remove-button').focus()");
+  await enter();
+  await poll(() => evaluate("!document.querySelector('[data-attachment-id=media-6]')"));
+  assert.equal(await evaluate("document.activeElement.closest('[data-attachment-id]').dataset.attachmentId"), 'document-b');
+  await click('.session-send');
+  await poll(() => evaluate(`window.fixture.messages().length === ${messagesBefore + 1}`));
+  assert.deepEqual(await evaluate('window.fixture.messages().at(-1).input.map(value => value.mixcatAttachment.artifact_id)'),
+    ['document-b', 'document-c', ...Array.from({ length: 6 }, (_, index) => `media-${index}`)]);
   console.log(JSON.stringify({ fixture, readingPosition: 'passed', editorLayout: 'passed', enterSend: 'passed', ctrlNewline: 'passed', composition: 'passed', references: 'passed', limitsAndDisabled: 'passed', attachmentsAndDrafts: 'passed', otherEditors: 'passed' }));
 } finally { await driver.close(); }

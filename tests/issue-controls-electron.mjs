@@ -4,6 +4,7 @@ import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
 
 test('Issue filters and node status keep their layout, keyboard controls and original identities', async t => {
+  const longTitle = '未分配的阻塞工作：核对交接文档中的原始出处、时间范围和引用许可，补齐复审所需的证据和版本记录';
   let saved;
   const app = await openFeedFixture(t, {
     nativeFactory() { assert.fail('Opening and filtering a project must not start Codex'); },
@@ -27,13 +28,13 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
         input: { request_id: crypto.randomUUID(), ...input } });
       await update({ operation: 'create', kind: 'issue', title: '未分配的待处理工作' });
       await update({ operation: 'create', kind: 'issue', title: '已分配的待处理工作', ownerId: paused.id });
-      const { item: blocked } = (await update({ operation: 'create', kind: 'issue', title: '未分配的阻塞工作' })).projectItem;
+      const { item: blocked } = (await update({ operation: 'create', kind: 'issue', title: longTitle })).projectItem;
       await update({ operation: 'edit', id: blocked.id, expected_revision: blocked.revision, status: 'blocked' });
-      saved = { project, paused, failed, review };
+      saved = { project, paused, failed, review, blocked };
     },
   });
   const { click, evaluate, poll, rpc, screenshot } = app;
-  const { project, paused, failed, review } = saved;
+  const { project, paused, failed, review, blocked } = saved;
   const key = async (key, windowsVirtualKeyCode) => {
     for (const type of ['keyDown', 'keyUp']) {
       await rpc('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode,
@@ -72,7 +73,7 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   await select(owner, ':unassigned');
   assert.deepEqual(await rows(), ['未分配的待处理工作']);
   await select(status, '');
-  assert.deepEqual(new Set(await rows()), new Set(['未分配的待处理工作', '未分配的阻塞工作']));
+  assert.deepEqual(new Set(await rows()), new Set(['未分配的待处理工作', longTitle]));
   await select(status, 'open');
   await evaluate("document.querySelector('[aria-label=清除负责人筛选]').focus()");
   await key('Enter', 13);
@@ -86,6 +87,7 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(status)})).transitionDuration`), '0s');
   await rpc('Emulation.setEmulatedMedia', { features: [] });
+  await select(status, '');
   await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 720, deviceScaleFactor: 1.25, mobile: false });
   assert(await evaluate(`document.querySelector(${JSON.stringify(owner)}).getBoundingClientRect().right <= innerWidth`));
   await evaluate("document.querySelector('.issue-workspace .management-list').style.inlineSize='360px'");
@@ -94,6 +96,19 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
     const b=document.querySelector(${JSON.stringify(owner)}).getBoundingClientRect();
     return b.top>=a.bottom+7&&b.right<=document.querySelector('.issue-filter-bar').getBoundingClientRect().right;
   })()`));
+  assert(await evaluate(`(() => {
+    const row = document.querySelector('[data-issue-row="${blocked.id}"]');
+    const title = row.querySelector('.issue-title strong');
+    const number = row.querySelector('.issue-number');
+    const updated = row.querySelector('.issue-title-meta time');
+    const table = row.closest('.issue-table-scroll');
+    return title.textContent === ${JSON.stringify(longTitle)} && title.getBoundingClientRect().height >= 44
+      && number.getBoundingClientRect().top >= title.getBoundingClientRect().bottom
+      && updated?.dateTime === row.lastElementChild.querySelector('time').dateTime && updated.getBoundingClientRect().height > 0
+      && getComputedStyle(updated).fontVariantNumeric === 'tabular-nums'
+      && table.scrollWidth > table.clientWidth;
+  })()`), 'the narrow table wraps the full title and keeps timestamp and number alongside it');
+  await screenshot('issue-reading-narrow.png');
   await evaluate("document.querySelector('.issue-workspace .management-list').style.removeProperty('inline-size')");
   await rpc('Emulation.clearDeviceMetricsOverride');
 
