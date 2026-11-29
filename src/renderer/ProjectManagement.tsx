@@ -12,6 +12,7 @@ import { ReferenceEditor } from './ReferenceEditor';
 import { LinkAction } from './LinkAction';
 import { Icon } from './Icon';
 import { SearchField } from './SearchField';
+import { RemovableTag } from './RemovableTag';
 import { PathBreadcrumb } from './PathBreadcrumb';
 import { ReadingPlaceholder } from './ReadingFeedback';
 import { documentDeleteCleanupMessage, issueTypeOf, itemLink, itemNumber, parseItemReference, referencesIn, todoProgress, type ItemDetail, type ItemMutation, type ItemReference, type ItemSummary, type ProjectItem, type WorkContext } from '../shared/project-items';
@@ -584,9 +585,9 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
             </IssueSelect>
           </div>
           {filtering && <div className="issue-filter-chips" aria-label="已应用筛选" role="group">
-            {searching && <button type="button" className="status-chip" aria-label="清除关键词筛选" title={searchText} onClick={clearIssueSearch}><span>关键词</span><strong>{searchText}</strong><Icon name="close" size={12} /></button>}
-            {statusFilter && <button type="button" className="status-chip" aria-label="清除状态筛选" onClick={() => { setStatusFilter(''); statusFilterRef.current?.focus(); }}><span>状态</span><strong>{itemStatuses[statusFilter]}</strong><Icon name="close" size={12} /></button>}
-            {ownerFilter && <button type="button" className="status-chip" aria-label="清除负责人筛选" title={ownerLabel(ownerFilter)} onClick={() => { setOwnerFilter(''); ownerFilterRef.current?.focus(); }}><span>负责人</span><strong>{ownerLabel(ownerFilter)}</strong><Icon name="close" size={12} /></button>}
+            {searching && <RemovableTag removeLabel="清除关键词筛选" title={searchText} onRemove={clearIssueSearch}><span>关键词</span><strong>{searchText}</strong></RemovableTag>}
+            {statusFilter && <RemovableTag removeLabel="清除状态筛选" onRemove={() => { setStatusFilter(''); statusFilterRef.current?.focus(); }}><span>状态</span><strong>{itemStatuses[statusFilter]}</strong></RemovableTag>}
+            {ownerFilter && <RemovableTag removeLabel="清除负责人筛选" title={ownerLabel(ownerFilter)} onRemove={() => { setOwnerFilter(''); ownerFilterRef.current?.focus(); }}><span>负责人</span><strong>{ownerLabel(ownerFilter)}</strong></RemovableTag>}
           </div>}
         </div>}
       </div>

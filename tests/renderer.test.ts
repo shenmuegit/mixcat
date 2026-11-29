@@ -8,6 +8,7 @@ import { Workbench, relatedNodePosition, toWorkflowEdges } from '../src/renderer
 import type { NodeView, TaskView, WorkflowEdge } from '../src/shared/types.js';
 
 const node: NodeView = { id: 'source', name: 'Source', instructions: '自由职责', tools: ['handoff'], resultSchema: {}, position: { x: 0, y: 0 }, revision: 1, threadId: 'thread', status: 'running' };
+const projectLocation = { name: 'Fixture', root: 'G:/fixture' };
 test('panel addresses support local previews without rewriting explicit unsupported schemes', () => {
   assert.equal(panelAddress(' localhost:5173/settings '), 'http://localhost:5173/settings');
   assert.equal(panelAddress('127.0.0.1:3000'), 'http://127.0.0.1:3000');
@@ -63,7 +64,7 @@ test('web workflow toolbar omits the recommendation configuration action', () =>
   assert.doesNotMatch(html, /配置推荐能力/);
 });
 test('creation exposes actual name, model, skills, plugins, instructions and natural condition controls', () => {
-  const html = renderToStaticMarkup(createElement(NewNodeForm, { position: node.position, relatedName: node.name, catalog: { models: [{ id: 'model', name: 'Chosen model' }], skills: [{ path: 'G:/fixture/skill', name: 'Skill' }], plugins: [{ id: 'plugin@fixture', name: 'Plugin' }], errors: [] }, loading: false, busy: false, onReload() {}, async onSave() {} }));
+  const html = renderToStaticMarkup(createElement(NewNodeForm, { project: projectLocation, position: node.position, relatedName: node.name, catalog: { models: [{ id: 'model', name: 'Chosen model' }], skills: [{ path: 'G:/fixture/skill', name: 'Skill' }], plugins: [{ id: 'plugin@fixture', name: 'Plugin' }], errors: [] }, loading: false, busy: false, error: null, onCancel() {}, onReload() {}, async onSave() {} }));
   for (const label of ['节点名称', '职责与指令', 'Chosen model', 'Skill', 'Plugin', '关联条件', '创建关联节点']) assert(html.includes(label));
 });
 test('model choices require a concrete catalog or saved model and show discovery gaps', () => {
@@ -91,15 +92,15 @@ test('node configuration omits plan and runtime status while exposing capability
   }, onChange() {}, onReload() {} }));
   for (const text of ['GitNexus 尚未发现', 'Skills', '插件', '节点协作工具', '刷新可用能力']) assert(html.includes(text));
   assert.doesNotMatch(html, /计划 ID|节点使用的技能与插件|MCP 与 hooks 状态|browser|本轮结束|待信任|G:\/internal\/hooks.json|hash/);
-  const config = renderToStaticMarkup(createElement(NodeConfig, { node: { ...node, planId: 'mvp-001' }, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+  const config = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node: { ...node, planId: 'mvp-001' }, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
   assert.doesNotMatch(config, /计划 ID|mvp-001|MCP 与 hooks 状态/);
-  const creation = renderToStaticMarkup(createElement(NewNodeForm, { position: node.position, catalog: null, loading: false, busy: false, onReload() {}, async onSave() {} }));
+  const creation = renderToStaticMarkup(createElement(NewNodeForm, { project: projectLocation, position: node.position, catalog: null, loading: false, busy: false, error: null, onCancel() {}, onReload() {}, async onSave() {} }));
   assert.doesNotMatch(creation, /原生默认|计划 ID|节点使用的技能与插件|MCP 与 hooks 状态/);
 });
 
 test('pending and reconciliation tasks keep configuration editable and explain automatic save deferral', () => {
   for (const status of ['running', 'paused', 'queued', 'waiting_source', 'needs_reconciliation'] as const) {
-    const html = renderToStaticMarkup(createElement(NodeConfig, { node, tasks: [{ nodeId: node.id, status } as TaskView], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+    const html = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node, tasks: [{ nodeId: node.id, status } as TaskView], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
     assert.doesNotMatch(html, /<button[^>]*>保存配置/);
     assert.match(html, /后自动保存配置/);
     assert.match(html, /<input required="" maxLength="80" value="Source"/);

@@ -7,13 +7,14 @@ import { ConversationFeed, orderedConversation } from '../src/renderer/Conversat
 import type { NodeView, ConversationEntry, TaskView, CapabilityCatalog } from '../src/shared/types.js';
 
 const node: NodeView = { id: 'writer', name: 'Writer', instructions: 'Write freely', model: 'chosen', tools: ['get_project_context'], resultSchema: {}, skills: [{ name: 'Writing', path: 'G:/skills/writing' }], plugins: [{ name: 'Test', id: 'test@local' }], position: { x: 0, y: 0 }, revision: 1, threadId: null, status: 'idle' };
+const projectLocation = { name: 'Fixture', root: 'G:/fixture' };
 test('node configuration retains selected native parameters and shows independent catalog failures', () => {
   const html = renderToStaticMarkup(createElement(CapabilityFields, { node, catalog: { models: [], skills: [], plugins: [], errors: ['model/list: unavailable'] }, onChange() {} }));
   assert.match(html, /value="chosen" selected=""/);
   assert.match(html, /model\/list: unavailable/);
   assert.match(html, /Writing/); assert.match(html, /Test/);
   assert.equal((html.match(/checked=""/g) ?? []).length, 3);
-  const config = renderToStaticMarkup(createElement(NodeConfig, { node, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+  const config = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
   assert.match(config, /value="Writer"/); assert.match(config, /Write freely/);
   assert.doesNotMatch(config, /配置已保存|class="config-actions"/);
   assert.match(config, /class="visually-hidden"><span class="field-note" role="status"><\/span>/);
@@ -57,7 +58,7 @@ test('node configuration prefers its explicit model and only reuses receipts fro
   const current = { ...node, model: null, threadId: 'current' };
   const catalog = { models: [{ id: 'last-known', name: 'Known model' }], skills: [], plugins: [], errors: [] };
   function render(value: NodeView, available: typeof catalog | null = catalog, loading = false) {
-    return renderToStaticMarkup(createElement(NodeConfig, { node: value, tasks, catalog: available, loading, saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+    return renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node: value, tasks, catalog: available, loading, saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
   }
   assert.match(render(current), /<option value="last-known" selected="">Known model<\/option>/);
   assert.match(render({ ...current, model: 'chosen' }), /<option value="chosen" selected="">chosen<\/option>/);

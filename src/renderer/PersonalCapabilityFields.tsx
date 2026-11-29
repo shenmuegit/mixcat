@@ -3,6 +3,7 @@ import type { FeedCapabilities } from '../shared/feed';
 import type { CapabilityCatalog } from '../shared/types';
 import { workflowDefaultReasoningEffort } from '../shared/reasoning';
 import { Icon } from './Icon';
+import { RemovableTag } from './RemovableTag';
 import { SearchField } from './SearchField';
 
 function CapabilitySelect({ children, ...props }: ComponentProps<'select'>) {
@@ -99,9 +100,11 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
         const id = idOf(item);
         const showId = (idsByName.get(item.name)?.size ?? 0) > 1 || unavailable(id);
         const label = showId ? `${item.name}（${id}）` : item.name;
-        return <button type="button" key={id} title={`${item.name} · ${id}`} aria-label={`移除${noun} ${label}`} onClick={() => { remove(id); focusSearch(); }}>
-          <span className="capability-chip-label">{label}</span>{unavailable(id) && <span className="capability-unavailable">目录暂不可用</span>}<Icon name="close" size={12} />
-        </button>;
+        return <RemovableTag key={id} title={`${item.name} · ${id}`} removeLabel={`移除${noun} ${label}`} onRemove={() => { remove(id); search.current?.focus(); }}>
+          <span className="capability-chip-label">{item.name}</span>
+          {showId && <small className="capability-chip-source">{id}</small>}
+          {unavailable(id) && <span className="capability-unavailable">目录暂不可用</span>}
+        </RemovableTag>;
       })}
     </div>}
     <div ref={results} id={resultsId} className="capability-list" role="group" aria-label={`${noun}搜索结果`} hidden={!expanded} inert={!expanded} onKeyDown={navigateResults}>
@@ -127,7 +130,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
   </fieldset>;
 }
 
-export function PersonalCapabilityFields({ node, catalog, catalogError, loading, onChange, onReload, hideReasoningDescription }: { node: FeedCapabilities & { id: string }; catalog?: CapabilityCatalog | null; catalogError?: string; loading?: boolean; onChange(patch: Partial<FeedCapabilities>): void; onReload?(): void; hideReasoningDescription?: boolean }) {
+export function PersonalCapabilityFields({ node, catalog, catalogError, loading, onChange, onReload, hideReasoningDescription, modelSource }: { node: FeedCapabilities & { id: string }; catalog?: CapabilityCatalog | null; catalogError?: string; loading?: boolean; onChange(patch: Partial<FeedCapabilities>): void; onReload?(): void; hideReasoningDescription?: boolean; modelSource?: string }) {
   const [reasoningReset, setReasoningReset] = useState<{ nodeId: string; model: string; effort: string } | null>(null);
   const model = catalog?.models.find(model => model.id === node.model);
   const defaultEffort = workflowDefaultReasoningEffort(model);
@@ -147,7 +150,8 @@ export function PersonalCapabilityFields({ node, catalog, catalogError, loading,
         <option value="" disabled hidden>{loading ? '正在读取模型…' : '选择模型'}</option>
         {node.model && !catalog?.models.some(m => m.id === node.model) && <option value={node.model}>{node.model}</option>}
         {catalog?.models.map(model => <option key={model.id} value={model.id}>{model.name}{model.isDefault ? ' · 默认' : ''}</option>)}
-      </CapabilitySelect>{!catalog?.models.length && <span className="field-note">{loading ? '正在读取模型…' : '未获取到可用模型，请刷新重试。'}</span>}</label>
+      </CapabilitySelect>{node.model && modelSource && <span className="field-note">{modelSource}</span>}
+        {!catalog?.models.length && <span className="field-note">{loading ? '正在读取模型…' : '未获取到可用模型，请刷新重试。'}</span>}</label>
       <label>思考强度<CapabilitySelect aria-label="思考强度" value={node.reasoningEffort ?? ''} onChange={event => { setReasoningReset(null); onChange({ reasoningEffort: event.target.value || null }); }}>
         <option value="">{defaultLabel}</option>
         {node.reasoningEffort && !selectedReasoning && <option value={node.reasoningEffort}>{node.reasoningEffort} · 已保存</option>}

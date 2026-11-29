@@ -78,7 +78,7 @@ test('existing nodes expose explicit collaboration choices without granting unch
   assert.doesNotMatch(html, /节点间传递工具由条件边自动提供/);
   assert.equal((html.match(/checked=""/g) ?? []).length, 0);
   assert.match(html, /可用模型/); assert.match(html, /技能/); assert.match(html, /插件能力/);
-  const fresh = renderToStaticMarkup(createElement(NewNodeForm, { position: { x: 0, y: 0 }, catalog: null, loading: false, busy: false, onReload() {}, async onSave() {} }));
+  const fresh = renderToStaticMarkup(createElement(NewNodeForm, { project: { name: 'Fixture', root: 'G:/fixture' }, position: { x: 0, y: 0 }, catalog: null, loading: false, busy: false, error: null, onCancel() {}, onReload() {}, async onSave() {} }));
   assert.doesNotMatch(fresh, /aria-label="(?:send_message|get_delivery|read_history)"[^>]*checked/);
 });
 
@@ -133,7 +133,7 @@ test('saved capabilities with the same name identify which skill or plugin will 
   for (const [noun, name, id] of [['技能', 'lint', 'team-a/lint'], ['技能', 'lint', 'team-b/lint'], ['插件', 'review', 'review@team-a'], ['插件', 'review', 'review@team-b']]) {
     const label = `${name}（${id}）`;
     assert.ok(html.includes(`aria-label="移除${noun} ${label}"`), `Missing removal action for ${id}`);
-    assert.ok(html.includes(`<span class="capability-chip-label">${label}</span>`), `The visible button must identify ${id}`);
+    assert.ok(html.includes(`<span class="capability-chip-label">${name}</span><small class="capability-chip-source">${id}</small>`), `The visible tag must identify ${id}`);
   }
 });
 

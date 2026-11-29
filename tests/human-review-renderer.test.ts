@@ -29,7 +29,7 @@ test('node questions stay in the node without a project-wide review counter', ()
 
 test('waiting review locks config while keeping capabilities and message input accessible', () => {
   const task = { id: 'wait', nodeId: node.id, status: 'waiting_review', reviewDependencies: [{ checkpointId: 'direction', checkpointRevision: 2, reviewId: null, version: null }] } as TaskView;
-  const config = renderToStaticMarkup(createElement(NodeConfig, { node, tasks: [task], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+  const config = renderToStaticMarkup(createElement(NodeConfig, { project: snapshot.project, node, tasks: [task], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
   assert.match(config, /等待人工核对/);
   assert.doesNotMatch(config, /<button[^>]*>保存配置/);
   assert.match(config, /处理核对或取消等待任务后自动保存配置/);
