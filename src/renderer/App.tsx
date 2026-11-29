@@ -20,9 +20,26 @@ const STATUS: Record<string, string> = { idle: '待开始', running: '运行中'
 type ProjectMenuEvent = ReactMouseEvent<HTMLButtonElement> | ReactKeyboardEvent<HTMLButtonElement>;
 
 function messageOf(error: unknown) { return error instanceof Error ? error.message : String(error); }
+function isProjectDirectoryPermissionError(message: string, directory: string) {
+  const deniedPaths = /\b(?:EACCES|EPERM):[^\r\n]*?'([^\r\n]+)'/.exec(message)?.[1];
+  if (!deniedPaths) return false;
+  function pathKey(path: string) {
+    const escaped = path.replaceAll('\\', '/').replace(/^\/\/\?\//, '').replace(/[%?#]/g, encodeURIComponent);
+    const url = new URL(/^[a-z]:\//i.test(escaped) ? 'file:///' + escaped : escaped, window.location.href);
+    const normalized = url.pathname.replace(/\/+$/, '');
+    return /^\/[a-z]:/i.test(normalized) ? normalized.toLowerCase() : normalized;
+  }
+  try {
+    const root = pathKey(directory);
+    return deniedPaths.split("' -> '").some(path => {
+      const denied = pathKey(path);
+      return denied === root || denied.startsWith(root + '/');
+    });
+  } catch { return false; }
+}
 function Status({ status }: { status: string }) { return <span className={`status status-${status}`}><span className="status-dot" />{STATUS[status] ?? status}</span>; }
 function PixelCat() { return <svg className="pixel-cat" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h4v2h6V1h4v11h-2v2H3v-2H1V1Zm3 5v4h2V6H4Zm6 0v4h2V6h-2ZM6 11v2h4v-2H6Z" fill="currentColor" /></svg>; }
-function CreateProject({ execute, busy, error, onClose, onCreated, onError }: { execute: Execute; busy: boolean; error: string | null; onClose: () => void; onCreated: (reply: AppReply) => void; onError: (error: string) => void }) {
+function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute; busy: boolean; onClose: () => void; onCreated: (reply: AppReply) => void }) {
   const [name, setName] = useState('');
   const [root, setRoot] = useState('');
   const [template, setTemplate] = useState<BuiltinTemplateId>('research-analysis');
@@ -34,26 +51,41 @@ function CreateProject({ execute, busy, error, onClose, onCreated, onError }: { 
   const directoryId = useId();
   const directoryHintId = useId();
   const directoryErrorId = useId();
-  const nameHintId = useId();
-  const [submittedRoot, setSubmittedRoot] = useState<string | null>(null);
-  const pathError = error && /项目目录不可用|本地项目绝对路径|目录不能经过符号链接|ENOENT:|ENOTDIR:/.test(error) ? error : null;
-  const directoryError = submittedRoot === root ? pathError : null;
-  useEffect(() => { if (directoryError) directory.current?.focus(); }, [directoryError]);
+  const nameErrorId = useId();
+  const projectName = name.trim();
+  const nameError = projectName.includes('\0') ? '项目名称包含无效字符。'
+    : projectName.length > 100 ? '项目名称不能超过 100 个字符。' : null;
+  const [failure, setFailure] = useState<{ message: string; path?: string } | null>(null);
+  const directoryError = failure?.path === root ? failure.message : null;
+  const formError = failure?.path === undefined ? failure?.message : null;
+  useEffect(() => { if (failure?.path === root) directory.current?.focus(); }, [failure, root]);
+  const formMessage = (caught: unknown) => messageOf(caught).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+  function changeDirectory(value: string) { setRoot(value); setFailure(null); }
 
   async function chooseDirectory() {
     setChoosing(true);
-    try { const path = await window.mixcat.chooseDirectory(); if (path) setRoot(path); }
-    catch (error) { setSubmittedRoot(root); onError(messageOf(error)); }
+    try {
+      const path = await window.mixcat.chooseDirectory();
+      if (path) changeDirectory(path);
+    }
+    catch (error) { setFailure({ message: formMessage(error), path: root }); }
     finally { setChoosing(false); }
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (inFlight.current || busy || choosing || !name.trim() || !root.trim()) return;
+    const path = root.trim();
+    if (inFlight.current || busy || choosing || !projectName || !path) return;
+    if (nameError) { nameInput.current?.focus(); return; }
     inFlight.current = true;
-    setSubmittedRoot(root);
+    setFailure(null);
     try {
-      const reply = await execute({ type: 'create_project', name: name.trim(), root: root.trim(), template });
+      const reply = await execute({ type: 'create_project', name: projectName, root: path, template }, undefined, { handleFailure: 'caller' });
       if (reply) onCreated(reply);
+    } catch (error) {
+      const message = formMessage(error);
+      const accessDenied = isProjectDirectoryPermissionError(message, path);
+      const failedDirectory = accessDenied || /项目目录不可用|本地项目绝对路径|目录不能经过符号链接|ENOENT:|ENOTDIR:/.test(message);
+      setFailure({ message: accessDenied ? '无法访问项目目录，请检查目录权限。' : message, path: failedDirectory ? root : undefined });
     } finally { inFlight.current = false; }
   }
   return <Dialog title="新建项目" closeLabel="关闭新建项目" className="project-dialog project-create-dialog" closeDisabled={busy}
@@ -62,15 +94,18 @@ function CreateProject({ execute, busy, error, onClose, onCreated, onError }: { 
       <div className="form-stack project-create-body">
         <div className="project-create-field">
           <label htmlFor={nameId}>项目名称</label>
-          <input id={nameId} ref={nameInput} required maxLength={100} value={name} onChange={event => setName(event.target.value)} placeholder="例如：产品文档更新" aria-describedby={name.length === 100 ? nameHintId : undefined} />
-          {name.length === 100 && <p id={nameHintId} className="field-note" role="status">项目名称已达到 100 字符上限。</p>}
+          <input id={nameId} ref={nameInput} required value={name} onChange={event => setName(event.target.value)}
+            placeholder="例如：产品文档更新" aria-invalid={!!nameError || undefined} aria-describedby={nameError ? nameErrorId : undefined} />
+          {nameError && <p id={nameErrorId} className="project-create-error" role="alert">{nameError}</p>}
         </div>
         <div className="project-create-field">
           <label htmlFor={directoryId}>项目目录</label>
           <div className="input-with-button">
-            <input id={directoryId} ref={directory} required value={root} onChange={event => setRoot(event.target.value)} placeholder="选择已有的非 C 盘项目目录" aria-invalid={directoryError ? true : undefined} aria-describedby={directoryError ? `${directoryHintId} ${directoryErrorId}` : directoryHintId} />
+            <input id={directoryId} ref={directory} required value={root} onChange={event => changeDirectory(event.target.value)}
+              placeholder="选择已有的非 C 盘项目目录" aria-invalid={directoryError ? true : undefined} aria-describedby={directoryError ? `${directoryErrorId} ${directoryHintId}` : directoryHintId} />
             <button type="button" className="button secondary" onClick={chooseDirectory} disabled={choosing || busy}>{choosing ? '选择中…' : '浏览'}</button>
           </div>
+          {directoryError && <p id={directoryErrorId} className="project-create-error" role="alert">{directoryError}</p>}
           <p id={directoryHintId} className="field-note">会话数据、日志和结果保存在此目录。</p>
         </div>
         <fieldset className="template-choices" disabled={busy}>
@@ -87,11 +122,10 @@ function CreateProject({ execute, busy, error, onClose, onCreated, onError }: { 
           <p className="field-note">创建后检查此模板需要的能力。全部已有时直接进入项目。</p>
         </fieldset>
       </div>
-      {directoryError && <p id={directoryErrorId} className="project-create-error" role="alert">{directoryError}</p>}
-      {error && !pathError && <p className="inline-error" role="alert">{error}</p>}
+      {formError && <p className="inline-error" role="alert">{formError}</p>}
       <div className="modal-actions">
         <button type="button" className="button secondary" onClick={onClose} disabled={busy}>取消</button>
-        <button className="button primary" disabled={busy || choosing || !name.trim() || !root.trim()}>{busy ? '创建中…' : '创建项目'}<Icon name="arrow" size={16} /></button>
+        <button className="button primary" disabled={busy || choosing || !projectName || !root.trim()}>{busy ? '创建中…' : '创建项目'}<Icon name="arrow" size={16} /></button>
       </div>
     </form>
   </Dialog>;
@@ -394,5 +428,5 @@ export default function App() {
         })}</ul>{snapshot && !snapshot.projects.length && <p className="sidebar-empty">暂无项目</p>}</>}
       {section === 'knowledge' && <p className="sidebar-empty">待定</p>}
 
-    </nav></aside>{sidebarOverlay && <button type="button" className="workspace-sidebar-backdrop" aria-label="关闭左侧抽屉" tabIndex={-1} onClick={closeSidebarOverlay} />}<div className="workspace-shell" inert={sidebarOverlay}>{section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}{error && <div className="error-banner" role="alert"><span><strong>操作未完成</strong>{error}</span>{failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}<button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button></div>}<div className="app-content"><div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div><div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div><div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>{section === 'feed' || section === 'notes' || section === 'canvases' ? null : section === 'settings' ? <Settings account={snapshot?.account ?? null} execute={execute} busy={busy} /> : section !== 'projects' ? <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main> : snapshot ? openProject && snapshot.selected ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} obscured={sidebarOverlay || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} /> : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} /> : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>}</div></div>{createOpen && <CreateProject execute={execute} busy={busy} error={error} onError={message => reportError(message, renderedScope)} onClose={() => setCreateOpen(false)} onCreated={openCreatedProject} />}{projectActions}{activeSetup && snapshot?.selected && <TemplateSetup key={activeSetup.id} projectId={activeSetup.id} projectRoot={snapshot.selected.project.root} execute={execute} progress={snapshot?.selected?.templateSetup} autoReuseOnCreate={activeSetup.autoReuseOnCreate} retryUnfinishedOnOpen={activeSetup.retryUnfinishedOnOpen} onClose={() => setSetupProject(current => current === activeSetup ? null : current)} />}</div>;
+    </nav></aside>{sidebarOverlay && <button type="button" className="workspace-sidebar-backdrop" aria-label="关闭左侧抽屉" tabIndex={-1} onClick={closeSidebarOverlay} />}<div className="workspace-shell" inert={sidebarOverlay}>{section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}{error && <div className="error-banner" role="alert"><span><strong>操作未完成</strong>{error}</span>{failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}<button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button></div>}<div className="app-content"><div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div><div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div><div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>{section === 'feed' || section === 'notes' || section === 'canvases' ? null : section === 'settings' ? <Settings account={snapshot?.account ?? null} execute={execute} busy={busy} /> : section !== 'projects' ? <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main> : snapshot ? openProject && snapshot.selected ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} obscured={sidebarOverlay || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} /> : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} /> : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>}</div></div>{createOpen && <CreateProject execute={execute} busy={busy} onClose={() => setCreateOpen(false)} onCreated={openCreatedProject} />}{projectActions}{activeSetup && snapshot?.selected && <TemplateSetup key={activeSetup.id} projectId={activeSetup.id} projectRoot={snapshot.selected.project.root} execute={execute} progress={snapshot?.selected?.templateSetup} autoReuseOnCreate={activeSetup.autoReuseOnCreate} retryUnfinishedOnOpen={activeSetup.retryUnfinishedOnOpen} onClose={() => setSetupProject(current => current === activeSetup ? null : current)} />}</div>;
 }

@@ -53,6 +53,8 @@
 
 [Issue #340](https://github.com/shenmuegit/mixcat/issues/340) 补齐 049、060。Issue 筛选集中到搜索下方，详情复用下拉样式。Issue、节点与已确认失败的执行记录使用文字状态签，待核对显示在对应画布节点上。
 
+[Issue #342](https://github.com/shenmuegit/mixcat/issues/342) 补齐 035、040。创建、发送与确认重置共用 36 px、8 px 圆角和 120 ms 颜色反馈。项目名称、目录及节点名称的校验在对应输入下方显示。
+
 <a name="foundations"></a>
 
 ## 可视基础（6 项）
