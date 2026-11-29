@@ -59,6 +59,8 @@
 
 [Issue #346](https://github.com/shenmuegit/mixcat/issues/346) 补齐 050、064 的正式信息流入口。模型面板显示原生推理档位和默认反馈。旧对话从记录顶部加载，更多成果从「执行结果」列表末尾加载。分页失败在原按钮旁反馈，补入旧对话后保留原阅读位置。
 
+[Issue #348](https://github.com/shenmuegit/mixcat/issues/348) 落实 014 的正式桌面标题栏标志与 044 的模板单选。标题栏复用 16 px 像素猫。模板圆点与标题首行对齐，选中圆心以 120 ms 淡变，减少动态时即时切换。
+
 <a name="foundations"></a>
 
 ## 可视基础（6 项）

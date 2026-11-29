@@ -183,10 +183,11 @@
 :root .template-choice input[type=radio] {
   appearance: none;
   display: grid;
+  align-self: start;
   place-content: center;
   width: 16px;
   height: 16px;
-  margin: 0;
+  margin: 3px 0 0;
   padding: 0;
   border: 1px solid var(--theme-border-strong);
   border-radius: 50%;
@@ -197,14 +198,29 @@
 
 :root .template-choice input[type=radio]:checked {
   border-color: var(--theme-accent);
+  background: var(--theme-accent);
+}
+
+.template-choice input[type=radio]::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--theme-surface);
+  opacity: 0;
 }
 
 .template-choice input[type=radio]:checked::after {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--theme-accent);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root .template-choice input[type=radio] {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  }
+  .template-choice input[type=radio]::after {
+    transition: opacity 120ms ease-out;
+  }
 }
 
 .template-choice-copy {
@@ -326,7 +342,7 @@
   :root .template-choice input[type=radio] {
     appearance: auto;
   }
-  .template-choice input[type=radio]:checked::after {
+  .template-choice input[type=radio]::after {
     display: none;
   }
 }

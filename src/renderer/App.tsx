@@ -407,7 +407,7 @@ export default function App() {
       || [...document.querySelectorAll('[role=menu], :popover-open')].some(layer => layer.getClientRects().length)) return;
     event.preventDefault();
     closeSidebarOverlay();
-  }}><div className="window-titlebar" aria-hidden="true">Mixcat</div>
+  }}><div className="window-titlebar" aria-hidden="true"><PixelCat /><span>Mixcat</span></div>
     <nav className="icon-rail" aria-label="工作空间"><PixelCat />
       <button type="button" className={`icon-button rail-section${section === 'projects' ? ' is-active' : ''}`} aria-label="项目" title="项目" aria-current={section === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
       <button type="button" className={`icon-button rail-section${section === 'feed' ? ' is-active' : ''}`} aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
