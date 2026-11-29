@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { AppCommand, AppReply, HumanReviewPolicy, HumanReviewView, NodeView, ProjectSummary, TaskView } from '../shared/types';
+import type { AppCommand, AppReply, HumanReviewPolicy, HumanReviewView, ProjectSummary, TaskView } from '../shared/types';
+import { NodeSource, type NodeIdentityRecord } from './NodeAvatar';
 import { reviewDependencies, reviewGate } from '../shared/review-gate';
 import { QuestionOptions } from './NativeRequests';
 
@@ -15,7 +16,7 @@ function letteredChoices(content: unknown): { label: string }[] {
 const reviewLabels = { pending: '待人工核对', approved: '已通过', changes_requested: '已提出修改', withdrawn: '已撤回', superseded: '已被替代' };
 export type ReviewAction = { id: string; command: AppCommand; state: 'sending' | 'unknown' | 'failed'; error?: string };
 export function HumanReviews({ project, policy, reviews, tasks, nodes, execute, onOpen, onError, nodeId, actionStore, answerDrafts, onAnswerChange, pendingKind }: {
-  project: ProjectSummary; policy: HumanReviewPolicy; reviews: HumanReviewView[]; tasks: TaskView[]; nodes: Pick<NodeView, 'id' | 'name'>[];
+  project: ProjectSummary; policy: HumanReviewPolicy; reviews: HumanReviewView[]; tasks: TaskView[]; nodes: NodeIdentityRecord[];
   execute: (command: AppCommand, actionId?: string) => Promise<AppReply | null>;
   onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onError: (error: string) => void; nodeId?: string; actionStore?: Map<string, ReviewAction>;
   answerDrafts?: Record<string, string>; onAnswerChange?: (reviewId: string, answer: string) => void;
@@ -88,7 +89,7 @@ function ActionStatus({ action, onRetry }: { action: ReviewAction; onRetry: () =
   return action.state === 'sending' ? <p role="status">正在确认结果…</p> : <div className="inline-warning" role="status">结果尚未确认。重试将查询或提交同一决定，不会自动通过。<button type="button" className="text-button" onClick={onRetry}>重试原操作</button></div>;
 }
 function ReviewCard({ review, latest, project, nodes, policy, action, onSend, onOpen, answerDraft, onAnswerChange }: {
-  review: HumanReviewView; latest: boolean; project: ProjectSummary; nodes: Pick<NodeView, 'id' | 'name'>[]; policy: HumanReviewPolicy; action?: ReviewAction;
+  review: HumanReviewView; latest: boolean; project: ProjectSummary; nodes: NodeIdentityRecord[]; policy: HumanReviewPolicy; action?: ReviewAction;
   onSend: (command: AppCommand) => void; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void;
   answerDraft?: string; onAnswerChange?: (answer: string) => void;
 }) {
@@ -107,7 +108,7 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
   return <article className="review-card" data-review-id={review.id} aria-label={`${review.title} · 版本 ${review.version}`}>
     <div className="feed-meta"><strong>{question ? 'Codex 向你提问' : `${policy.checkpoints.find(point => point.id === review.checkpointId)?.name ?? review.checkpointId} · 版本 ${review.version}`}</strong><span>{question && review.status === 'approved' ? '已回答' : question && review.status === 'pending' ? '待回答' : reviewLabels[review.status]}</span></div>
     <h3 tabIndex={-1}>{review.title}</h3>
-    <p className="field-note">来源：{nodes.find(node => node.id === review.nodeId)?.name ?? review.nodeId} · <time dateTime={review.createdAt}>{review.createdAt}</time></p>
+    <p className="review-source field-note"><span className="feed-visually-hidden">来源 </span><NodeSource nodes={nodes} nodeId={review.nodeId} fallback="节点" /><time dateTime={review.createdAt}>{review.createdAt}</time></p>
     <pre className="review-body">{typeof review.content === 'string' ? review.content : JSON.stringify(review.content, null, 2)}</pre>
     {!!review.itemMaterials?.length && <section className="review-materials"><strong>关联工作项（提交时版本）</strong>{review.itemMaterials.map(item => <details key={`${item.id}:${item.commentId ?? "body"}`}><summary>{item.title}{item.commentId ? ` · 评论 · ${item.createdAt}` : ` · 版本 ${item.revision}`}</summary>{item.commentId && <small>评论 {item.commentId} · {item.author?.kind === "user" ? "我" : item.author?.nodeId ?? "节点"}</small>}<pre className="review-body">{item.body}</pre>{item.acceptance && <><strong>验收说明</strong><pre className="review-body">{item.acceptance}</pre></>}</details>)}{review.materialsCurrent === false && <p className="inline-error">关联工作项的材料已更新，需要提交新版本。</p>}</section>}
     {!!review.attachments.length && <div className="review-materials"><strong>固定材料</strong>{review.attachments.map(attachment => <div key={attachment.artifact_id}><button type="button" className="text-button" onClick={() => onOpen(review.nodeId, { path: `${project.root.replace(/[\\/]+$/, '')}/${attachment.relativePath}` })}>打开附件：{attachment.name}</button><small>SHA256 {attachment.sha256} · {attachment.size} 字节</small></div>)}</div>}

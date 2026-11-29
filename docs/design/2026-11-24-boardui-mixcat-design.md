@@ -63,6 +63,8 @@
 
 [Issue #350](https://github.com/shenmuegit/mixcat/issues/350) 补齐 006、054 在正式页面的文字层级与附件选择。窄节点栏与 Issue 表支持长标题换行，Issue 编号和更新时间随标题阅读。普通文件折行，媒体预览使用独立横滚条。附件读取失败在对应节点输入区反馈，长错误可滚动查看。
 
+[Issue #352](https://github.com/shenmuegit/mixcat/issues/352) 补齐 062、118 的正式入口。节点详情标题使用 32 px 稳定字首头像和 120 ms 状态点变色。项目会话历史与人工核对复用 24 px 静态头像，重名时显示真实节点标识，历史标明已移除的来源。
+
 <a name="foundations"></a>
 
 ## 可视基础（6 项）

@@ -1,9 +1,10 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ConversationEntry, MessageSummary, NodeView, TaskView } from '../shared/types';
+import type { ConversationEntry, MessageSummary, TaskView } from '../shared/types';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
 import { Icon } from './Icon';
 import { LinkAction } from './LinkAction';
+import { NodeAvatar, nodeSourceIdentifier, type NodeIdentityRecord } from './NodeAvatar';
 import { itemNumber } from '../shared/project-items';
 import { ConversationPlan, ExecutionRecordGroup, WebSearchDetails, readPlanSteps, readWebSearch, recordError, useArrivingRecords } from './ConversationProcess';
 export { orderedConversation } from '../shared/conversation-order';
@@ -66,7 +67,7 @@ function continuesExecution(previous: ConversationEntry | undefined, entry: Conv
   return previous?.direction === 'event' && hasExecutionScope(entry) && sameExecution(previous, entry);
 }
 
-export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode }: { entries: ConversationEntry[]; nodes: (Pick<NodeView, 'id' | 'name'> & { archived?: boolean })[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void }) {
+export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode }: { entries: ConversationEntry[]; nodes: NodeIdentityRecord[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void }) {
   const ordered = orderedConversation(entries.filter(entry => entry.direction !== 'event' || !['executionProvenance', 'sessionConfiguration'].includes((entry.rawItem as any)?.type ?? (entry.content as any)?.type)));
   const navigation = useContext(ReferenceNavigation);
   const feed = useRef<HTMLDivElement>(null);
@@ -174,7 +175,16 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const sentMessageId = projectTimeline && entry.direction === 'input' && handoff ? entry.messageId : undefined;
       const originalMessageId = sentMessageId ?? entry.replyTo;
       const earlierReplyId = entry.replyTo !== originalMessageId ? entry.replyTo : undefined;
-      const identity = message?.fromName ?? (entry.direction === 'input' ? source : node?.name ?? author);
+      const externalSource = entry.source?.kind === 'user' || entry.source?.kind === 'system';
+      const explicitSourceId = entry.source?.kind === 'node' ? entry.source.nodeId : undefined;
+      const sessionSourceId = entry.direction !== 'input' && !externalSource ? entry.nodeId : undefined;
+      const identityNodeId = message?.fromNodeId ?? explicitSourceId ?? sessionSourceId;
+      const identityName = message?.fromName ?? (entry.direction === 'input' ? source : entry.source?.name ?? node?.name ?? author);
+      const sourceIdentifier = projectTimeline ? nodeSourceIdentifier(nodes, identityNodeId, identityName) : undefined;
+      const sourceNode = projectTimeline ? nodes.find(candidate => candidate.id === identityNodeId) : undefined;
+      const sourceNameInLabel = !message && entry.direction !== 'input' && identityNodeId === entry.nodeId
+        ? node?.name : identityName;
+      const removedSource = sourceNode?.archived && sourceNameInLabel !== sourceNode.name;
       const taskTitle = task?.instruction?.split('\n').find(line => line.trim())?.trim();
       const relatedTask = message ? tasks.find(task => task.id === message.target_task_id) : task;
       const relatedId = relatedTask?.workContext?.primary_issue_id ?? relatedTask?.workContext?.primary_todo_id;
@@ -183,8 +193,10 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const relatedWork = navigableMessage && relatedId
         ? navigation?.items.find(item => item.id === relatedId && item.kind !== 'document' && !item.deletedAt) : undefined;
       return <article className={`chat-entry chat-${entry.direction}${thinking ? ' chat-reasoning' : ''}${locatedEntryId === entry.id ? ' is-located' : ''}`} key={entry.id} tabIndex={-1} data-entry-id={entry.id} data-node-id={entry.nodeId} data-message-id={entry.messageId} data-native-type={type} data-native-phase={type === 'agentMessage' ? item.phase : undefined} data-user-message={entry.direction === 'input' && entry.source?.kind === 'user' ? '' : undefined} data-record-enter={reveal ? '' : undefined}>
-        {projectTimeline && <span className="timeline-identity" data-origin={entry.direction === 'input' ? entry.source?.kind : 'node'} aria-hidden="true">{Array.from(identity.trim())[0] ?? '·'}</span>}
+        {projectTimeline && <NodeAvatar className="timeline-identity" name={identityName} nodeId={identityNodeId} accent={entry.source?.kind === 'user'} />}
         <div className="feed-meta"><strong>{label}{entry.status === 'steered' && ' · 已引导当前轮'}</strong>
+          {removedSource && <span>来源已移除</span>}
+          {sourceIdentifier && <span className="node-source-id">{sourceIdentifier}</span>}
           {projectTimeline ? handoff && <span>{entry.direction === 'input' ? '接收' : '发送'}</span> : time}
         </div>
         <div className="chat-bubble">

@@ -5,7 +5,7 @@ import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
 import { openWorkflowCanvasMenu } from './workflow-menu-electron-fixture.mjs';
 
-async function seedHistory(engine, fixture) {
+async function seedHistory(engine, fixture, duplicateName) {
   const project = (await engine.command({ type: 'create_project', root: projectDirectory(fixture, 'history-project'), name: '交接记录验收' })).snapshot.selected.project;
   const createItem = async input => (await engine.command({ type: 'update_project_item', projectId: project.id,
     input: { operation: 'create', request_id: crypto.randomUUID(), ...input } })).projectItem.item;
@@ -16,7 +16,18 @@ async function seedHistory(engine, fixture) {
   await createItem({ kind: 'document', title: '校对笔记', path: 'docs/校对笔记.md', body: `# 交接提纲\n\n${itemLink(project.id, targetDocument)}\n\n[缺失资料](mixcat://${project.id}/document/missing-record)` });
 
   const state = engine.states.get(project.id), [source, target, archived] = state.nodes;
+  if (duplicateName) {
+    source.name = duplicateName;
+    target.name = duplicateName;
+  }
   await engine.command({ type: 'delete_node', projectId: project.id, nodeId: archived.id });
+  const archiveRecipient = duplicateName ? 'archive-recipient' : target.id;
+  if (duplicateName) {
+    await engine.command({ type: 'save_node', projectId: project.id, node: {
+      id: archiveRecipient, name: `${archived.name}（已移除）`, instructions: '接收此前的核对材料。',
+      tools: [], resultSchema: {}, position: { x: 360, y: 320 },
+    } });
+  }
   const at = '2026-11-20T08:00:00.000Z', taskId = 'saved-source';
   state.tasks.push({ id: taskId, nodeId: source.id, nodeSnapshot: source, status: 'completed', instruction: '整理校对材料', attempt: 1,
     input: '', result: null, error: null, createdAt: at, finishedAt: at, threadId: null, turnId: null, runId: 'saved-run', terminal: null,
@@ -38,10 +49,99 @@ async function seedHistory(engine, fixture) {
     entry(messageId, source.id, 'event', '发送消息', { ...execution, messageId, content: { type: 'messageSent' } });
   }
   entry('receive-second', target.id, 'input', '收到第二份交接', { taskId: 'waiting-1', source: { kind: 'node', nodeId: source.id, name: source.name }, messageId: 'original-second', replyTo: 'original-first' });
-  entry('receive-only', target.id, 'input', '保留的接收记录', { source: { kind: 'node', nodeId: archived.id, name: archived.name }, messageId: 'unavailable-origin' });
+  entry('receive-only', archiveRecipient, 'input', '保留的接收记录', { source: { kind: 'node', nodeId: archived.id, name: archived.name }, messageId: 'unavailable-origin' });
   entry('archived-reply', archived.id, 'output', '归档节点保留的回复');
-  return { project, source, target, targetDocument };
+  if (duplicateName) {
+    entry('same-name-reply', target.id, 'output', '另一个核对节点的回复');
+    entry('previous-name-reply', source.id, 'output', '之前的名称仍随原消息保留', { source: { kind: 'node', nodeId: source.id, name: '旧版核对节点' } });
+  }
+  return { project, source, target, archived, targetDocument };
 }
+
+test('same-name history sources keep stable node identities and original navigation', async t => {
+  let saved;
+  const name = '原始材料来源与完整性核对';
+  const { click, evaluate, poll, rpc, screenshot } = await openFeedFixture(t, {
+    nativeFactory() { assert.fail('Inspecting identities must not start Codex'); },
+    async prepare(engine, fixture) { saved = await seedHistory(engine, fixture, name); },
+  });
+  const { project, source, target, archived } = saved;
+  const press = async (key, code) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await rpc('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code });
+    }
+  };
+  const details = id => click(`.react-flow__node[data-id="${id}"] h3`);
+  const detailMark = () => evaluate(`(() => {
+    const title = document.querySelector('.session-node-title');
+    const avatar = title.querySelector('.node-avatar'), dot = title.querySelector('.node-status-dot');
+    if (!avatar || !dot) return null;
+    const mark = avatar.getBoundingClientRect(), point = dot.getBoundingClientRect();
+    return {
+      width: mark.width, height: mark.height, shape: avatar.dataset.shape, glyph: avatar.textContent,
+      corner: point.left >= mark.left + 20 && point.top <= mark.top + 2,
+      hidden: avatar.getAttribute('aria-hidden'), focusable: avatar.tabIndex >= 0,
+      colorDuration: getComputedStyle(dot, '::before').transitionDuration,
+    };
+  })()`);
+  await click('button[aria-label="项目"]');
+  await click('#sidebar-project-list button', project.name);
+  await details(source.id);
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+  await evaluate("document.querySelector('.drawer-resizer').focus()");
+  for (let step = 0; step < 5; step++) await press('ArrowRight', 39);
+  await poll(() => evaluate("document.querySelector('#node-details-drawer').getBoundingClientRect().width === 320"));
+  const mark = await detailMark();
+  assert(mark && mark.width === 32 && mark.height === 32 && mark.corner && !mark.focusable);
+  assert.equal(mark.hidden, 'true');
+  assert.equal(mark.glyph, '原');
+  assert.equal(mark.colorDuration, '0.12s');
+  for (const theme of ['light', 'dark', 'violet']) {
+    await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
+    assert.deepEqual(await detailMark(), mark);
+  }
+  await evaluate(`document.querySelector('.session-node-status .node-status-dot').addEventListener('transitionrun', event => {
+    if (event.pseudoElement === '::before' && event.propertyName === 'background-color') event.target.dataset.changed = '';
+  })`);
+  await click('.node-controls button', '暂停节点');
+  await poll(() => evaluate("document.querySelector('.session-node-status').textContent === '已暂停' && !!document.querySelector('.session-node-status [data-changed]')"));
+  assert.deepEqual(await detailMark(), mark);
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal((await detailMark()).colorDuration, '0s');
+  await screenshot('identity-detail-narrow.png');
+  await rpc('Emulation.clearDeviceMetricsOverride');
+  await details(target.id);
+  const otherMark = await detailMark();
+  assert.equal(otherMark.glyph, mark.glyph);
+  await details(source.id);
+  assert.equal((await detailMark()).shape, mark.shape);
+
+  await openWorkflowCanvasMenu({ evaluate, poll, rpc });
+  await click('[role=menuitem]', '项目会话历史');
+  await poll(() => evaluate('!!document.querySelector("dialog[open] .project-timeline")'));
+  const identity = id => evaluate(`(() => {
+    const row = document.querySelector('dialog[open] .project-timeline [data-entry-id="${id}"]');
+    const image = row.querySelector('.timeline-identity');
+    return {shape:image.dataset.shape, width:image.getBoundingClientRect().width, id:row.querySelector('.node-source-id')?.textContent,
+      text:row.querySelector('.feed-meta').textContent, animation:getComputedStyle(image).animationName};
+  })()`);
+  const left = await identity('receive-second'), right = await identity('same-name-reply');
+  assert.equal(left.id, source.id);
+  assert.equal(right.id, target.id);
+  assert.equal(left.shape, mark.shape);
+  assert.equal(right.shape, otherMark.shape);
+  assert.equal(left.width, 24);
+  assert.equal(left.animation, 'none');
+  const removed = await identity('receive-only');
+  assert.match(removed.text, new RegExp(`${archived.name} → ${archived.name}（已移除）[\\s\\S]*来源已移除`));
+  const oldName = await identity('previous-name-reply');
+  assert.match(oldName.text, /旧版核对节点/);
+  assert.equal(oldName.id, source.id);
+  await evaluate(`document.querySelector('dialog[open] [data-entry-id="receive-only"]').scrollIntoView({ block: 'center' })`);
+  await screenshot('history-identities.png');
+  await click('dialog[open] [data-entry-id=receive-second] button[data-reply-to=original-second]');
+  await poll(() => evaluate("document.activeElement?.dataset.entryId === 'original-second'"));
+});
 
 test('partial project history still shows saved messages and checks the next node', async t => {
   let saved;
