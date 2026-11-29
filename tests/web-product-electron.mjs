@@ -116,6 +116,48 @@ try {
   await delay(100);
   assert.equal((await inspect()).commands.filter(c => c.type === 'save_node').length, beforeSave);
   await choose('.node-config select[aria-label="模型"]', 'actual-model');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.node-config .capability-group .capability-list')].map(list=>[list.hidden,list.inert,list.getBoundingClientRect().height])"), [[true,true,0],[true,true,0]]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.node-config .capability-select-control > svg')].map(icon=>[icon.getAttribute('width'),icon.getAttribute('stroke-width')])"), [['16','2'],['16','2']]);
+  const firstView = await evaluate(`(() => {
+    const pane=document.querySelector('#node-config-panel'); pane.scrollTop=0;
+    const viewport=pane.getBoundingClientRect();
+    const controls=[...pane.querySelectorAll('.capability-select-control select,.capability-group input[type=search]')];
+    return { viewport: [viewport.top,viewport.bottom], controls: controls.map(control=>{
+      const rect=control.getBoundingClientRect();return [control.getAttribute('aria-label'),rect.top,rect.bottom];
+    }) };
+  })()`);
+  assert(firstView.controls.length===4 && firstView.controls.every(([,top,bottom])=>top>=firstView.viewport[0] && bottom<=firstView.viewport[1]),
+    `model, effort and both collapsed searches fit in the initial desktop view: ${JSON.stringify(firstView)}`);
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
+  await poll(() => evaluate('innerHeight === 720'));
+  assert(await evaluate(`(() => {
+    const pane=document.querySelector('#node-config-panel');
+    const controls=[...pane.querySelectorAll('.capability-select-control select,.capability-group input[type=search]')];
+    return controls.every(control=>{
+      control.scrollIntoView({block:'nearest'});
+      const rect=control.getBoundingClientRect(), viewport=pane.getBoundingClientRect();
+      return rect.top>=viewport.top-1 && rect.bottom<=viewport.bottom+1 && rect.right<=innerWidth;
+    });
+  })()`), 'configuration can reach all controls at the desktop minimum size');
+  await rpc('Emulation.clearDeviceMetricsOverride');
+  await evaluate("document.querySelector('#node-config-panel').scrollTop=0");
+  const skills = '[aria-label="技能搜索结果"]';
+  await evaluate(`(() => {
+    const list=document.querySelector(${JSON.stringify(skills)});
+    window.skillFades=[];
+    list.addEventListener('transitionrun', event=>{
+      if(event.target===list && event.propertyName==='opacity') window.skillFades.push({hidden:list.hidden,inert:list.inert});
+    });
+  })()`);
+  await click('button[aria-label="展开技能结果"]');
+  await poll(() => evaluate(`!document.querySelector(${JSON.stringify(skills)}).hidden`));
+  assert.deepEqual(await evaluate(`(() => { const style=getComputedStyle(document.querySelector(${JSON.stringify(skills)}));return [style.maxHeight,style.borderRadius,style.transitionDuration,style.transitionProperty]; })()`),
+    ['240px','12px','0.14s, 0.14s','opacity, display']);
+  await poll(() => evaluate('window.skillFades.some(state=>!state.hidden&&!state.inert)'));
+  await evaluate(`Promise.all(document.querySelector(${JSON.stringify(skills)}).getAnimations().map(animation=>animation.finished.catch(()=>{}))).then(()=>true)`);
+  await click('button[aria-label="收起技能结果"]');
+  await poll(() => evaluate('window.skillFades.some(state=>state.hidden&&state.inert)'));
+  await click('button[aria-label="展开技能结果"]');
   const checkbox = await evaluate(`(() => {
     const row = [...document.querySelectorAll('.node-config .tool-choice')].find(row => row.textContent.includes('Skill product'));
     const mark = row.querySelector('input');
@@ -132,6 +174,7 @@ try {
   assert(checkbox.sourceBelow, 'the ability name has its own line in the narrow node pane');
   assert(checkbox.sourceWraps, 'long sources wrap without hiding the final distinguishing characters');
   await click('.node-config .tool-choice', 'Skill product');
+  await click('button[aria-label="展开插件结果"]');
   await click('.node-config .tool-choice', 'Fixture plugin');
   await click('.node-config input[aria-label="get_project_context"]');
   await poll(() => evaluate("!document.querySelector('.draft-indicator')"));
@@ -170,15 +213,17 @@ try {
     await press('ArrowDown', 40);
     assert.match(await evaluate('document.activeElement.labels?.[0]?.textContent'), new RegExp(id));
     assert.equal(await evaluate('getComputedStyle(document.activeElement.labels[0]).outlineWidth'), '2px');
-    await press(' ', 32);
+    if (id === 'lint@a') await press('Enter', 13);
+    else await press(' ', 32);
     await poll(async () => (await productPlugins()).some(plugin => plugin.id === id));
     await poll(() => evaluate("!document.querySelector('.draft-indicator')"));
   }
   await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate('getComputedStyle(document.activeElement).transitionDuration'), '0s');
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('[aria-label=插件搜索结果]')).transitionDuration"), '0s');
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await press('Escape', 27);
-  assert(await evaluate(`document.activeElement.matches('input[aria-label="搜索插件"]') && document.querySelector('[aria-label="插件搜索结果"]').hidden`));
+  assert(await evaluate(`document.activeElement.matches('input[aria-label="搜索插件"]') && document.querySelector('[aria-label="插件搜索结果"]').hidden && document.querySelector('[aria-label="插件搜索结果"]').inert`));
   await evaluate('window.fixture.omitLintB()');
   await evaluate('window.fixture.delayProduct()');
   await click('.node-config .capability-reload', '重试');

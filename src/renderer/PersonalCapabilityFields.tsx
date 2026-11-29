@@ -1,9 +1,15 @@
-import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
 import type { FeedCapabilities } from '../shared/feed';
 import type { CapabilityCatalog } from '../shared/types';
 import { workflowDefaultReasoningEffort } from '../shared/reasoning';
 import { Icon } from './Icon';
 import { SearchField } from './SearchField';
+
+function CapabilitySelect({ children, ...props }: ComponentProps<'select'>) {
+  return <span className="capability-select-control">
+    <select {...props}>{children}</select><Icon name="chevronDown" size={16} strokeWidth={2} />
+  </span>;
+}
 
 function CapabilityChoices<T extends { name: string; description?: string }>({ title, noun, catalog, catalogError, selected, idOf, onChange, loading, onReload }: {
   title: string;
@@ -17,7 +23,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
   onReload?(): void;
 }) {
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const resultsId = useId();
@@ -63,7 +69,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
     event.preventDefault();
     const choices = Array.from(results.current?.querySelectorAll<HTMLInputElement>('input[type=checkbox]') ?? []);
     const index = choices.findIndex(input => input === event.target);
-    const next = event.key === 'ArrowDown' ? choices[index + 1] : choices[fromSearch ? choices.length - 1 : index - 1];
+    const next = event.key === 'ArrowDown' ? choices[index + 1] : choices[index < 0 ? choices.length - 1 : index - 1];
     if (!expanded) {
       setExpanded(true);
       requestAnimationFrame(() => next?.focus());
@@ -86,7 +92,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
       value={query} onChange={value => { setQuery(value); setExpanded(true); }} controls={resultsId}
       onFocus={() => setExpanded(true)} onKeyDown={navigateResults} placeholder="搜索名称、说明或来源">
       <button type="button" className="capability-disclosure" aria-label={`${expanded ? '收起' : '展开'}${noun}结果`} aria-expanded={expanded} aria-controls={resultsId}
-        onClick={() => setExpanded(!expanded)}><Icon name="chevron" size={14} /></button>
+        onKeyDown={navigateResults} onClick={() => setExpanded(current => !current)}><Icon name="chevronDown" size={16} strokeWidth={2} /></button>
     </SearchField>
     {selected.length > 0 && <div className="capability-chips" role="group" aria-label={`已选${noun}`}>
       {selected.map(item => {
@@ -98,7 +104,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
         </button>;
       })}
     </div>}
-    <div ref={results} id={resultsId} className="capability-list" role="group" aria-label={`${noun}搜索结果`} hidden={!expanded} onKeyDown={navigateResults}>
+    <div ref={results} id={resultsId} className="capability-list" role="group" aria-label={`${noun}搜索结果`} hidden={!expanded} inert={!expanded} onKeyDown={navigateResults}>
       {matches.map(item => {
         const id = idOf(item);
         const checked = selectedIds.has(id);
@@ -136,20 +142,22 @@ export function PersonalCapabilityFields({ node, catalog, catalogError, loading,
     } else { setReasoningReset(null); onChange({ model: value }); }
   }
   return <>
-    <label>模型<select aria-label="模型" required value={node.model ?? ''} onChange={event => changeModel(event.target.value)}>
-      <option value="" disabled hidden>{loading ? '正在读取模型…' : '选择模型'}</option>
-      {node.model && !catalog?.models.some(m => m.id === node.model) && <option value={node.model}>{node.model}</option>}
-      {catalog?.models.map(model => <option key={model.id} value={model.id}>{model.name}{model.isDefault ? ' · 默认' : ''}</option>)}
-    </select>{!catalog?.models.length && <span className="field-note">{loading ? '正在读取模型…' : '未获取到可用模型，请刷新重试。'}</span>}</label>
-    <label>思考强度<select aria-label="思考强度" value={node.reasoningEffort ?? ''} onChange={event => { setReasoningReset(null); onChange({ reasoningEffort: event.target.value || null }); }}>
-      <option value="">{defaultLabel}</option>
-      {node.reasoningEffort && !selectedReasoning && <option value={node.reasoningEffort}>{node.reasoningEffort} · 已保存</option>}
-      {reasoningOptions.map(option => <option key={option.reasoningEffort} value={option.reasoningEffort}>{option.reasoningEffort}</option>)}
-    </select>{!hideReasoningDescription && selectedReasoning?.description && <span className="field-note">{selectedReasoning.description}</span>}
-      {reasoningReset?.nodeId === node.id && reasoningReset.model === node.model && !node.reasoningEffort && <span className="field-note" role="status">新模型不支持思考强度「{reasoningReset.effort}」，已切换为{defaultLabel}。</span>}
-      {node.reasoningEffort && !selectedReasoning && <span className="field-note" role="status">{model?.supportedReasoningEfforts ? '当前模型不支持已保存的思考强度，请重新选择。' : '无法验证已保存的思考强度，原生目录暂不可用；已保留当前选择。'}</span>}
-      {!node.reasoningEffort && !reasoningOptions.length && <span className="field-note">{loading ? '正在读取思考强度…' : node.model ? '当前模型未提供思考强度选项，使用模型默认。' : '选择模型后读取可用思考强度。'}</span>}
-    </label>
+    <div className="capability-parameters">
+      <label>模型<CapabilitySelect aria-label="模型" title={model?.name ?? node.model ?? undefined} required value={node.model ?? ''} onChange={event => changeModel(event.target.value)}>
+        <option value="" disabled hidden>{loading ? '正在读取模型…' : '选择模型'}</option>
+        {node.model && !catalog?.models.some(m => m.id === node.model) && <option value={node.model}>{node.model}</option>}
+        {catalog?.models.map(model => <option key={model.id} value={model.id}>{model.name}{model.isDefault ? ' · 默认' : ''}</option>)}
+      </CapabilitySelect>{!catalog?.models.length && <span className="field-note">{loading ? '正在读取模型…' : '未获取到可用模型，请刷新重试。'}</span>}</label>
+      <label>思考强度<CapabilitySelect aria-label="思考强度" value={node.reasoningEffort ?? ''} onChange={event => { setReasoningReset(null); onChange({ reasoningEffort: event.target.value || null }); }}>
+        <option value="">{defaultLabel}</option>
+        {node.reasoningEffort && !selectedReasoning && <option value={node.reasoningEffort}>{node.reasoningEffort} · 已保存</option>}
+        {reasoningOptions.map(option => <option key={option.reasoningEffort} value={option.reasoningEffort}>{option.reasoningEffort}</option>)}
+      </CapabilitySelect>{!hideReasoningDescription && selectedReasoning?.description && <span className="field-note">{selectedReasoning.description}</span>}
+        {reasoningReset?.nodeId === node.id && reasoningReset.model === node.model && !node.reasoningEffort && <span className="field-note" role="status">新模型不支持思考强度「{reasoningReset.effort}」，已切换为{defaultLabel}。</span>}
+        {node.reasoningEffort && !selectedReasoning && <span className="field-note" role="status">{model?.supportedReasoningEfforts ? '当前模型不支持已保存的思考强度，请重新选择。' : '无法验证已保存的思考强度，原生目录暂不可用；已保留当前选择。'}</span>}
+        {!node.reasoningEffort && !reasoningOptions.length && <span className="field-note">{loading ? '正在读取思考强度…' : node.model ? '当前模型未提供思考强度选项，使用模型默认。' : '选择模型后读取可用思考强度。'}</span>}
+      </label>
+    </div>
     {!catalogError && !loading && catalog?.errors.map(error => <p key={error} className="field-note" role="status">{error}</p>)}
     <CapabilityChoices key={`${node.id}-skills`} title="Skills" noun="技能" catalog={catalog?.skills} catalogError={catalogError} selected={node.skills ?? []} idOf={item => item.path}
       loading={loading} onReload={onReload} onChange={items => onChange({ skills: items.map(({ name, path }) => ({ name, path })) })} />

@@ -210,7 +210,7 @@ export function DocumentTree({ items, selectedId, dirtyIds, onSelect, onDelete, 
       <TreeItemContent>
         {({ isExpanded }) => <>
           {folder ? <Button slot="chevron" className="document-tree-chevron" aria-label={`${isExpanded ? '折叠' : '展开'} ${row.path}`}>
-            <Icon name="chevron" size={14} />
+            <Icon name="chevron" size={16} />
           </Button> : <span className="document-tree-chevron" aria-hidden="true" />}
           <Icon name={folder ? 'folder' : 'note'} size={16} />
           {folder ? <span className="document-folder-name" title={row.path}>{label}</span> : <span className="document-file-label" title={row.path}>

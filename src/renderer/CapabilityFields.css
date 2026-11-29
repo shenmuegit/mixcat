@@ -1,3 +1,42 @@
+.capability-parameters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  align-items: start;
+  gap: 12px;
+}
+
+.capability-parameters > label {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  color: var(--theme-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.capability-select-control {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.capability-select-control > select {
+  appearance: none;
+  width: 100%;
+  padding-inline-end: 34px;
+  text-overflow: ellipsis;
+}
+
+.capability-select-control > svg {
+  position: absolute;
+  inset-inline-end: 12px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  color: var(--theme-muted);
+  pointer-events: none;
+}
+
 .capability-group {
   padding: 12px;
   border: 1px solid var(--theme-line);
@@ -71,8 +110,10 @@
   flex: none;
 }
 
+.capability-disclosure > svg { transition: transform 120ms ease; }
+
 .capability-disclosure[aria-expanded=true] > svg {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
 }
 
 .capability-group button:focus-visible {
@@ -131,16 +172,19 @@
   margin: 8px 0 0;
   overflow: auto;
   border: 1px solid var(--theme-line);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--theme-surface);
+  opacity: 1;
+  transition: opacity 140ms ease-out, display 140ms allow-discrete;
 }
 
-.capability-group .capability-list:not([hidden]) {
-  animation: capability-reveal 140ms ease-out;
+.capability-group .capability-list[hidden] {
+  display: none;
+  opacity: 0;
 }
 
-@keyframes capability-reveal {
-  from { opacity: .74; }
+@starting-style {
+  .capability-group .capability-list:not([hidden]) { opacity: 0; }
 }
 
 .capability-group .tool-choice {
@@ -244,7 +288,8 @@
   .capability-group *,
   :root .capability-group .tool-choice input[type=checkbox],
   .capability-group .tool-choice input[type=checkbox]::after,
-  .capability-group .capability-list:not([hidden]) {
+  .capability-group .capability-list,
+  .capability-disclosure > svg {
     animation: none;
     transition: none;
   }
