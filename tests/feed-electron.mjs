@@ -137,7 +137,9 @@ test('single Codex transcript contains long results and history while the compos
     writeFileSync(join(evidence,`codex-${width}-${height}.json`),JSON.stringify(await state(),null,2));
   }
   await f.click('.feed-conversation-history button','加载更早对话');await f.poll(()=>f.evaluate('document.querySelectorAll(".feed-message").length>=60'));
-  await f.click('.feed-conversation-history button','加载更多结果');await f.poll(()=>f.evaluate('document.querySelectorAll(".feed-result").length===51'));
+  await f.click('.feed-results-trigger');await f.click('.feed-result-list button','加载更多结果');
+  await f.poll(()=>f.evaluate('document.querySelectorAll(".feed-transcript .feed-result").length===51'));
+  await f.click('[aria-label="关闭执行结果"]');
   await f.click('.feed-plan summary');assert.equal(await f.evaluate('document.querySelector(".feed-plan").open'),true);usable(await state());
   const c=(await f.engine.command({type:'get_feed_collection',collectionId:a.collectionId})).feed.collection.collection;
   await f.engine.command({type:'edit_feed_collection',collectionId:a.collectionId,expectedRevision:c.revision,requestId:'long-goal',changes:{instruction:'公开合成的较长目标。\n'.repeat(60)}});

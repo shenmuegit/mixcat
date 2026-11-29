@@ -56,11 +56,43 @@ test('Codex design exposes native effort stops, reset and a model menu',async t=
   await f.poll(()=>f.evaluate('document.querySelectorAll("[aria-label=模型] option").length===3||!!document.querySelector("[aria-label=推理强度]")'));
   assert(await f.evaluate('!!document.querySelector("input[type=range][aria-label=推理强度]")'),'Codex-style picker must expose a discrete effort slider instead of a dropdown');
   assert.deepEqual(await f.evaluate('(()=>{const e=document.querySelector("[aria-label=推理强度]");return[e.min,e.max,e.step,e.value,e.getAttribute("aria-valuetext")]})()'),['0','5','1','1','Medium']);
-  await f.click('[aria-label="推理强度"]');
+  const scale = () => f.evaluate(`(() => {
+    const range = document.querySelector('[aria-label="推理强度"]');
+    const names = [...document.querySelectorAll('.feed-effort-labels > span')];
+    const centers = names.map(label => { const box = label.getBoundingClientRect(); return box.left + box.width / 2; });
+    return {
+      labels: names.map(label => label.textContent),
+      current: names.find(label => label.dataset.current !== undefined)?.textContent,
+      intervals: centers.slice(1).map((center, index) => Math.round(center - centers[index])),
+      track: document.querySelector('.feed-effort-track')?.getBoundingClientRect().height,
+      target: range.getBoundingClientRect().height,
+    };
+  })()`);
+  const initial = await scale();
+  assert.deepEqual(initial.labels, ['Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra']);
+  assert.equal(initial.current, 'Medium');
+  assert(initial.intervals.every(interval => Math.abs(interval - initial.intervals[0]) <= 1));
+  assert.equal(initial.track, 6);
+  assert(initial.target >= 32);
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await f.evaluate('document.querySelector(".feed-model-reset").focus()');
+  await press(f, ['Tab', 9]);
+  assert.equal(await f.evaluate('document.activeElement.getAttribute("aria-label")'), '推理强度');
+  await f.evaluate(`document.querySelector('.feed-effort-fill').addEventListener('transitionrun', event => {
+    if (event.propertyName === 'transform') event.target.dataset.keyboardTransition = '';
+  }, { once: true })`);
   await press(f,['End',35],['ArrowLeft',37]);
   assert.equal(await f.evaluate('document.querySelector("[aria-label=推理强度]").getAttribute("aria-valuetext")'),'Max');
+  assert.equal((await scale()).current, 'Max');
+  await f.poll(() => f.evaluate('document.querySelector(".feed-effort-fill").hasAttribute("data-keyboard-transition")'));
+  assert.equal(await f.evaluate('getComputedStyle(document.querySelector(".feed-effort-fill")).transitionDuration'), '0.1s');
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await f.evaluate('getComputedStyle(document.querySelector(".feed-effort-fill")).transitionDuration'), '0s');
+  await f.rpc('Emulation.setEmulatedMedia', { features: [] });
   await f.click('[aria-label="重置为模型默认推理强度"]');
   assert.equal(await f.evaluate('document.querySelector("[aria-label=推理强度]").value'),'1');
+  assert.equal(await f.evaluate('document.querySelector(".feed-effort-title").textContent'), '模型默认');
+  assert.equal((await scale()).current, 'Medium');
   await f.click('[aria-label="推理强度"]');
   await press(f,['Home',36]);
   await f.click('[aria-label="选择模型"]');
@@ -68,6 +100,8 @@ test('Codex design exposes native effort stops, reset and a model menu',async t=
   await press(f,['End',35],['Enter',13]);
   await f.poll(()=>f.evaluate('!!document.querySelector("[aria-label=推理强度]")&&document.querySelector(".feed-model-choice").textContent==="Second model"'));
   assert.deepEqual(await f.evaluate('(()=>{const e=document.querySelector("[aria-label=推理强度]");return[e.max,e.getAttribute("aria-valuetext"),e.disabled]})()'),['0','Max',true]);
+  assert.deepEqual((await scale()).labels, ['Max']);
+  assert.equal(await f.evaluate('document.querySelector(".feed-effort-title").textContent'), '模型默认');
   assert(await f.evaluate('document.querySelector(".feed-model-controls").textContent.includes("新模型不支持")'));
   await f.click('[aria-label="选择模型"]');await f.click('[role="menuitemradio"]','First model');
   await f.click('[aria-label="推理强度"]');

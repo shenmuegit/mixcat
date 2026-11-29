@@ -43,6 +43,36 @@ async function seedHistory(engine, fixture) {
   return { project, source, target, targetDocument };
 }
 
+test('partial project history still shows saved messages and checks the next node', async t => {
+  let saved;
+  const attempts = [];
+  const { click, evaluate, poll, rpc } = await openFeedFixture(t, {
+    nativeFactory() { assert.fail('The fixture handles paging without a native session.'); },
+    async prepare(engine, fixture) {
+      saved = await seedHistory(engine, fixture);
+      const { source, target, project } = saved;
+      source.threads[project.mode] = 'history-source';
+      target.threads[project.mode] = 'history-target';
+      const dispatch = engine.command.bind(engine);
+      engine.command = async command => {
+        if (command.type !== 'read_history') return dispatch(command);
+        attempts.push(command.nodeId);
+        const reply = await dispatch({ type: 'snapshot', projectId: command.projectId });
+        return { ...reply, historyPending: command.nodeId === source.id };
+      };
+    },
+  });
+  await click('button[aria-label="项目"]');
+  await click('#sidebar-project-list button', saved.project.name);
+  await openWorkflowCanvasMenu({ evaluate, poll, rpc });
+  attempts.length = 0;
+  await click('[role=menuitem]', '项目会话历史');
+  await poll(() => evaluate('!!document.querySelector("dialog[open] .inline-warning")'));
+  assert.deepEqual(attempts, [saved.source.id, saved.target.id]);
+  assert.match(await evaluate('document.querySelector("dialog[open] .inline-warning").textContent'), /当前展示已保存记录/);
+  assert.match(await evaluate('document.querySelector("dialog[open] .project-timeline").textContent'), /请准备两份校对材料[\s\S]*收到第二份交接/);
+});
+
 test('project history and document references preserve the original targets', async t => {
   let saved;
   const app = await openFeedFixture(t, { nativeFactory() { assert.fail('Opening saved history must not start Codex'); },

@@ -2,6 +2,12 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { FeedCommand, FeedCommandResult, FeedPage } from '../shared/feed';
 import { COMMAND_JSON_LIMIT } from '../shared/commands';
 import type { FeedExecute } from './FeedWorkspace';
+
+function feedErrorMessage(error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error);
+  return detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+}
+
 export interface FeedFormMemory {
   read<T>(key: string): FeedFormInput<T> | undefined;
   write<T>(key: string, input: FeedFormInput<T>): void;
@@ -78,8 +84,7 @@ export function useFeedForm<T>(key: string, initial: T, memory?: FeedFormMemory)
     catch (error) {
       // An unconfirmed delivery can be retried with the same immutable request.
       const rejected = /个人信息流尚未启动或已关闭|采集工作目录无效|采集任务版本冲突|信息条目不存在|文字超过 256 KiB|来源偏好超过 64 KiB|删除前必须先安全停止并核对当前运行|必须先核对尚未确认结束的运行|采集任务不存在|采集运行不存在|正在删除|已经永久删除|IANA 时区无效|只能插队尚未开始的聊天消息|当前回合已变化或不可插队/.test(String(error));
-      const detail = error instanceof Error ? error.message : String(error);
-      const messageFeedback = sendingMessage ? { kind: 'error' as const, text: detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '') } : undefined;
+      const messageFeedback = sendingMessage ? { kind: 'error' as const, text: feedErrorMessage(error) } : undefined;
       resolveSubmission(pending, rejected ? 'rejected' : 'unconfirmed', clear, messageFeedback);
       throw error;
     } finally {
@@ -94,30 +99,78 @@ export function useFeedForm<T>(key: string, initial: T, memory?: FeedFormMemory)
   return { value, change, submit, busy: busy.current || !!value.submitting };
 }
 
-export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' | 'results' | 'failures' | 'collectionPage', execute: FeedExecute, revision: string | number, onError: (error: string) => void) {
+type FeedPagePresentation = {
+  localMoreError: boolean;
+  beforeMoreCommit?: () => void;
+};
+
+export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' | 'results' | 'failures' | 'collectionPage', execute: FeedExecute, revision: string | number, onError: (error: string) => void, presentation?: FeedPagePresentation) {
   const [items, setItems] = useState<T[]>([]), [cursor, setCursor] = useState<string | null>(null), [loading, setLoading] = useState(false);
+  const [moreError, setMoreError] = useState('');
   const [pageRequest, requestPage] = useState(0);
-  const cache = useRef(new Map<string, { items: T[]; cursor: string | null; pages: number }>());
+  const cache = useRef(new Map<string, { items: T[]; cursor: string | null; pages: number; revision: string | number }>());
   const loadingRef = useRef(false);
   const sequence = useRef(0), pages = useRef(1), prior = useRef(''), executeRef = useRef(execute), errorRef = useRef(onError);
-  executeRef.current = execute; errorRef.current = onError;
+  const presentationRef = useRef(presentation);
+  executeRef.current = execute; errorRef.current = onError; presentationRef.current = presentation;
   const scope = JSON.stringify(command);
   useEffect(() => {
-    const token = ++sequence.current; if (prior.current !== scope) { prior.current = scope; const saved = cache.current.get(scope); pages.current = saved?.pages ?? 1; setItems(saved?.items ?? []); setCursor(saved?.cursor ?? null); }
+    const token = ++sequence.current;
+    const saved = cache.current.get(scope);
+    if (prior.current !== scope) {
+      prior.current = scope;
+      pages.current = saved?.pages ?? 1;
+      loadingRef.current = false;
+      setLoading(false);
+      setMoreError('');
+      setItems(saved?.items ?? []);
+      setCursor(saved?.cursor ?? null);
+    }
+    async function readPage(before?: string | null) {
+      const reply = await executeRef.current({ ...JSON.parse(scope), ...(before ? { cursor: before } : {}) });
+      return reply[field] as FeedPage<T>;
+    }
     void (async () => {
-      const rows: T[] = []; let next: string | undefined;
-      for (let i = 0; i < pages.current; i++) {
-        const reply = await executeRef.current({ ...JSON.parse(scope), ...(next ? { cursor: next } : {}) }); if (sequence.current !== token) return;
-        const page = reply[field] as FeedPage<T>; rows.push(...page.items); next = page.nextCursor ?? undefined; if (!next) break;
+      let rows: T[] = [];
+      let next: string | null = null;
+      if (loadingRef.current && presentationRef.current && saved?.revision === revision && saved.cursor) {
+        const page = await readPage(saved.cursor);
+        if (sequence.current !== token) return;
+        rows = [...saved.items, ...page.items];
+        next = page.nextCursor;
+      } else {
+        // Rebuild the visible range when the authoritative collection revision changes.
+        for (let i = 0; i < pages.current; i++) {
+          const page = await readPage(next);
+          if (sequence.current !== token) return;
+          rows.push(...page.items);
+          next = page.nextCursor;
+          if (!next) break;
+        }
       }
-      cache.current.set(scope, { items: rows, cursor: next ?? null, pages: pages.current }); setItems(rows); setCursor(next ?? null);
-    })().catch(error => { if (token === sequence.current) { pages.current = cache.current.get(scope)?.pages ?? 1; errorRef.current(String(error)); } }).finally(() => { if (token === sequence.current) { loadingRef.current = false; setLoading(false); } });
+      if (loadingRef.current) presentationRef.current?.beforeMoreCommit?.();
+      cache.current.set(scope, { items: rows, cursor: next, pages: pages.current, revision });
+      setItems(rows);
+      setCursor(next);
+    })().catch(error => {
+      if (token !== sequence.current) return;
+      pages.current = cache.current.get(scope)?.pages ?? 1;
+      if (loadingRef.current && presentationRef.current?.localMoreError) {
+        setMoreError(feedErrorMessage(error) || '读取失败，请重试。');
+      } else errorRef.current(String(error));
+    }).finally(() => {
+      if (token === sequence.current) { loadingRef.current = false; setLoading(false); }
+    });
     return () => { sequence.current++; };
   }, [scope, revision, pageRequest]);
   function more() {
     if (!cursor || loadingRef.current) return;
     // Retain requested page depth before a native update can restart the load.
-    pages.current++; loadingRef.current = true; setLoading(true); requestPage(value => value + 1);
+    pages.current++;
+    loadingRef.current = true;
+    setMoreError('');
+    setLoading(true);
+    requestPage(value => value + 1);
   }
-  return { items, cursor, more, loading, loaded: cache.current.has(scope) };
+  return { items, cursor, more, loading, moreError, loaded: cache.current.has(scope) };
 }
