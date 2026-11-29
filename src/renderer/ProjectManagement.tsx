@@ -609,7 +609,18 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           const owner = ownerLabel(row.ownerId);
           const parent = todoById.get(row.parentId ?? ''), context = filtering && !matchingIds.has(row.id);
           const progress = todoItems.some(item => item.parentId === row.id) ? todoProgress(items, row.id) : null;
-          const titleButton = <button type="button" className="item-title issue-title management-row-main" data-item-id={row.id} data-issue-id={row.id} title={`${row.title} · Alt+↑/↓ 调整同级顺序`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" onKeyDown={event => moveWithKeyboard(event, row)} aria-label={`${itemNumber(row)} ${row.title}，第${depth + 1}级${parent ? `，父 Issue ${itemNumber(parent)} ${parent.title}` : ''}${context ? '，匹配结果的上级' : ''}`} aria-expanded={selectedId === row.id}><strong>{row.title}</strong><span className="issue-title-meta"><span className="item-number issue-number">{itemNumber(row)}</span>{context && <span className="todo-context">上级</span>}</span></button>;
+          const updatedAt = new Date(row.updatedAt).toLocaleString(undefined, { hourCycle: 'h23' });
+          const titleButton = <button type="button" className="item-title issue-title management-row-main" data-item-id={row.id} data-issue-id={row.id}
+            title={`${row.title} · Alt+↑/↓ 调整同级顺序`} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" onKeyDown={event => moveWithKeyboard(event, row)}
+            aria-label={`${itemNumber(row)} ${row.title}，第${depth + 1}级${parent ? `，父 Issue ${itemNumber(parent)} ${parent.title}` : ''}${context ? '，匹配结果的上级' : ''}`}
+            aria-expanded={selectedId === row.id}>
+            <strong>{row.title}</strong>
+            <span className="issue-title-meta">
+              <span className="item-number issue-number">{itemNumber(row)}</span>
+              {context && <span className="todo-context">上级</span>}
+              <time className="issue-title-updated" dateTime={row.updatedAt} aria-hidden="true">{updatedAt}</time>
+            </span>
+          </button>;
           return <tr key={row.id} className={`management-row${context ? ' is-ancestor' : ''}${selectedId === row.id ? ' is-selected' : ''}`} data-todo-id={row.id} data-issue-row={row.id} data-drop-position={dropTarget?.id === row.id ? dropTarget.position : undefined} data-drop-indicator={dropIndicator?.id === row.id ? dropIndicator.position : undefined} draggable={todoEditable} onDragStart={event => { if (!todoEditable) return; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('application/x-mixcat-todo', row.id); setDraggingTodo(row.id); }} onDragEnd={() => { setDraggingTodo(null); setDropTarget(null); }} onDragOver={event => {
             if (!todoEditable || !draggingTodo || draggingTodo === row.id) return;
             event.preventDefault(); event.dataTransfer.dropEffect = 'move';
@@ -621,7 +632,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
             <td><span className="todo-progress">{progress?.total ? `${progress.completed}/${progress.total}` : '—'}</span></td>
             <td><span className={`item-priority issue-priority priority-${row.priority}`}>{{ low: '低', normal: '普通', high: '高' }[row.priority]}</span></td>
             <td title={owner}>{owner}</td>
-            <td><time dateTime={row.updatedAt} title={new Date(row.updatedAt).toLocaleString()}>{new Date(row.updatedAt).toLocaleString(undefined, { hourCycle: 'h23' })}</time></td>
+            <td><time dateTime={row.updatedAt} title={updatedAt}>{updatedAt}</time></td>
           </tr>;
         })}</tbody>
       </table></div> : !visible.length && !searchFailed && <p role="status" className="management-empty">{searchPending ? '正在搜索文档…' : loading ? '正在读取…' : search ? '没有匹配的内容' : documentMode === 'archived' ? '没有归档内容' : '还没有文档'}</p>}

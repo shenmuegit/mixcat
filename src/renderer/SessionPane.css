@@ -19,8 +19,11 @@
   flex: 0 1 auto;
   min-width: 0;
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
+  font-weight: 600;
   line-height: 24px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .session-node-status { flex: none; }
@@ -108,6 +111,7 @@
 
 .session-pane .chat-bubble > p { color: inherit; font-size: inherit; line-height: inherit; }
 .session-pane .chat-bubble .project-markdown { font-size: 14px; line-height: 22px; }
+.session-pane .chat-bubble .project-markdown :not(pre) > code { overflow-wrap: anywhere; }
 
 .session-pane .chat-entry[data-user-message] .chat-bubble {
   padding: 8px 10px;
@@ -195,6 +199,12 @@
 .session-queue-row .button { flex: none; min-height: 32px; padding: 0 8px; white-space: nowrap; }
 .session-queue-row .text-button { min-height: 24px; }
 
+.session-pane .node-composer .session-attachments {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-block-end: 4px;
+}
 .session-pane .node-composer .attachment-list {
   flex-wrap: nowrap;
   align-items: start;
@@ -204,8 +214,15 @@
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0 2px;
-  margin: 0 0 4px;
+  margin: 0;
   scrollbar-width: thin;
+}
+.session-pane .node-composer .session-file-attachments {
+  flex-wrap: wrap;
+  height: auto;
+  max-height: 104px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .session-attachment {
@@ -213,9 +230,30 @@
   grid-template-columns: minmax(0, 1fr);
   flex: 0 0 56px;
 }
-.session-attachment[data-arriving] { animation: session-appear 140ms ease-out; }
-.session-attachment[data-departing] { animation: session-attachment-leave 140ms ease-out forwards; }
+.session-attachment[data-arriving] { animation: var(--attachment-enter, session-appear) var(--attachment-duration, 140ms) ease-out; }
+.session-attachment[data-departing] { animation: var(--attachment-leave, session-attachment-leave) var(--attachment-duration, 140ms) ease-out forwards; }
 @keyframes session-attachment-leave { to { opacity: 0; } }
+@keyframes session-file-enter { from { background-color: var(--theme-accent-bg); } }
+@keyframes session-file-leave { to { background-color: var(--theme-hover); opacity: 0; } }
+
+.session-attachment[data-file] {
+  --attachment-enter: session-file-enter;
+  --attachment-leave: session-file-leave;
+  --attachment-duration: 120ms;
+  flex: 0 1 auto;
+  grid-template-columns: 16px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, 240px);
+  min-height: 28px;
+  padding-inline-start: 6px;
+  border: 1px solid var(--theme-line);
+  border-radius: 6px;
+  background: var(--theme-subtle);
+  color: var(--theme-muted);
+}
+.session-attachment[data-file] .session-attachment-label { text-align: start; line-height: 18px; color: var(--theme-text); }
 
 .session-attachment-visual {
   position: relative;
@@ -254,13 +292,21 @@
 .session-pane .attachment-list .session-attachment .icon-button:hover { background: var(--theme-hover); }
 .session-pane .attachment-list .attachment-remove-button:focus-visible { outline-offset: -2px; }
 
-.session-pane .attachment-list .session-attachment-pending {
-  align-self: center;
-  flex: none;
-  padding: 0;
-  border: 0;
+.session-pane .attachment-list .session-attachment[data-file] .icon-button {
+  position: static;
+  border-color: transparent;
   background: transparent;
-  color: var(--theme-muted);
+  transition: background-color 120ms;
+}
+.session-pane .attachment-list .session-attachment[data-file] .icon-button:hover { background: var(--theme-hover); }
+.session-pane .node-composer .session-attachment-error {
+  margin: 0 0 6px;
+  max-height: 72px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw - 32px)); }
@@ -295,7 +341,7 @@ dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw -
 
 .session-pane .session-editor textarea:focus-visible { outline: none; }
 .session-pane .node-composer .composer-bottom { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-.session-pane .composer-bottom .session-attach { display: flex; align-items: center; min-height: 32px; gap: 4px; color: var(--theme-text); }
+.session-pane .composer-bottom .session-attach { display: flex; align-items: center; min-height: 32px; gap: 4px; color: var(--theme-text); font-size: 14px; line-height: 20px; }
 .session-pane .composer-bottom .session-send { margin-inline-start: auto; }
 
 dialog.modal:has(> .review-inbox)[open] {
@@ -491,5 +537,6 @@ dialog.project-history-modal[open] {
   .session-pane .detail-tabs::after, .review-inbox-filters::before { transition: none; }
   .session-pane .current-activity, dialog.modal:has(> .review-inbox)[open] { animation: none; }
   .session-attachment:is([data-arriving], [data-departing]) { animation: none; }
+  .session-pane .attachment-list .session-attachment[data-file] .icon-button { transition: none; }
   dialog.project-history-modal[open], .project-timeline .chat-entry.is-located { animation: none; }
 }
