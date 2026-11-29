@@ -1,6 +1,6 @@
 import { COMFY_TOOLS } from '../shared/comfy';
 import { PersonalCapabilityFields } from './PersonalCapabilityFields';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { WORKFLOW_TOOLS, type CapabilityCatalog, type NodeDefinition, type NodeView, type TaskView } from '../shared/types';
 
 export type DraftNode = Omit<NodeDefinition, 'revision'> & { revision?: number };
@@ -35,12 +35,19 @@ export function NodeConfig({ node, draft: editedDraft, tasks, saving, saveFailed
   const draft = editedDraft ?? node, dirty = !!editedDraft;
   const model = nodeConfigModel(node, tasks, draft);
   const stale = draft.revision !== node.revision, lockReason = nodeConfigLockReason(node.id, tasks);
-  const status = !dirty ? null : saving ? '自动保存中…' : !draft.name.trim() ? '请填写节点名称' : !model ? '请选择模型' : stale ? '配置已变化，当前修改尚未保存' : '等待自动保存…';
+  const nameErrorId = useId();
+  const invalidName = dirty && !draft.name.trim();
+  const status = !dirty || invalidName ? null : saving ? '自动保存中…' : !model ? '请选择模型' : stale ? '配置已变化，当前修改尚未保存' : '等待自动保存…';
   function change(patch: Partial<DraftNode>) { onDraftChange({ ...draft, model, ...patch }); }
   return <form className="form-stack node-config" onSubmit={event => event.preventDefault()}>
     {lockReason && <div className="inline-warning" role="status">{lockReason}</div>}
     {stale && <div className="inline-warning">节点配置已更新。<button type="button" className="text-button" onClick={() => onDraftChange(null)}>载入最新配置</button></div>}
-    <label>节点名称<input required maxLength={80} value={draft.name} onChange={e => change({ name: e.target.value })} /></label>
+    <label className="node-name-field">
+      <span className="field-label">节点名称</span>
+      <input required maxLength={80} value={draft.name} onChange={event => change({ name: event.target.value })}
+        aria-label={invalidName ? '节点名称' : undefined} aria-invalid={invalidName || undefined} aria-describedby={invalidName ? nameErrorId : undefined} />
+      {invalidName && <span id={nameErrorId} className="project-create-error" role="alert">请填写节点名称。</span>}
+    </label>
     <label>职责与指令<textarea aria-label="职责与指令" rows={5} value={draft.instructions} onChange={e => change({ instructions: e.target.value })} /></label>
     <CapabilityFields comfy={comfy} node={{ ...draft, model }} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} hideReasoningDescription />
     <div className={status ? 'config-actions' : 'visually-hidden'}><span className="field-note" role="status">{status}</span></div>

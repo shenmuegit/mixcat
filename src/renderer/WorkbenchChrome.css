@@ -253,12 +253,6 @@
   margin: 0;
 }
 
-.workflow-reset-content .modal-actions .button {
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-}
-
 :is(.project-controls, .workbench-button-group, .workflow-reopen-panel, .workflow-reset-content) button {
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }

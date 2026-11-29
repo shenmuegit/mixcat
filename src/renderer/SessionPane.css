@@ -296,7 +296,7 @@ dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw -
 .session-pane .session-editor textarea:focus-visible { outline: none; }
 .session-pane .node-composer .composer-bottom { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .session-pane .composer-bottom .session-attach { display: flex; align-items: center; min-height: 32px; gap: 4px; color: var(--theme-text); }
-.session-pane .composer-bottom .session-send { min-height: 36px; min-width: 70px; padding: 0 10px; margin-inline-start: auto; transition: background-color 120ms, border-color 120ms; }
+.session-pane .composer-bottom .session-send { margin-inline-start: auto; }
 
 dialog.modal:has(> .review-inbox)[open] {
   display: flex;
@@ -488,7 +488,7 @@ dialog.project-history-modal[open] {
 @keyframes session-appear { from { opacity: 0.8; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .session-pane .detail-tabs::after, .session-pane .session-send, .review-inbox-filters::before { transition: none; }
+  .session-pane .detail-tabs::after, .review-inbox-filters::before { transition: none; }
   .session-pane .current-activity, dialog.modal:has(> .review-inbox)[open] { animation: none; }
   .session-attachment:is([data-arriving], [data-departing]) { animation: none; }
   dialog.project-history-modal[open], .project-timeline .chat-entry.is-located { animation: none; }
