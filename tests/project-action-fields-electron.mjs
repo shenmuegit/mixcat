@@ -11,6 +11,86 @@ async function press(app, key, windowsVirtualKeyCode) {
   }
 }
 
+test('the Mixcat titlebar keeps a 16 px brand mark beside the title in each theme', async t => {
+  const f = await openFeedFixture(t);
+  for (const [theme, deviceScaleFactor] of [['light', 1], ['dark', 1.25], ['violet', 1.25]]) {
+    await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor, mobile: false });
+    const layout = await f.evaluate(`(() => {
+      document.documentElement.dataset.theme = ${JSON.stringify(theme)};
+      const bar = document.querySelector('.window-titlebar');
+      const mark = bar.querySelector('svg');
+      const title = bar.querySelector('span');
+      if (!mark || !title) return null;
+      const markBox = mark.getBoundingClientRect();
+      const textBox = title.getBoundingClientRect();
+      const style = getComputedStyle(bar);
+      return {
+        height: bar.getBoundingClientRect().height, width: markBox.width, logoHeight: markBox.height,
+        gap: textBox.left - markBox.right, title: title.textContent,
+        sameMark: mark.querySelector('path').getAttribute('d') === document.querySelector('.icon-rail .pixel-cat path').getAttribute('d'),
+        currentColor: getComputedStyle(mark).color === style.color,
+        drag: style.getPropertyValue('-webkit-app-region'), focusTargets: bar.querySelectorAll('button, a, [tabindex]').length,
+      };
+    })()`);
+    assert.deepEqual(layout, {
+      height: 32, width: 16, logoHeight: 16, gap: 8, title: 'Mixcat',
+      sameMark: true, currentColor: true, drag: 'drag', focusTargets: 0,
+    }, theme);
+  }
+});
+
+test('template radios align with their titles and fade on native keyboard selection', async t => {
+  const creates = [];
+  const f = await openFeedFixture(t, { onCommand(command) { if (command.type === 'create_project') creates.push(command); } });
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await f.click('.icon-rail button', '项目');
+  await f.click('.projects-page button', '新建项目');
+  const metrics = () => f.evaluate(`[...document.querySelectorAll('input[name=template]')].map(radio => {
+    const title = radio.closest('label').querySelector('.template-choice-heading > strong');
+    const marker = radio.getBoundingClientRect(), heading = title.getBoundingClientRect();
+    return { width: marker.width, height: marker.height, centerDifference: Math.abs((marker.top + marker.bottom - heading.top - heading.bottom) / 2) };
+  })`);
+  const initial = await metrics();
+  assert.equal(initial.length, 4);
+  assert(initial.every(radio => radio.width === 16 && radio.height === 16 && radio.centerDifference <= 1), JSON.stringify(initial));
+
+  await f.evaluate(`(() => {
+    document.querySelector('.project-create-form .input-with-button button').focus();
+    document.querySelector('.template-choices').addEventListener('transitionrun', event => {
+      if (event.pseudoElement === '::after' && event.propertyName === 'opacity') event.target.dataset.dotFaded = '';
+    });
+  })()`);
+  const selectedState = () => f.evaluate(`(() => {
+    const selected = [...document.querySelectorAll('input[name=template]:checked')];
+    const focused = document.activeElement;
+    return {
+      count: selected.length, selected: selected[0]?.value, focused: focused === selected[0],
+      outline: getComputedStyle(focused.closest('label')).outlineWidth,
+      duration: getComputedStyle(focused, '::after').transitionDuration,
+    };
+  })()`);
+  await press(f, 'Tab', 9);
+  const before = await selectedState();
+  assert(before.focused && before.count === 1 && before.outline === '2px');
+  await press(f, 'ArrowRight', 39);
+  const after = await selectedState();
+  assert(after.focused && after.count === 1 && after.selected !== before.selected);
+  assert.equal(after.duration, '0.12s');
+  await f.poll(() => f.evaluate('document.querySelector("input[name=template]:checked").hasAttribute("data-dot-faded")'));
+  assert.deepEqual(await metrics(), initial);
+  await f.screenshot('template-radio-keyboard.png');
+
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await press(f, 'ArrowRight', 39);
+  assert.equal((await selectedState()).duration, '0s');
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  assert.equal(await f.evaluate('getComputedStyle(document.querySelector("input[name=template]:checked")).appearance'), 'auto');
+  await press(f, 'Escape', 27);
+  await f.poll(() => f.evaluate('!document.querySelector(".project-create-dialog[open]")'));
+  assert.equal(creates.length, 0);
+  assert.equal((await f.engine.command({ type: 'snapshot' })).snapshot.projects.length, 0);
+});
+
 test('project fields retain invalid input and attach errors to the affected field', async t => {
   const creates = [];
   const f = await openFeedFixture(t, { onCommand(command) { if (command.type === 'create_project') creates.push(command); } });
