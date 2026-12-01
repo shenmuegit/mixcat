@@ -43,6 +43,24 @@ test('read busy does not enable Stop for inactive projects', () => {
   }
 });
 
+test('pause controls disable after project completion and re-enable for new work', () => {
+  for (const [projectStatus, nodeStatus, disabled] of [
+    ['completed', 'completed', true],
+    ['completed', 'idle', true],
+    ['running', 'running', false],
+  ] as const) {
+    const html = renderToStaticMarkup(createElement(Workbench, { snapshot: {
+      project: { id: 'p', name: 'p', root: 'G:/fixture', status: projectStatus, mode: 'codex', updatedAt: '' },
+      nodes: [{ ...node, status: nodeStatus }, { ...node, id: 'other', status: 'completed' }], tasks: [], handoffs: [], activities: [],
+    }, runtime: null, execute: async () => null, busy: false, error: null, onError() {} }));
+    for (const label of ['全部暂停', '暂停节点']) {
+      const button = html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
+      assert.ok(button);
+      assert.equal(button.includes(' disabled=""'), disabled, label);
+    }
+  }
+});
+
 test('unconfirmed executions disable pause and enable while idle and completed nodes remain pausable', () => {
   for (const status of ['blocked', 'paused'] as const) for (const otherStatus of [null, 'idle', 'completed'] as const) {
     const html = renderToStaticMarkup(createElement(Workbench, { snapshot: {

@@ -562,7 +562,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         {selected && <>
           <div className="node-controls">
             <div className="workbench-button-group" role="group" aria-label="节点运行控制">
-              <button className="button secondary compact" disabled={!!reconciliationReason || ['paused', 'pausing'].includes(selected.status)} title={reconciliationReason} onClick={() => void execute({ type: 'pause_node', projectId: project.id, nodeId: selected.id })}>暂停节点</button>
+              <button className="button secondary compact" disabled={project.status === 'completed' || !!reconciliationReason || ['paused', 'pausing'].includes(selected.status)} title={reconciliationReason} onClick={() => void execute({ type: 'pause_node', projectId: project.id, nodeId: selected.id })}>暂停节点</button>
               <button className="button secondary compact" disabled={!!reconciliationReason || !['paused', 'pausing'].includes(selected.status)} title={reconciliationReason} onClick={() => void execute({ type: 'resume_node', projectId: project.id, nodeId: selected.id })}>启用节点</button>
             </div>
           </div>
