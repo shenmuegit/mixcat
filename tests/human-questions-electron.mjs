@@ -14,6 +14,10 @@ const question={kind:'question',id:'saved-question',projectId:'p',checkpointId:'
 const initial={project:{id:'p',name:'Project',root:${JSON.stringify(fixture)},goal:'Question fixture',mode:'codex',status:'idle',updatedAt:''},nodes:[node('design','设计',0),node('product','产品经理',350)],tasks:[],handoffs:[],activities:[],conversation:[],reviewPolicy:{revision:0,checkpoints:[]},humanReviews:[question],requests:[{key:'native-question',id:1,projectId:'p',nodeId:'product',method:'item/tool/requestUserInput',params:{questions:[{id:'format',question:'需要 .exe 还是浏览器网页？',options:[{label:'.exe',description:'Windows 客户端'},{label:'网页',description:'浏览器页面'}]}]}},{key:'approval',id:2,projectId:'p',nodeId:'design',method:'item/commandExecution/requestApproval',params:{command:'fixture'}}]};
 initial.nodes.push(node('waiting','实施',700));
 initial.tasks.push({id:'downstream',nodeId:'waiting',status:'waiting_review',instruction:'等上游核对',reviewDependencies:[{checkpointId:question.checkpointId,checkpointRevision:1,reviewId:question.id,version:1}]});
+initial.conversation = ['design', 'product'].map((nodeId, seq) => ({
+  id: 'message-' + nodeId, seq, nodeId, taskId: null, threadId: null, turnId: null, itemId: null,
+  direction: 'input', source: { kind: 'system' }, text: '请继续处理交付。', content: null, createdAt: question.createdAt,
+}));
 const commands=[],dirty=[];let nativeAttempts=0,answerAttempts=0;
 window.mixcat={inspect:async id=>({id,status:'failed',error:'Fixture answer save failed'}),panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},chooseAttachments:async()=>[]};
 function Fixture(){const[snapshot,setSnapshot]=useState(initial),[error,setError]=useState(null);window.fixture={inspect:()=>({snapshot,commands,dirty}),free:(opinion=false)=>setSnapshot(s=>({...s,humanReviews:[...s.humanReviews,{...question,kind:opinion?'review':'question',id:opinion?'opinion-review':'free-question',checkpointId:opinion?'opinion-review':'free-question',title:opinion?'核对交付意见':question.title,content:'请补充需要的功能。'}]})),multi:(mixed=false)=>setSnapshot(s=>({...s,requests:[...s.requests,{key:'multi-native',id:4,projectId:'p',nodeId:'design',method:'item/tool/requestUserInput',params:{questions:[{id:'format',question:'交付形式？',options:[{label:'桌面'},{label:'网页'}]},{id:'theme',question:'配色？',options:mixed?null:[{label:'浅色'},{label:'深色'}]}]}}]})),history:()=>setSnapshot(s=>({...s,humanReviews:[...s.humanReviews,...Array.from({length:8},(_,i)=>({...question,id:'history-'+i,checkpointId:'history-'+i,status:'approved',content:'已回答的历史问题。'.repeat(30),decision:{comment:'保留历史回答',createdAt:''}}))]})),ask:()=>setSnapshot(s=>({...s,requests:[...s.requests,{key:'new-native',id:3,projectId:'p',nodeId:'design',method:'item/tool/requestUserInput',params:{questions:[{id:'latest',question:'新提问：是否继续？',options:[{label:'继续',description:'继续处理本任务'},{label:'补充要求',description:'先说明具体要求'}]}]}}]}))};
@@ -30,6 +34,11 @@ const marker = id => `.react-flow__node[data-id="${id}"] .node-review-marker`;
 const openReview = id => click(marker(id));
 const markedNodes = () => evaluate("[...document.querySelectorAll('.node-review-marker')].map(button=>button.closest('.react-flow__node').dataset.id).sort()");
 const productBounds = () => evaluate("document.querySelector('.react-flow__node[data-id=product] .conversation-node').getBoundingClientRect().toJSON()");
+const messageToCardGap = () => evaluate(`(() => {
+  const message = document.querySelector('.session-message-stack .node-chat-history > .chat-entry:last-child');
+  const card = document.querySelector('.session-message-stack .human-reviews .review-card');
+  return message && card ? card.getBoundingClientRect().top - message.getBoundingClientRect().bottom : null;
+})()`);
 try {
   await poll(() => evaluate("!!document.querySelector('#task-instruction')"));
   await poll(async () => (await markedNodes()).length === 2);
@@ -43,6 +52,7 @@ try {
   await evaluate("document.documentElement.dataset.theme='dark'");
   await poll(() => evaluate("getComputedStyle(document.querySelector('.node-review-marker')).backgroundColor === 'rgb(60, 49, 36)'"));
   await screenshot('pending-review-nodes.png');
+  assert.equal(await messageToCardGap(), 16, 'A pending question has a 16px gap from the preceding message');
   const designPosition = () => evaluate("document.querySelector('.react-flow__node[data-id=design]').style.transform");
   await evaluate(`document.querySelector(${JSON.stringify(marker('design'))}).focus()`);
   const designBefore = await designPosition();
@@ -123,6 +133,9 @@ try {
   assert.equal(state.snapshot.requests[0].key,'approval');
   await poll(async () => (await markedNodes()).length === 0);
   await click('dialog button[aria-label="关闭弹窗"]');
+  assert.match(await evaluate("document.querySelector('.session-message-stack .review-card').textContent"), /已回答/);
+  await screenshot('answered-question.png');
+  assert.equal(await messageToCardGap(), 16, 'An answered question keeps the 16px gap');
   assert.equal(await evaluate("document.querySelector('#task-instruction').value"),'保留消息草稿');
   await evaluate('window.fixture.free()');
   await openReview('design');
@@ -193,5 +206,13 @@ try {
   await click(`${opinion} button`, '提出修改');
   assert.equal(await evaluate(`document.querySelector('${opinion} textarea').value`), note);
   await screenshot('review-opinion.png');
-  console.log(JSON.stringify({fixture,directClick:'passed',keyboard:'passed',nativeSingleAndMultiple:'passed',freeAnswer:'passed',reviewOpinion:'passed',retryAndDrafts:'passed',themesAndLatest:'passed'}));
+  await click('dialog button[aria-label="关闭弹窗"]');
+  await click('.react-flow__node[data-id=product]');
+  await poll(() => evaluate("!!document.querySelector('.session-message-stack [data-entry-id=message-product]')"));
+  assert(await evaluate(`(() => {
+    const message = document.querySelector('[data-entry-id=message-product]');
+    const stack = message.closest('.session-message-stack');
+    return stack.getBoundingClientRect().bottom - message.getBoundingClientRect().bottom === parseFloat(getComputedStyle(stack).paddingBlockEnd);
+  })()`), 'A node with only a message has only its usual bottom padding');
+  console.log(JSON.stringify({fixture,directClick:'passed',keyboard:'passed',nativeSingleAndMultiple:'passed',freeAnswer:'passed',reviewOpinion:'passed',retryAndDrafts:'passed',themesAndLatest:'passed',messageToCardSpacing:'passed'}));
 } finally { await driver.close(); }
