@@ -22,14 +22,22 @@ test('workflow reset is available for idle and finished sessions including an em
   assert.match(render({ ...project, nodes: [] }), /<button[^>]*>重置工作流<\/button>/);
 });
 
-test('workflow reset explains and blocks unfinished tasks, transitions, native requests and pending submissions', () => {
+test('unfinished tasks and execution transitions leave the reset confirmation available', () => {
   const unfinished = (['running', 'paused', 'queued', 'waiting_source', 'waiting_review', 'needs_reconciliation'] as const).map(status => ({ ...project, tasks: [{ id: status, nodeId: node.id, status } as TaskView] }));
   const transitions = (['starting', 'running', 'pausing', 'resuming'] as const).map(status => ({ ...project, nodes: [{ ...node, status }] }));
-  const requesting = { ...project, requests: [{ key: 'approval', nodeId: null } as any] };
-  for (const snapshot of [...unfinished, ...transitions, requesting]) {
-    const html = render(snapshot);
-    assert.match(html, /<button[^>]*disabled=""[^>]*title="[^"]*(?:停止|处理|核对)[^"]*"[^>]*>重置工作流<\/button>/);
+  for (const html of [...unfinished, ...transitions].map(snapshot => render(snapshot)).concat(render(project, false, true))) {
+    assert.doesNotMatch(html, /工作流仍有未完成任务或启动操作/);
+    const reset = html.match(/<button[^>]*>重置工作流<\/button>/)?.[0];
+    assert.ok(reset);
+    assert.doesNotMatch(reset, / disabled=""/);
   }
+});
+
+test('workflow reset blocks while a native request or another command is pending', () => {
+  const requesting = { ...project, requests: [{ key: 'approval', nodeId: null } as any] };
+  assert.match(render(requesting), /<button[^>]*disabled=""[^>]*title="工作流仍有待回应请求，请先处理请求后重置。"[^>]*>重置工作流<\/button>/);
   assert.match(render(project, true), /<button[^>]*disabled=""[^>]*>重置工作流<\/button>/);
-  assert.match(render(project, false, true), /<button[^>]*disabled=""[^>]*>重置工作流<\/button>/);
+  const submitting = render(project, true, true);
+  assert.doesNotMatch(submitting, /工作流仍有未完成任务或启动操作/);
+  assert.match(submitting, /<button[^>]*disabled=""[^>]*title="请等待当前操作完成。"[^>]*>重置工作流<\/button>/);
 });
