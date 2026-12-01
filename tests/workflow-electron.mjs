@@ -243,8 +243,14 @@ try {
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.canvas-context-menu button')).some(button => button.textContent === '删除节点' && button.disabled && button.title.includes('未完成任务'))"), true);
   for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await poll(() => evaluate("!document.querySelector('.canvas-context-menu')"));
-  assert.equal(await evaluate("[...document.querySelectorAll('.project-controls button')].find(e=>e.textContent==='重置工作流').disabled"), true);
-  assert.match(await evaluate("document.querySelector('.workflow-reset-reason').textContent"), /未完成任务/);
+  assert.equal(await evaluate("document.querySelector('.workflow-reset-reason')===null"), true);
+  const runningTasks = (await state()).tasks;
+  await click('.project-controls button', '重置工作流');
+  await poll(() => evaluate("!!document.querySelector('dialog[open] .workflow-reset-description')"));
+  assert.equal(await evaluate("document.querySelector('dialog[open] .danger-button').disabled"), false);
+  await click('dialog[open] button', '取消');
+  await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement?.matches('.workflow-reset-action')"));
+  assert.deepEqual((await state()).tasks, runningTasks);
   await click('[role=tab]', '配置');
   assert.equal(await evaluate("document.querySelector('.node-config').textContent.includes('后自动保存配置')"), true);
   const before = (await state()).nodes.find(n => n.id === 'plan');
@@ -332,7 +338,7 @@ try {
   assert.equal(newCalls.filter(call=>call.method==='thread/start').length,1);
   assert.equal(newCalls.filter(call=>call.method==='thread/resume').length,0);
   assert.equal(fresh.conversation.some(entry=>entry.text.includes('hold busy node')),false);
-  writeFileSync(safe(join(evidence,'task-3-electron-result.json')),JSON.stringify({passed:true,fixture,project,geometry,nodes:restored.nodes.length,checks:['canvas right click create with real model/instructions','node right click creates associated edge','condition edit/delete mouse hit targets','canvas/node Shift+F10 menu and focus','keyboard associated placement matches mouse','running node mouse drag preserves revision/thread','busy config save disabled','renderer reload preserves layout','full restart preserves layout and edge deletion','busy reset disabled','reset cancellation preserves history and draft','confirmed reset clears history/thread bindings/draft and retains graph','project history stays empty','reset survives full restart','next message starts fresh native thread'],nativeModels:false},null,2));
+  writeFileSync(safe(join(evidence,'task-3-electron-result.json')),JSON.stringify({passed:true,fixture,project,geometry,nodes:restored.nodes.length,checks:['canvas right click create with real model/instructions','node right click creates associated edge','condition edit/delete mouse hit targets','canvas/node Shift+F10 menu and focus','keyboard associated placement matches mouse','running node mouse drag preserves revision/thread','busy config save disabled','renderer reload preserves layout','full restart preserves layout and edge deletion','running workflow opens and cancels reset without changing tasks','reset cancellation preserves history and draft','confirmed reset clears history/thread bindings/draft and retains graph','project history stays empty','reset survives full restart','next message starts fresh native thread'],nativeModels:false},null,2));
   console.log('PASS isolated workflow Electron interaction/reload/restart');
 } catch(error) {
   console.log(JSON.stringify(await evaluate("[...document.querySelectorAll('.react-flow__edge-text')].map(e=>{const r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{text:e.textContent,rect:{x:r.x,y:r.y,width:r.width,height:r.height},pointer:getComputedStyle(e).pointerEvents,hit:hit?.outerHTML.slice(0,350),parent:e.parentElement?.outerHTML.slice(0,200)}})")));

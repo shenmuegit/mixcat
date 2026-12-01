@@ -164,10 +164,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const resumableNodes = snapshot.nodes.filter(node => !reconciliationNodes.has(node.id) && snapshot.resumeNodeIds?.includes(node.id) && ['paused', 'pausing'].includes(node.status));
   const canResumeAll = resumableNodes.length > 0 || snapshot.nodes.some(node => node.status === 'paused' && !snapshot.tasks.some(task => task.nodeId === node.id && ['running', 'paused', 'queued', 'waiting_source', 'needs_reconciliation'].includes(task.status)));
   const deletingNode = snapshot.nodes.find(node => node.id === deletingId);
-  const resetReason = pendingExecution || snapshot.tasks.some(task => !['completed', 'failed', 'cancelled'].includes(task.status))
-    || snapshot.nodes.some(node => ['starting', 'running', 'pausing', 'resuming'].includes(node.status))
-    ? '工作流仍有未完成任务或启动操作，请先停止本轮并核对后重置。'
-    : snapshot.requests?.length ? '工作流仍有待回应请求，请先处理请求后重置。' : null;
+  const resetReason = snapshot.requests?.length ? '工作流仍有待回应请求，请先处理请求后重置。' : null;
   const resetAvailability = resetReason ?? (busy || resetting ? '请等待当前操作完成。' : null);
   const { reviewNodeIds, otherRequests } = useMemo(() => {
     const reviewNodeIds = new Set<string | null>((snapshot.humanReviews ?? []).filter(review => review.status === 'pending').map(review => review.nodeId));
