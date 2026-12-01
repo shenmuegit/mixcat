@@ -16,12 +16,12 @@ test('configuration discovery after restart does not inspect or resume a saved p
   await f.send('plan');
   await until(() => f.clients[0]?.calls.some(call => call.method === 'turn/start'));
   const task = (await f.engine.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!.tasks[0];
+  await f.engine.command({ type: 'pause_node', projectId: f.projectId, nodeId: 'plan' });
   f.clients[0].options.onEvent({ method: 'turn/completed', params: { threadId: task.threadId, turn: { id: task.turnId, status: 'completed', items: [] } } });
   const completed = (await f.engine.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!;
   assert.equal(completed.tasks[0].status, 'completed');
   const saved = completed.nodes.find(node => node.id === 'plan')!;
   await f.engine.command({ type: 'save_node', projectId: f.projectId, node: { ...saved, model: 'chosen', skills: [{ name: 'Selected skill', path: 'selected-skill' }], plugins: [{ name: 'Selected plugin', id: 'selected@local' }] } });
-  await f.engine.command({ type: 'pause_node', projectId: f.projectId, nodeId: 'plan' });
   await f.engine.close();
 
   const calls: string[] = [];

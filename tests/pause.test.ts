@@ -11,6 +11,29 @@ import { accountFixture } from './account-fixture.js';
 import { collaborationFixture } from './collaboration-fixture.js';
 import { reviewFixture } from './human-review-fixture.js';
 
+test('completed workflows ignore project and node pause commands', async t => {
+  const f = await fixture(t);
+  const snapshot = async () => (await f.engine.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!;
+  await f.send('plan');
+  await until(() => f.clients[0]?.calls.some(call => call.method === 'turn/start'));
+  const [task] = (await snapshot()).tasks;
+  f.clients[0].options.onEvent({ method: 'turn/completed', params: { threadId: task.threadId, turn: { id: task.turnId, status: 'completed' } } });
+  const completed = await snapshot();
+  assert.equal(completed.project.status, 'completed');
+  assert.equal(completed.nodes.find(node => node.id === 'plan')?.status, 'completed');
+  assert.equal(completed.nodes.find(node => node.id === 'implement')?.status, 'idle');
+
+  for (const command of [
+    { type: 'pause', projectId: f.projectId },
+    { type: 'pause_node', projectId: f.projectId, nodeId: 'plan' },
+    { type: 'pause_node', projectId: f.projectId, nodeId: 'implement' },
+    { type: 'pause_node', projectId: f.projectId, nodeId: 'removed-node' },
+  ] as const) {
+    const result = await f.engine.command(command);
+    assert.deepEqual(result.snapshot.selected, completed);
+  }
+});
+
 for (const type of ['resume', 'resume_node'] as const) test(`enabling idle nodes after stop and pause: ${type}`, async t => {
   const f = await fixture(t);
   await f.engine.command({ type: 'stop', projectId: f.projectId });
