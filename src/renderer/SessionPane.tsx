@@ -13,6 +13,7 @@ import { MessageCopyFeedback, type MessageCopyFeedbackHandle } from './MessageCo
 import { NativeRequestCard, type NativeQuestionFeedback } from './NativeRequests';
 import { NodePanels } from './NodePanels';
 import { ReviewCount } from './ReviewCount';
+import { ImportantNotices, type ReviewNotice } from './ImportantNotices';
 import { HumanReviews, pendingReviewItems, type ReviewAction } from './HumanReviews';
 import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/native-requests';
 import { ReferenceEditor } from './ReferenceEditor';
@@ -29,7 +30,7 @@ const nodeStatusLabels: Record<NodeView['status'], string> = {
   idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接',
   paused: '已暂停', queued: '排队中', blocked: '需处理', completed: '已完成'
 };
-export interface SessionPaneHandle { history(): void; reviews(nodeId?: string): void; config(): void; conversation(): void; latest(nodeId?: string): void; reset(): void; discard(nodeId: string): void; open(path: string): void; }
+export interface SessionPaneHandle { history(): void; reviews(nodeId?: string, restoreFocus?: () => void): void; config(): void; conversation(): void; latest(nodeId?: string): void; reset(): void; discard(nodeId: string): void; open(path: string): void; }
 type SessionDrafts = Record<string, { text: string; attachments: NativeInput[]; context?: WorkContext }>;
 type NativeAnswer = { answers: Record<string, string>; feedback?: NativeQuestionFeedback };
 type DepartingAttachment = { nodeId: string; item: NativeInput; index: number };
@@ -224,18 +225,34 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const catalogNodeId = useRef<string | null>(selected?.id ?? null);
   catalogNodeId.current = selected?.id ?? null;
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [reviewScope, setReviewScope] = useState<{ nodeId?: string } | null>(null);
+  const [reviewScope, setReviewScope] = useState<{ nodeId?: string; restoreFocus?: () => void } | null>(null);
   const reviewsOpen = reviewScope !== null;
   const reviewNodeId = reviewScope?.nodeId;
   const [reviewFilter, setReviewFilter] = useState<(typeof reviewFilters)[number][0]>('all');
   const reviewViewport = useRef<HTMLDivElement>(null);
   const reviewPositions = useRef<Partial<Record<typeof reviewFilter, number>>>({});
+  const lastReviewFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (reviewViewport.current) reviewViewport.current.scrollTop = reviewPositions.current[reviewFilter] ?? 0;
   }, [reviewFilter, reviewsOpen]);
+  useLayoutEffect(() => {
+    const viewport = reviewViewport.current, previous = lastReviewFocus.current;
+    if (!reviewNodeId || !viewport || !previous) return;
+    const active = document.activeElement;
+    if (active !== document.body && active !== viewport.closest('dialog')) return;
+    if (viewport.contains(previous)) {
+      if (!previous.matches(':disabled') && previous.getClientRects().length) previous.focus({ preventScroll: true });
+    } else {
+      viewport.closest('.review-inbox')?.querySelector<HTMLButtonElement>('.review-inbox-filters [aria-pressed=true]')?.focus({ preventScroll: true });
+    }
+  });
   function filterReviews(filter: typeof reviewFilter) {
     reviewPositions.current[reviewFilter] = reviewViewport.current?.scrollTop ?? 0;
     setReviewFilter(filter);
+  }
+  function closeReviews() {
+    setReviewScope(null);
+    if (reviewScope?.restoreFocus) requestAnimationFrame(reviewScope.restoreFocus);
   }
   const questions = (snapshot.requests ?? []).filter(request => classifyNativeRequest(request) === 'question' && (!reviewNodeId || request.nodeId === reviewNodeId));
   const inboxArrivals = useArrivingRecords(questions.map(request => request.key), reviewNodeId ?? project.id, reviewsOpen);
@@ -245,6 +262,31 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const reviewTotal = questionCount + reviewCount;
   const reviewSource = reviewNodeId ? snapshot.nodes.find(node => node.id === reviewNodeId)?.name : undefined;
   const reviewTitle = reviewSource ? `${reviewSource} · 待人工核对` : '待人工核对';
+  const reviewNotices: ReviewNotice[] = [];
+  if (reviewNodeId) {
+    if (reviewFilter !== 'reviews') for (const request of questions) {
+      const prompt = request.params?.questions?.[0]?.question;
+      const feedback = nativeAnswers[request.key]?.feedback;
+      reviewNotices.push({ id: request.key, source: 'request', kind: 'question', title: typeof prompt === 'string' && prompt.trim() ? prompt : 'Codex 需要你的回答',
+        time: request.receivedAt, unavailableReason: feedback?.state === 'unavailable' ? feedback.message : undefined });
+    }
+    for (const review of pendingReviews) {
+      const kind = review.kind === 'question' ? 'question' : 'review';
+      if (reviewFilter === 'all' || reviewFilter === (kind === 'question' ? 'questions' : 'reviews')) {
+        reviewNotices.push({ id: review.id, source: 'review', kind, title: review.title, time: review.createdAt });
+      }
+    }
+  }
+  function locateReviewNotice(notice: ReviewNotice) {
+    if (notice.unavailableReason) return notice.unavailableReason;
+    const id = CSS.escape(notice.id);
+    const viewport = reviewViewport.current;
+    const card = viewport?.querySelector(notice.source === 'request' ? `[data-native-request-key="${id}"]` : `[data-review-id="${id}"]`);
+    const heading = card?.querySelector<HTMLElement>(notice.source === 'request' ? '.native-question > legend' : 'h3');
+    if (!viewport || !card || !heading?.getClientRects().length) return '原事项当前无法打开。';
+    heading.focus({ preventScroll: true });
+    viewport.scrollTop += card.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+  }
   const nativeResponses = useRef(new Set<string>());
   function setQuestionFeedback(key: string, feedback?: NativeQuestionFeedback) {
     setNativeAnswers(current => current[key] || feedback?.state === 'sending'
@@ -644,7 +686,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     setLatestConversation({ nodeId });
   }, [nodeId]);
   useImperativeHandle(ref, () => ({
-    history: () => { setLocation(null); void openProjectHistory(); }, reviews: nodeId => { reviewPositions.current = {}; setReviewFilter('all'); setReviewScope({ nodeId }); }, config: () => setTab('config'), conversation: () => setTab('conversation'),
+    history: () => { setLocation(null); void openProjectHistory(); }, reviews: (nodeId, restoreFocus) => { reviewPositions.current = {}; lastReviewFocus.current = null; setReviewFilter('all'); setReviewScope({ nodeId, restoreFocus }); }, config: () => setTab('config'), conversation: () => setTab('conversation'),
     latest: (targetId = nodeId) => { setLocation(null); setLatestConversation({ nodeId: targetId }); },
     open: path => setResourceIntent({ nodeId, path }),
     reset: () => { sessionRequest.current++; resourceRequest.current++; loadedHistory.current.clear(); for (const [key, action] of actionStore) if ('projectId' in action.command && action.command.projectId === project.id) actionStore.delete(key); setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null); setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory(); setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation'); },
@@ -775,8 +817,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         }} />)}
     {reviewsOpen && <Dialog title={`${reviewTitle} ${reviewTotal}`}
       titleContent={<span className="review-inbox-title"><span>{reviewTitle}</span><ReviewCount count={reviewTotal} /></span>}
-      onClose={() => setReviewScope(null)}>
-      <div className="review-inbox">
+      onClose={closeReviews}>
+      <div className="review-inbox" onFocusCapture={event => {
+        const target = event.target;
+        lastReviewFocus.current = target.closest('.important-notices, .review-inbox-question, .review-card') ? target : null;
+      }}>
         <div className="review-inbox-filters" role="group" aria-label="核对事项筛选" data-filter={reviewFilter}>
           {reviewFilters.map(([value, label], index) => {
             const count = value === 'questions' ? questionCount : value === 'reviews' ? reviewCount : undefined;
@@ -790,10 +835,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         </div>
         <div className="review-inbox-body" ref={reviewViewport}>
           {error && <p className="inline-error" role="alert">{error}</p>}
+          {reviewNodeId && <ImportantNotices key={reviewNodeId} notices={reviewNotices} onLocate={locateReviewNotice} />}
           {(reviewFilter === 'all' ? !(questionCount + reviewCount) : reviewFilter === 'questions' ? !questionCount : !reviewCount) &&
             <p className="review-inbox-empty" role="status">{reviewFilter === 'questions' ? '当前没有待回答的问题。' : reviewFilter === 'reviews' ? '当前没有待核对的材料。' : '当前没有待处理的事项。'}</p>}
           <div hidden={reviewFilter === 'reviews'}>
-            {questions.map(request => <div className="review-inbox-question" key={request.key} data-arriving={inboxArrivals.has(request.key) || undefined}>
+            {questions.map(request => <div className="review-inbox-question" key={request.key} data-native-request-key={request.key} data-arriving={inboxArrivals.has(request.key) || undefined}>
               <header>
                 <NodeSource nodes={historyNodes} nodeId={request.nodeId ?? undefined} fallback={request.nodeId ? '节点' : '项目会话'} />
                 <strong>待回答</strong>
