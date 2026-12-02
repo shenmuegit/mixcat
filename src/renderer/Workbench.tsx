@@ -15,9 +15,10 @@ import { pendingReviewItems, type ReviewAction } from './HumanReviews';
 import type { WorkbenchRequest } from './ProjectManagement';
 import { SessionPane, type SessionPaneHandle } from './SessionPane';
 
-import type { Execute } from './execute-command';
+import { commandMessage, type Execute } from './execute-command';
 type WorkflowNode = Node<{ node: NodeView; model: string | null; onReview?: (trigger: HTMLButtonElement) => void }, 'conversation'>;
 type CanvasNode = WorkflowNode | GroupCanvasNode;
+type ResetAttempt = { id: string; dismissed: boolean; finishSessionReset?: (dismissed: boolean) => void };
 const labels: Record<string, string> = { idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接', paused: '已暂停', blocked: '需处理', completed: '已完成', queued: '排队中', waiting_source: '等待来源', waiting_review: '等待核对', failed: '失败', needs_reconciliation: '状态待核对', cancelled: '已取消' };
 const minCanvasZoom = .2, maxCanvasZoom = 1.5;
 const workingStates = ['starting', 'running', 'pausing', 'resuming'];
@@ -117,6 +118,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const resetTrigger = useRef<HTMLButtonElement>(null);
   const resetDescriptionId = useId();
   const resetAvailabilityId = useId();
+  const resetGuardId = useId(), resetErrorId = useId();
   const [detailsWidth, setDetailsWidth] = useState(420);
   const [resizingDetails, setResizingDetails] = useState(false);
   function resizeDetails(width: number) { setDetailsWidth(Math.max(320, Math.min(width, Math.max(320, (detailsBody.current?.clientWidth ?? 690) - 270)))); }
@@ -155,7 +157,15 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const [edgeDraft, setEdgeDraft] = useState<WorkflowEdge | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [unconfirmedReset, setUnconfirmedReset] = useState<ResetAttempt | null>(null);
   const resetInFlight = useRef(false);
+  const restoreResetFocus = useRef(false);
+  useEffect(() => {
+    if (resetOpen || !restoreResetFocus.current) return;
+    restoreResetFocus.current = false;
+    (resetTrigger.current?.disabled ? canvasFocus.current : resetTrigger.current)?.focus({ preventScroll: true });
+  }, [resetOpen]);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const reconciliationNodes = new Set(snapshot.tasks.filter(task => task.status === 'needs_reconciliation' && !task.steering).map(task => task.nodeId));
   const canPauseAll = project.status !== 'completed' && snapshot.nodes.some(node => !reconciliationNodes.has(node.id) && !['paused', 'pausing'].includes(node.status));
@@ -164,6 +174,8 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const deletingNode = snapshot.nodes.find(node => node.id === deletingId);
   const resetReason = snapshot.requests?.length ? '工作流仍有待回应请求，请先处理请求后重置。' : null;
   const resetAvailability = resetReason ?? (busy || resetting ? '请等待当前操作完成。' : null);
+  const resetGuard = !resetting && !unconfirmedReset ? resetAvailability : null;
+  const resetLabel = unconfirmedReset ? (resetting ? '核对中…' : '核对重置结果') : (resetting ? '重置中…' : '确认重置');
   const { reviewNodeIds, otherRequests } = useMemo(() => {
     const reviewNodeIds = new Set<string | null>(pendingReviewItems(snapshot.humanReviews ?? []).map(review => review.nodeId));
     const otherRequests = [];
@@ -271,15 +283,39 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     if (!target || document.activeElement !== target) canvasFocus.current?.focus({ preventScroll: true });
   }
   function closeReset() {
+    setUnconfirmedReset(current => current && { ...current, dismissed: true });
+    if (!unconfirmedReset) setResetError('');
+    restoreResetFocus.current = true;
     setResetOpen(false);
-    requestAnimationFrame(() => (resetTrigger.current?.disabled ? canvasFocus.current : resetTrigger.current)?.focus());
   }
   async function resetWorkflow() {
-    if (busy || resetInFlight.current || resetReason) return;
-    resetInFlight.current = true; setResetting(true);
+    if (resetInFlight.current || resetGuard) return;
+    resetInFlight.current = true; setResetting(true); setResetError('');
+    const attempt = unconfirmedReset ?? { id: crypto.randomUUID(), dismissed: false, finishSessionReset: session.current?.prepareReset() };
+    const command = { type: 'reset_workflow', projectId: project.id, confirmed: true } as const;
     try {
-      if (!(await execute({ type: 'reset_workflow', projectId: project.id, confirmed: true }))) return;
-      session.current?.reset(); closeReset();
+      let failure = '';
+      const captureFailure = (error: unknown) => { failure = commandMessage(error); return null; };
+      let reply = unconfirmedReset ? null : await execute(command, attempt.id, { handleFailure: 'caller' }).catch(captureFailure);
+      if (!reply) {
+        const inspected = await window.mixcat?.inspect?.(attempt.id).catch(() => null);
+        const receipt = inspected?.id === attempt.id ? inspected : null;
+        if (receipt?.status === 'failed' || receipt?.status === 'cancelled') {
+          setUnconfirmedReset(null);
+          setResetError(receipt.error || failure || '重置已结束，请重新确认后重试。');
+          return;
+        }
+        if (receipt?.status === 'succeeded' && receipt.result) {
+          reply = await execute(command, attempt.id, { handleFailure: 'caller', confirmedReceipt: receipt }).catch(captureFailure);
+        }
+        if (!reply) {
+          setUnconfirmedReset(attempt);
+          setResetError(failure ? `重置结果尚未确认。${failure}` : '重置结果尚未确认，请稍后核对。');
+          return;
+        }
+      }
+      attempt.finishSessionReset?.(attempt.dismissed);
+      setUnconfirmedReset(null); setResetError(''); closeReset();
     } finally { resetInFlight.current = false; setResetting(false); }
   }
   function create(position: NodeDefinition['position'], relatedTo?: string) {
@@ -373,8 +409,9 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
           <button className="button secondary compact" disabled={!canPauseAll} onClick={() => void execute({ type: 'pause', projectId: project.id })}>全部暂停</button>
           <button className="button secondary compact" disabled={!canResumeAll} title="续接全部暂停时记录的运行节点，其他空闲节点恢复待命" onClick={() => void execute({ type: 'resume', projectId: project.id })}>全部开启</button>
           <button className="button secondary compact" disabled={!pendingExecution && !['running', 'pausing', 'paused', 'blocked'].includes(project.status)} onClick={() => void execute({ type: 'stop', projectId: project.id })}>停止本轮</button>
-          <button ref={resetTrigger} type="button" className="button secondary compact danger-button workflow-reset-action" disabled={!!resetAvailability} aria-describedby={resetReason ? resetAvailabilityId : undefined} title={resetAvailability ?? '清空所有节点的会话与执行记录，下次发送建立新会话'} onClick={() => setResetOpen(true)}>重置工作流</button>
+          <button ref={resetTrigger} type="button" className="button secondary compact danger-button workflow-reset-action" disabled={!!resetAvailability} aria-describedby={resetAvailability ? resetAvailabilityId : undefined} title={resetAvailability ?? '清空所有节点的会话与执行记录，下次发送建立新会话'} onClick={() => setResetOpen(true)}>重置工作流</button>
         </div>
+        {resetAvailability && <p id={resetAvailabilityId} className="workflow-reset-reason">{resetAvailability}</p>}
         {otherRequests.length > 0 && <button type="button" className="text-button workflow-request-button" onClick={() => {
           const nodeId = otherRequests[0].nodeId;
           if (nodeId) setSelectedId(nodeId);
@@ -382,7 +419,6 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
           setDetailsOpen(true);
         }}>{otherRequests.length} 个请求待回应</button>}
         {hasUnassignedReview && <button type="button" className="text-button workflow-request-button" onClick={() => openReviews()}>查看项目待回应事项</button>}
-        {resetReason && <p id={resetAvailabilityId} className="workflow-reset-reason">{resetReason}</p>}
       </div>
     </header>
     <div ref={detailsBody} style={{ '--details-width': detailsWidth + 'px' } as CSSProperties} className={detailsOpen ? 'workbench-body' : 'workbench-body details-collapsed'}><section className="canvas-column" aria-label="工作流画布">
@@ -466,17 +502,21 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       initialFocus={resetCancel} descriptionId={resetDescriptionId} onClose={() => { if (!resetInFlight.current) closeReset(); }}>
       <div className="workflow-reset-content">
         <div className="workflow-reset-scroll">
-          <p id={resetDescriptionId} className="workflow-reset-description">将重置项目 <strong>{project.name}</strong>。节点恢复空闲，下次发送会创建新会话。</p>
+          <p id={resetDescriptionId} className="workflow-reset-description">{unconfirmedReset
+            ? <>核对项目 <strong>{project.name}</strong> 上一次重置的结果。</>
+            : <>将重置项目 <strong>{project.name}</strong>。节点恢复空闲，下次发送会创建新会话。</>}</p>
           <dl className="workflow-reset-impact">
             <div><dt>清除</dt><dd>所有节点（含已移除节点）的会话、当前输入和附件、任务、交接、消息、执行记录与人工核对结果。此操作不可撤销。</dd></div>
             <div><dt>保留</dt><dd>节点配置、条件边、分组、布局、人工核对规则、Issue、文档和项目文件。</dd></div>
           </dl>
-          {resetReason && <p className="inline-warning" role="alert">{resetReason}</p>}
         </div>
-        {error && <p className="inline-error" role="alert">{error}</p>}
+        {resetGuard && <p id={resetGuardId} className="inline-warning" role="status">{resetGuard}</p>}
+        {resetError && <p id={resetErrorId} className="inline-error" role="alert">{resetError}</p>}
         <div className="modal-actions">
           <button ref={resetCancel} type="button" className="button secondary" disabled={resetting} onClick={closeReset}>取消</button>
-          <button type="button" className="button primary danger-button" disabled={busy || resetting || !!resetReason} onClick={() => void resetWorkflow()}>{resetting ? '重置中…' : '确认重置'}</button>
+          <button type="button" className="button primary danger-button" disabled={!!resetGuard} aria-disabled={resetting || undefined}
+            aria-describedby={[resetGuard ? resetGuardId : '', resetError ? resetErrorId : ''].filter(Boolean).join(' ') || undefined}
+            onClick={() => void resetWorkflow()}>{resetLabel}</button>
         </div>
       </div>
     </Dialog>}

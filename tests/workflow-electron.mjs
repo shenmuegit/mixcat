@@ -122,7 +122,7 @@ async function context(selector) {
   const point = await poll(() => evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)});const r=e.getBoundingClientRect();const x=r.x+40,y=r.y+40;if(!e.contains(document.elementFromPoint(x,y)))return null;return {x,y}; })()`));
   await rpc('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'right', clickCount: 1 });
   await rpc('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'right', clickCount: 1 });
-  await poll(() => evaluate("!!document.querySelector('[role=menu]')"));
+  await poll(() => evaluate("document.querySelector('[role=menu]')?.contains(document.activeElement)"));
 }
 async function keyboardMenu(selector) {
   await poll(() => evaluate("!document.querySelector('dialog[open], [role=menu]')"));
@@ -178,6 +178,7 @@ try {
   await poll(() => evaluate("!document.querySelector('dialog[open]') && !!document.querySelector('.react-flow__node[data-id=plan]')"));
   assert.equal((await state()).nodes.length, 3);
   assert.equal(await evaluate("document.querySelector('#node-details-drawer').offsetWidth"), 420);
+  const desktopWidth = await evaluate('innerWidth');
   await rpc('Emulation.setDeviceMetricsOverride', { width: 1040, height: 720, deviceScaleFactor: 1.25, mobile: false });
   const narrowLayout = await evaluate(`(() => {
     const canvas = document.querySelector('.flow-wrap').getBoundingClientRect();
@@ -187,6 +188,7 @@ try {
   })()`);
   assert(narrowLayout.sideBySide && narrowLayout.resizable && narrowLayout.width >= 320, JSON.stringify(narrowLayout));
   await rpc('Emulation.clearDeviceMetricsOverride');
+  await poll(() => evaluate(`innerWidth === ${desktopWidth} && !document.querySelector('.app-shell-compact')`));
   await click('[aria-label="收起节点详情"]');
   await poll(() => evaluate("document.activeElement?.matches('.flow-wrap [aria-label=展开节点详情]')"));
   const reopen = await evaluate(`(() => {
@@ -267,6 +269,7 @@ try {
   await click('[role=menuitem]', '项目会话历史');
   await poll(() => evaluate("!!document.querySelector('dialog[open][aria-label=\"项目会话历史\"]') && !document.querySelector('.current-activity[data-pulse]')"));
   await click('dialog[open][aria-label="项目会话历史"] button[aria-label="关闭弹窗"]');
+  await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement?.matches('.flow-wrap')"));
   assert.deepEqual(await drawerControls(), ['暂停节点', '启用节点']);
   await context('.react-flow__node[data-id="plan"]');
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.canvas-context-menu button')).some(button => button.textContent === '删除节点' && button.disabled && button.title.includes('未完成任务'))"), true);
