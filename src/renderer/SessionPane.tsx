@@ -12,6 +12,7 @@ import { ConversationFeed, isCurrentActivity } from './Conversation';
 import { MessageCopyFeedback, type MessageCopyFeedbackHandle } from './MessageCopyFeedback';
 import { NativeRequestCard, type NativeQuestionFeedback } from './NativeRequests';
 import { NodePanels } from './NodePanels';
+import { ReviewCount } from './ReviewCount';
 import { HumanReviews, pendingReviewItems, type ReviewAction } from './HumanReviews';
 import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/native-requests';
 import { ReferenceEditor } from './ReferenceEditor';
@@ -24,9 +25,6 @@ import type { WorkbenchRequest } from './ProjectManagement';
 import type { Execute } from './execute-command';
 const sessionTabs = [['conversation', '会话'], ['config', '配置'], ['panels', '工作面板']] as const;
 const reviewFilters = [['all', '全部'], ['questions', '待回答'], ['reviews', '待核对']] as const;
-function ReviewCount({ count }: { count: number }) {
-  return <span className="review-inbox-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>;
-}
 const nodeStatusLabels: Record<NodeView['status'], string> = {
   idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接',
   paused: '已暂停', queued: '排队中', blocked: '需处理', completed: '已完成'
