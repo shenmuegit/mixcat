@@ -7,6 +7,14 @@ import { hostCodexHome, loadModels } from './catalog.js';
 
 interface AccountTokens { accessToken: string; chatgptAccountId: string; chatgptPlanType: string | null; }
 interface Connection { client: CodexPort; connected: boolean; closing?: Promise<void>; closeFailed?: boolean; }
+interface LoginAttempt {
+  requestId: string;
+  nativeId?: string;
+  earlyResults: Map<string, boolean>;
+  cancelRequested?: boolean;
+  failedDuringCancel?: boolean;
+}
+const loginNotCompleted = 'Codex 登录未完成，请重试。';
 
 // Only the account owner holds refresh credentials; project servers receive access tokens in memory.
 export class SharedAccount {
@@ -14,6 +22,7 @@ export class SharedAccount {
   private connection: Connection | undefined;
   private connecting: Promise<Connection> | undefined;
   private reading: { force: boolean; promise: Promise<AccountTokens | null> } | undefined;
+  private loginAttempt: LoginAttempt | undefined;
   private authRevision = 0;
   private owned = new Set<Connection>();
   private closed = false;
@@ -38,10 +47,26 @@ export class SharedAccount {
       let connection: Connection;
       const alive = () => !this.closed && this.connection === connection;
       const options: NativeClientOptions = { executable: this.executable, home, cwd: this.root,
-        onDisconnect: error => { if (alive()) { connection.connected = false; Object.assign(this.status, { connected: false, authenticated: false, error }); this.changed(); } },
+        onDisconnect: error => {
+          if (!alive()) return;
+          connection.connected = false;
+          this.loginAttempt = undefined;
+          delete this.status.login;
+          Object.assign(this.status, { connected: false, authenticated: false, error });
+          this.changed();
+        },
         onEvent: event => {
           if (!alive()) return;
-          if (event.method === 'account/login/completed' && !event.params?.success) { this.status.error = 'Codex 登录未完成，请重试。'; this.changed(); return; }
+          if (event.method === 'account/login/completed') {
+            const attempt = this.loginAttempt;
+            const loginId = event.params?.loginId;
+            const success = event.params?.success === true;
+            if (attempt && typeof loginId === 'string') {
+              if (!attempt.nativeId) attempt.earlyResults.set(loginId, success);
+              else if (attempt.nativeId === loginId) { this.completeLogin(attempt, success); return; }
+            }
+            if (!success) return;
+          }
           if (['account/login/completed', 'account/updated'].includes(event.method)) { this.authRevision++; void this.credentials().catch(() => {}); }
         },
         onRequest: request => {
@@ -120,13 +145,77 @@ export class SharedAccount {
     if (this.closed) throw new Error('客户端账号连接已关闭。');
     if (existsSync(insideProject(this.root, join(this.root, '.runtime', 'client', 'account', 'auth.json'))) || existsSync(join(hostCodexHome(), 'auth.json'))) await this.connect();
   }
-  async login() {
-    const connection = await this.client();
-    if (!this.current(connection)) throw new Error('客户端账号连接已关闭或更换。');
-    const result = await connection.client.rpc('account/login/start', { type: 'chatgpt' });
-    if (!this.current(connection)) throw new Error('客户端账号连接已关闭或更换。');
-    if (typeof result.authUrl !== 'string' || !result.authUrl) throw new Error('Codex 未返回登录地址。');
-    return result.authUrl;
+  private finishLogin(attempt: LoginAttempt, error?: string) {
+    if (this.loginAttempt !== attempt) return;
+    this.loginAttempt = undefined;
+    delete this.status.login;
+    if (error) this.status.loginError = error;
+    else delete this.status.loginError;
+    this.changed();
+  }
+  private completeLogin(attempt: LoginAttempt, success: boolean) {
+    if (!success) {
+      if (attempt.cancelRequested) attempt.failedDuringCancel = true;
+      else this.finishLogin(attempt, loginNotCompleted);
+      return;
+    }
+    this.authRevision++;
+    void this.credentials().then(
+      tokens => this.finishLogin(attempt, tokens ? undefined : '未读取到已授权的 Codex 账号，请重试。'),
+      () => this.finishLogin(attempt),
+    );
+  }
+  async login(requestId: string = crypto.randomUUID()) {
+    if (this.loginAttempt) throw new Error('正在等待 Codex 授权。');
+    const attempt: LoginAttempt = { requestId, earlyResults: new Map() };
+    this.loginAttempt = attempt;
+    this.status.login = { requestId, phase: 'opening' };
+    delete this.status.loginError;
+    this.changed();
+    try {
+      const connection = await this.client();
+      if (!this.current(connection)) throw new Error('客户端账号连接已关闭或更换。');
+      const result = await connection.client.rpc('account/login/start', { type: 'chatgpt' });
+      if (!this.current(connection)) throw new Error('客户端账号连接已关闭或更换。');
+      if (typeof result?.authUrl !== 'string' || !result.authUrl) throw new Error('Codex 未返回登录地址。');
+      if (typeof result.loginId !== 'string' || !result.loginId) {
+        this.finishLogin(attempt);
+        return result.authUrl;
+      }
+      attempt.nativeId = result.loginId;
+      this.status.login = { requestId, phase: 'waiting' };
+      const earlyResult = attempt.earlyResults.get(result.loginId);
+      attempt.earlyResults.clear();
+      if (earlyResult !== undefined) { this.completeLogin(attempt, earlyResult); return; }
+      this.changed();
+      return result.authUrl;
+    } catch (error) {
+      this.finishLogin(attempt);
+      throw error;
+    }
+  }
+  async cancelLogin(requestId: string) {
+    const attempt = this.loginAttempt, connection = this.connection;
+    if (!connection || !this.current(connection) || attempt?.requestId !== requestId || !attempt.nativeId || attempt.cancelRequested) return;
+    attempt.cancelRequested = true;
+    try {
+      const result = await connection.client.rpc('account/login/cancel', { loginId: attempt.nativeId });
+      if (result?.status === 'canceled') this.finishLogin(attempt, '已取消 Codex 登录，可以重试。');
+      else if (result?.status === 'notFound') this.finishLogin(attempt, attempt.failedDuringCancel ? loginNotCompleted : undefined);
+      else throw new Error('未收到取消 Codex 登录的确认，请重试。');
+    } catch (error) {
+      if (attempt.failedDuringCancel) this.finishLogin(attempt, loginNotCompleted);
+      else if (this.loginAttempt === attempt) throw error;
+    } finally { attempt.cancelRequested = false; }
+  }
+  async discardUnopenedLogin(requestId: string) {
+    const attempt = this.loginAttempt, connection = this.connection;
+    if (!attempt || attempt.requestId !== requestId) return;
+    this.finishLogin(attempt);
+    // The user cannot finish a login whose URL the desktop could not open.
+    if (attempt.nativeId && connection && this.current(connection)) {
+      await connection.client.rpc('account/login/cancel', { loginId: attempt.nativeId }, 2000).catch(() => {});
+    }
   }
   close(retryFailed = false): Promise<void> {
     if (retryFailed && this.closeFailed) { this.closing = undefined; this.closeFailed = false; }

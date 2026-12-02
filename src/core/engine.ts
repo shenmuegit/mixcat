@@ -203,6 +203,7 @@ export class WorkflowEngine {
     for (const state of this.states.values()) this.alignLegacyDocumentNames(state);
   }
   async restoreAccount() { await this.account.restore(); this.feed.wake(); await Promise.all([...this.states.keys()].map(id => this.pump(id))); }
+  discardUnopenedAccountLogin(requestId: string) { return this.account.discardUnopenedLogin(requestId); }
   subscribe(listener: (snapshot: AppUpdate) => void) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private state(id: string) { const state = this.states.get(id); if (!state) throw new Error('找不到项目。'); return state; }
   private recoverState(state: ProjectState) {
@@ -499,7 +500,11 @@ export class WorkflowEngine {
     if (command.type === 'connect_account') { await this.account.connect(); this.feed.wake(); for (const id of this.states.keys()) void this.pump(id); return { snapshot: this.snapshot() }; }
     if (command.type === 'login') {
       if (this.feed.hasActiveRuns() || [...this.states.values()].some(state => state.tasks.some(task => task.status === 'running' && task.mode !== 'demo'))) throw new Error('请先暂停或等待正在执行的 Codex 任务结束，再登录账号。');
-      const authUrl = await this.account.login(); return { snapshot: this.snapshot(), authUrl };
+      const authUrl = await this.account.login(actionId); return { snapshot: this.snapshot(), authUrl };
+    }
+    if (command.type === 'cancel_account_login') {
+      await this.account.cancelLogin(command.requestId);
+      return { snapshot: this.snapshot() };
     }
     if (command.type === 'create_demo') {
       const root = projectDirectory(this.options.workbenchRoot, '.runtime', 'demo-project');

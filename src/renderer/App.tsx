@@ -1,4 +1,5 @@
 import { Icon } from './Icon';
+import { AccountAccessCard } from './AccountAccessCard';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
 import type { Execute, ExecuteOptions } from './execute-command';
@@ -20,6 +21,11 @@ const STATUS: Record<string, string> = { idle: '待开始', running: '运行中'
 type ProjectMenuEvent = ReactMouseEvent<HTMLButtonElement> | ReactKeyboardEvent<HTMLButtonElement>;
 
 function messageOf(error: unknown) { return error instanceof Error ? error.message : String(error); }
+function commandMessage(error: unknown) {
+  return messageOf(error)
+    .replace(/^(?:Error:\s*)?Error invoking remote method '[^']+':\s*/, '')
+    .replace(/^(?:Error:\s*)+/, '');
+}
 function isProjectDirectoryPermissionError(message: string, directory: string) {
   const deniedPaths = /\b(?:EACCES|EPERM):[^\r\n]*?'([^\r\n]+)'/.exec(message)?.[1];
   if (!deniedPaths) return false;
@@ -59,7 +65,6 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
   const directoryError = failure?.path === root ? failure.message : null;
   const formError = failure?.path === undefined ? failure?.message : null;
   useEffect(() => { if (failure?.path === root) directory.current?.focus(); }, [failure, root]);
-  const formMessage = (caught: unknown) => messageOf(caught).replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
   function changeDirectory(value: string) { setRoot(value); setFailure(null); }
 
   async function chooseDirectory() {
@@ -68,7 +73,7 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
       const path = await window.mixcat.chooseDirectory();
       if (path) changeDirectory(path);
     }
-    catch (error) { setFailure({ message: formMessage(error), path: root }); }
+    catch (error) { setFailure({ message: commandMessage(error), path: root }); }
     finally { setChoosing(false); }
   }
   async function submit(event: FormEvent) {
@@ -82,7 +87,7 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
       const reply = await execute({ type: 'create_project', name: projectName, root: path, template }, undefined, { handleFailure: 'caller' });
       if (reply) onCreated(reply);
     } catch (error) {
-      const message = formMessage(error);
+      const message = commandMessage(error);
       const accessDenied = isProjectDirectoryPermissionError(message, path);
       const failedDirectory = accessDenied || /项目目录不可用|本地项目绝对路径|目录不能经过符号链接|ENOENT:|ENOTDIR:/.test(message);
       setFailure({ message: accessDenied ? '无法访问项目目录，请检查目录权限。' : message, path: failedDirectory ? root : undefined });
@@ -174,6 +179,7 @@ const appearanceThemes = [
 
 export function Settings({ account, execute, busy }: { account: RuntimeStatus | null; execute: Execute; busy: boolean }) {
   const authenticated = !!account?.connected && !!account.authenticated;
+  const [loginCommandError, setLoginCommandError] = useState<string | null>(null);
   const [theme, setTheme] = useState(readTheme);
   const [themeError, setThemeError] = useState<string | null>(null);
   const themeGroup = useId();
@@ -191,6 +197,12 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
     }
   }
   const [panel, setPanel] = useState<'appearance' | 'account'>('appearance');
+  const accountLogin = account?.login;
+  async function changeAccountLogin(command: Extract<AppCommand, { type: 'login' | 'cancel_account_login' }>) {
+    setLoginCommandError(null);
+    try { await execute(command, undefined, { handleFailure: 'caller' }); }
+    catch (error) { setLoginCommandError(commandMessage(error) || 'Codex 账号操作未完成，请重试。'); }
+  }
   return <main className="settings-page">
     <div className="page-heading"><h1>设置</h1></div>
     <div className="settings-layout">
@@ -213,15 +225,12 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
         </div>
         {themeError && <p id={themeErrorId} className="inline-error" role="alert">{themeError}</p>}
       </section>
-      <section className="account-settings" aria-labelledby="account-heading" hidden={panel !== 'account'}>
-        <h2 id="account-heading">Codex 账号</h2>
-        {account?.error && <p className="inline-error" role="alert">{account.error}</p>}
-        <div className="settings-actions" aria-live="polite">
-          <button className={authenticated ? 'button secondary login-success' : 'button primary'} disabled={busy || authenticated} onClick={() => void execute({ type: 'login' })}>
-            {authenticated && <Icon name="check" size={16} />}{authenticated ? '已登录' : '登录 Codex'}
-          </button>
-        </div>
-      </section>
+      <AccountAccessCard title="Codex 账号" actionLabel="登录 Codex" settings hidden={panel !== 'account'} disabled={busy}
+        phase={authenticated ? 'authenticated' : accountLogin?.phase ?? 'idle'} identity={account?.accountLabel}
+        error={authenticated ? null : loginCommandError ?? account?.loginError ?? account?.error}
+        onLogin={() => void changeAccountLogin({ type: 'login' })}
+        onCancel={accountLogin?.phase === 'waiting'
+          ? () => void changeAccountLogin({ type: 'cancel_account_login', requestId: accountLogin.requestId }) : undefined} />
     </div>
   </main>;
 }
@@ -424,7 +433,6 @@ export default function App() {
     {failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}
     <button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button>
   </div>;
-  const settingsError = settingsOverProject && failure?.command?.type === 'login';
   return <div className={`app-shell ${shellClass}`} onFocusCapture={event => {
     const { target } = event;
     if (foregroundSection === 'projects' && target instanceof HTMLElement
@@ -460,7 +468,7 @@ export default function App() {
     {sidebarOverlay && <button type="button" className="workspace-sidebar-backdrop" aria-label="关闭左侧抽屉" tabIndex={-1} onClick={closeSidebarOverlay} />}
     <div className="workspace-shell" inert={projectObscured}>
       {section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}
-      {!settingsError && errorBanner}
+      {errorBanner}
       <div className="app-content">
         <div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div>
         <div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div>
@@ -474,7 +482,6 @@ export default function App() {
       </div>
     </div>
     {settingsOverProject && <div className="workspace-shell project-settings-shell">
-      {settingsError && errorBanner}
       <div className="app-content">{settingsPage}</div>
     </div>}
     {createOpen && <CreateProject execute={execute} busy={busy} onClose={() => setCreateOpen(false)} onCreated={openCreatedProject} />}

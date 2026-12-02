@@ -21,7 +21,8 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   assert.deepEqual(inputs.desktop.filter(path => path.startsWith('src/')), ['src/desktop/boardui-review.ts']);
   assert(inputs.renderer.filter(path => path.startsWith('src/')).every(path =>
     path.startsWith('src/renderer/boardui-review/') || ['src/renderer/Icon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
-      'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css'].includes(path)));
+      'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css',
+      'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css'].includes(path)));
   assert.deepEqual(new Set(inputs.desktopImports), new Set(['electron', 'node:fs', 'node:path']));
   assert.deepEqual(inputs.rendererImports, []);
   const fixture = mkdtempSync(join(reviewRoot, 'electron-'));
@@ -84,8 +85,9 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   assert.match(await mainText(), /无法定位样例/);
   await window.fill('[aria-label="搜索设计"]', '');
   await click(controls, '有样例');
-  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 33);
-  const metricNumbers = ['086', '087', '088', '090', '100', '101', '102', '107', '108', '109', '110', '111', '112', '113'];
+  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 41);
+  const metricNumbers = ['051', '086', '087', '088', '090', '100', '101', '102', '103', '104', '105', '106', '107',
+    '108', '109', '110', '111', '112', '113', '114', '115', '116'];
   assert(await evaluate(`${JSON.stringify(metricNumbers)}.every(id =>
     document.querySelector('.review-catalogue a[href^="#/' + id + '/"] [aria-label="有可操作样例"]'))`));
   await evaluate(`(() => {

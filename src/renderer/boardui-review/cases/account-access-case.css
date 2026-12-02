@@ -1,0 +1,8 @@
+.review-account-access { display: grid; gap: 12px; justify-items: start; min-inline-size: 0; }
+.review-account-access-providers,
+.review-account-access-replies { display: flex; flex-wrap: wrap; gap: 8px; min-inline-size: 0; }
+.review-account-access-providers [aria-pressed="true"] {
+  background: var(--theme-accent-bg);
+  border-color: var(--theme-accent);
+  color: var(--theme-accent);
+}

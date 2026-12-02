@@ -110,7 +110,17 @@ export interface HandoffView { id: string; sourceTaskId: string; fromNodeId: str
 export interface Activity { id: number; nodeId: string | null; taskId: string | null; kind: string; text: string; createdAt: string; }
 export interface ProjectSnapshot { project: ProjectSummary; nodes: NodeView[]; archivedNodes?: Pick<NodeView, 'id' | 'name' | 'threadId'>[]; tasks: TaskView[]; handoffs: HandoffView[]; activities: Activity[]; edges?: WorkflowEdge[]; groups?: WorkflowGroup[]; edgeLayouts?: Record<string, EdgeLayout>; conversation?: ConversationEntry[]; requests?: PendingNativeRequest[]; resumeNodeIds?: string[]; messages?: MessageSummary[]; reviewPolicy?: HumanReviewPolicy; humanReviews?: HumanReviewView[]; managementRevision?: number; templateSetup?: import('./template-setup.js').TemplateSetupProgress; }
 export interface NativeRuntimeInfo { executable: string | null; version: string | null; initialize: Record<string, unknown> | null; }
-export interface RuntimeStatus { connected: boolean; authenticated: boolean; accountLabel: string | null; error: string | null; version?: string; native?: NativeRuntimeInfo; mode?: RunMode; }
+export interface RuntimeStatus {
+  connected: boolean;
+  authenticated: boolean;
+  accountLabel: string | null;
+  error: string | null;
+  version?: string;
+  native?: NativeRuntimeInfo;
+  mode?: RunMode;
+  login?: { requestId: string; phase: 'opening' | 'waiting' };
+  loginError?: string;
+}
 export interface AppSnapshot { generation?: number; revision?: number; projects: ProjectSummary[]; selected: ProjectSnapshot | null; runtime: RuntimeStatus | null; account?: RuntimeStatus | null; }
 export type AppUpdate = { kind: 'full'; snapshot: AppSnapshot } | {
   kind: 'delta'; generation: number; revision: number; baseRevision: number; projectId: string;
@@ -159,6 +169,7 @@ export type AppCommand =
   | { type: 'connect'; projectId: string }
   | { type: 'connect_account' }
   | { type: 'login' }
+  | { type: 'cancel_account_login'; requestId: string }
   | { type: 'retry_task'; projectId: string; taskId: string; confirmed: boolean }
   | { type: 'create_demo' };
 export interface AppReply { feed?: import('./feed.js').FeedCommandResult; snapshot: AppSnapshot; projectCreated?: boolean; authUrl?: string; catalog?: CapabilityCatalog; historyPending?: boolean; projectItems?: import('./project-items.js').ItemPage; projectItem?: import('./project-items.js').ItemDetail; itemReceipt?: import('./project-items.js').ItemReceipt; notes?: import('./notes.js').NotesSnapshot; noteId?: string; templateSetup?: import('./template-setup.js').TemplateSetupReport; }
