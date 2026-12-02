@@ -97,8 +97,7 @@ test('canvas notes, images, library, viewport and theme survive switching and a 
     await drag(f, x + 10, y + 400, x + 90, y + 450, 'middle');
     await f.poll(async () => { const s = await scene(f); return s.appState.zoom.value > 1 && s.appState.scrollX !== 0; }, 300);
     const viewport = (await scene(f)).appState;
-    await f.click('.icon-rail [aria-label="设置"]'); await f.click('select[aria-label="主题"]');
-    await key(f, 'Home', 0, 36); await key(f, 'ArrowDown', 0, 40); await key(f, 'Enter', 0, 13);
+    await f.click('.icon-rail [aria-label="设置"]'); await f.click('.theme-choice:has(input[value="dark"])');
     await f.click('.icon-rail [aria-label="画布"]');
     await f.poll(() => f.evaluate('!!document.querySelector(".excalidraw.theme--dark")'));
     const firstId = await selected(f);

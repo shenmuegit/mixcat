@@ -44,8 +44,8 @@ test('feed transcript follows the Codex prose and compact expandable activity la
   await f.click('[data-feed-item="command-0"] .native-tool>summary');
   assert(await f.evaluate('document.querySelector("[data-feed-item=command-0] .native-output").innerText.includes("完整输出 0")'));
   await f.click('[data-feed-item="command-0"] .native-tool>summary');
-  for (const [width,height] of [[1460,850],[1100,720],[850,720]]) {
-    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  for (const [width,height,scale=1] of [[1460,850],[1100,720],[850,720],[880,576,1.25]]) {
+    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
     await f.evaluate('(()=>{const h=document.querySelector(".feed-conversation-history"),g=document.querySelector(".feed-activity-group");h.scrollTop+=g.getBoundingClientRect().top-h.getBoundingClientRect().top;})()');
     const layout = await f.evaluate(`(() => {
       const group=document.querySelector('.feed-activity-list'),g=group.getBoundingClientRect(),history=document.querySelector('.feed-conversation-history'),h=history.getBoundingClientRect(),form=document.querySelector('.feed-message-form'),s=document.querySelector('.feed-send').getBoundingClientRect();
@@ -71,7 +71,10 @@ test('feed transcript follows the Codex prose and compact expandable activity la
   await f.evaluate('document.querySelector(".feed-activity-group>summary").focus()');
   for (const type of ['keyDown','keyUp']) await f.rpc('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,...(type==='keyDown'?{text:'\r'}:{})});
   await f.poll(()=>f.evaluate('!document.querySelector(".feed-activity-group").open'));
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
   await f.fill('[aria-label="继续沟通目标"]','布局调整后的草稿');
   await f.screenshot('content-collapsed.png');
+  await f.click('.feed-send');
+  await f.poll(() => f.evaluate(`document.querySelector('.feed-transcript').textContent.includes('布局调整后的草稿')`));
   console.log(JSON.stringify({fixture:f.fixture,groups:'passed',prose:'passed',details:'passed',scroll:'passed',keyboard:'passed',safeMarkdown:'passed'}));
 });

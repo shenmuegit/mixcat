@@ -24,4 +24,4 @@
 .canvas-actions{position:fixed;z-index:1008;width:140px;padding:5px;background:var(--theme-surface,white);border:1px solid var(--theme-line,#ddd);box-shadow:0 6px 22px #0002;border-radius:4px}
 .canvas-actions button{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;color:var(--theme-text,#444);font:inherit;cursor:pointer}
 .canvas-actions button:hover,.canvas-actions button:focus-visible{background:var(--theme-subtle,#f3f3f3)}
-.canvas-empty{display:flex;align-items:center;justify-content:center;height:100%;flex-direction:column;gap:14px;color:var(--theme-muted,#777)}
+.canvas-empty{display:flex;align-items:center;justify-content:center;height:100%;flex-direction:column;gap:14px;padding-inline:var(--workspace-page-gutter);text-align:center;color:var(--theme-muted,#777)}
