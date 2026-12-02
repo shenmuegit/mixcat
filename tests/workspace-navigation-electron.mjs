@@ -467,6 +467,7 @@ test('project document titles align with the outline while the path remains navi
   const { click, evaluate, poll, rpc, screenshot } = f;
   const breadcrumb = 'nav[aria-label="文档路径"]';
   const rail = '[aria-label="调整大纲宽度"]';
+  const treeRail = '[aria-label="调整文件树宽度"]';
   const thumb = '[role="scrollbar"][aria-label="滚动文档正文"]';
   const mode = label => click('.document-workspace .item-detail-heading button', label);
   const frame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
@@ -531,12 +532,28 @@ test('project document titles align with the outline while the path remains navi
   await mode('阅读');
 
   await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+  await poll(() => evaluate(`innerWidth === 1100 && !!document.querySelector('.app-shell-compact .document-reading .document-title')
+    && document.querySelector('${rail}')?.getAttribute('aria-valuemax') === '360'`));
+  const atEnd = selector => evaluate(`(() => {
+    const handle = document.querySelector(${JSON.stringify(selector)});
+    return handle.getAttribute('aria-valuenow') === handle.getAttribute('aria-valuemax');
+  })()`);
   await evaluate(`document.querySelector('${rail}').focus({ preventScroll: true })`);
   await key('End', 35);
-  await poll(() => evaluate(`innerWidth === 1100 && Number(document.querySelector('${rail}').getAttribute('aria-valuenow')) >= 300`));
-  await evaluate(`document.querySelector('[aria-label="调整文件树宽度"]').focus({ preventScroll: true })`);
+  await poll(() => atEnd(rail));
+  assert(await evaluate(`Number(document.querySelector('${rail}').getAttribute('aria-valuenow')) >= 300`));
+  // Wait for the file tree to publish the space left by the expanded outline.
+  await poll(() => evaluate(`(() => {
+    const tree = document.querySelector('${treeRail}');
+    const bodyWidth = document.querySelector('.document-workspace .management-detail').clientWidth;
+    const treeWidth = Number(tree.getAttribute('aria-valuenow'));
+    return Number(tree.getAttribute('aria-valuemax')) === Math.min(460, treeWidth + bodyWidth - 280);
+  })()`));
+  await evaluate(`document.querySelector('${treeRail}').focus({ preventScroll: true })`);
   await key('End', 35);
-  await poll(() => evaluate("document.querySelector('.document-workspace .management-detail').clientWidth <= 300"));
+  await poll(() => atEnd(treeRail));
+  const detailWidth = await evaluate("document.querySelector('.document-workspace .management-detail').clientWidth");
+  assert(detailWidth >= 280 && detailWidth <= 300, `document width with both splitters at the end: ${detailWidth}px`);
   await returnToTop();
   await assertAligned('narrow reading', 'document-alignment-narrow-reading.png');
   await mode('编辑');
