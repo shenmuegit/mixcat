@@ -7,7 +7,7 @@ import { Icon } from './Icon';
 import { LinkAction } from './LinkAction';
 import { NodeAvatar, nodeSourceIdentifier, type NodeIdentityRecord } from './NodeAvatar';
 import { itemNumber } from '../shared/project-items';
-import { ConversationPlan, ExecutionRecordGroup, WebSearchDetails, readPlanSteps, readWebSearch, recordError, useArrivingRecords } from './ConversationProcess';
+import { ConversationPlan, ExecutionRecordGroup, WebSearchDetails, WebSearchTrail, readPlanSteps, readWebSearch, recordError, useArrivingRecords } from './ConversationProcess';
 export { orderedConversation } from '../shared/conversation-order';
 export function entryResources(entry: ConversationEntry, projectRoot?: string): { label: string; path?: string; url?: string }[] {
   const result: { label: string; path?: string; url?: string }[] = [];
@@ -68,6 +68,26 @@ function continuesExecution(previous: ConversationEntry | undefined, entry: Conv
   return previous?.direction === 'event' && hasExecutionScope(entry) && sameExecution(previous, entry);
 }
 
+function executionScopeKey({ nodeId, threadId, turnId, taskId, resumeActionId }: ConversationEntry) {
+  return JSON.stringify([nodeId, threadId, turnId, taskId, resumeActionId ?? null]);
+}
+
+function searchTrails(entries: readonly ConversationEntry[]) {
+  type SearchTrail = { key: string; entries: ConversationEntry[] };
+  const trailsByScope = new Map<string, SearchTrail>();
+  const trailsByEntry = new Map<string, SearchTrail>();
+  for (const entry of entries) {
+    const item = (entry.rawItem ?? entry.content) as { type?: unknown } | null;
+    if (entry.direction !== 'event' || item?.type !== 'webSearch') continue;
+    const key = hasExecutionScope(entry) ? executionScopeKey(entry) : entry.id;
+    const trail = trailsByScope.get(key) ?? { key, entries: [] };
+    trail.entries.push(entry);
+    trailsByScope.set(key, trail);
+    trailsByEntry.set(entry.id, trail);
+  }
+  return trailsByEntry;
+}
+
 export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, jumpTarget, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode, onCopy }: { entries: ConversationEntry[]; nodes: NodeIdentityRecord[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; jumpTarget?: HTMLDivElement | null; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void; onCopy?: (id: string, text: string, trigger: HTMLButtonElement) => void }) {
   const ordered = orderedConversation(entries.filter(entry => entry.direction !== 'event' || !['executionProvenance', 'sessionConfiguration'].includes((entry.rawItem as any)?.type ?? (entry.content as any)?.type)));
   const navigation = useContext(ReferenceNavigation);
@@ -76,6 +96,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
   const consumedLatestRequest = useRef<object | null>(null);
   const followingLatest = useRef(true);
   const pausedAtLocation = useRef(false);
+  const executionGroupKeys = useRef({ entries: new Map<string, string>(), nextId: 0 });
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const arrivals = useArrivingRecords(ordered.map(entry => entry.id), selectedNodeId, animateLive && !projectTimeline);
   useLayoutEffect(() => {
@@ -116,6 +137,8 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     if (!entry) return false;
     const group = entry.closest<HTMLDetailsElement>('.execution-log');
     if (group) group.open = true;
+    const trail = entry.closest<HTMLDetailsElement>('.native-search-trail');
+    if (trail) trail.open = true;
     pausedAtLocation.current = true;
     followingLatest.current = false;
     if (!projectTimeline) setAwayFromLatest(true);
@@ -133,7 +156,14 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     if (previous && continuesExecution(previous.at(-1), entry)) previous.push(entry);
     else groups.push([entry]);
   }
-  function renderEntry(entry: ConversationEntry) {
+  const nextGroupKeys = new Map<string, string>();
+  const usedGroupKeys = new Set<string>();
+  let nextGroupId = executionGroupKeys.current.nextId;
+  useLayoutEffect(() => {
+    executionGroupKeys.current = { entries: nextGroupKeys, nextId: nextGroupId };
+  });
+  const trails = projectTimeline ? undefined : searchTrails(ordered);
+  function renderEntry(entry: ConversationEntry, inSearchTrail = false) {
       const node = nodes.find(n => n.id === entry.nodeId);
       const message = messages.find(message => message.message_id === entry.messageId);
       const source = entry.source?.kind === 'node' ? entry.source.name ?? nodes.find(n => n.id === entry.source?.nodeId)?.name ?? '其他节点' : entry.source?.kind === 'user' ? '用户' : entry.source?.kind === 'system' ? '系统续接' : '原生输入（来源未知）';
@@ -149,7 +179,9 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const task = tasks.find(task => task.id === entry.taskId);
       const active = isCurrentActivity(entry, task, entries);
       if ((type === 'agentMessage' && !entry.text && !resources.length) || (thinking && !parts.length && !active)) return null;
-      const web = type === 'webSearch' ? readWebSearch(item, resources) : null;
+      const web = type === 'webSearch'
+        ? readWebSearch(item, resources) ?? (inSearchTrail ? { action: '检索', queries: [], sources: [], results: [] } : null)
+        : null;
       const otherResources = web ? resources.filter(resource => !resource.url) : resources;
       const toolName = web ? `检索记录 · ${web.action}` : type === 'commandExecution' ? item.command : type === 'mcpToolCall' ? `${item.server} / ${item.tool}` : type === 'dynamicToolCall' ? item.tool : type === 'fileChange' ? '文件修改' : type === 'plan' ? '计划' : type;
       const failed = isFailedExecution(entry);
@@ -164,7 +196,17 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const livePlan = !projectTimeline && active;
       const original = planSteps && hasExecutionScope(entry) ? ordered.find(candidate => candidate.direction === 'input' && sameExecution(candidate, entry)) : undefined;
       const currentTurn = isCurrentExecution(entry, task) && !!entry.turnId && entry.turnId === task.turnId;
-      const reveal = entry.direction === 'event' && !entry.fromHistory && (currentTurn || active) && arrivals.has(entry.id);
+      const liveRecord = entry.direction === 'event' && !entry.fromHistory && (currentTurn || active);
+      const reveal = liveRecord && arrivals.has(entry.id);
+      if (inSearchTrail && web) return <article className="native-search-row" tabIndex={-1} data-entry-id={entry.id} data-node-id={entry.nodeId}
+          data-native-type="webSearch" data-tool-state={toolState}
+          data-located={locatedEntryId === entry.id ? '' : undefined} data-search-live={liveRecord ? '' : undefined}>
+        <header><strong>{web.action}</strong>{toolStatus && <span className="native-status">{toolStatus}</span>}{time}</header>
+        <WebSearchDetails search={web} trail onOpen={url => onOpen(entry.nodeId, { url })} />
+        {reason && <p className="execution-record-error">{reason}</p>}
+        {otherResources.map((resource, index) => <button key={index} type="button" className="text-button" onClick={() => onOpen(entry.nodeId, resource)}>{resource.label}</button>)}
+        <details><summary>原始记录</summary><pre className="result-json">{JSON.stringify(item, null, 2)}</pre></details>
+      </article>;
       const handoff = !!message || entry.direction === 'input' && entry.source?.kind === 'node';
       const collaborationSend = projectTimeline && !!entry.sentMessage;
       const sentMessageId = projectTimeline && entry.direction === 'input' && handoff ? entry.messageId : undefined;
@@ -244,13 +286,33 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     {!ordered.length && <div className="panel-empty"><h3>{projectTimeline ? '暂无会话记录' : '开始这个会话'}</h3>{!projectTimeline && <p>发送文字或附件，输入与回复会保存在该节点的历史中。</p>}</div>}
     {groups.map(group => {
       const first = group[0];
-      if (!hasExecutionScope(first)) return renderEntry(first);
-      const rows = group.map(renderEntry).filter(Boolean);
+      const visibleEntries: ConversationEntry[] = [];
+      const rows = group.map(entry => {
+        const trail = trails?.get(entry.id);
+        if (!trail) {
+          const row = renderEntry(entry);
+          if (row) visibleEntries.push(entry);
+          return row;
+        }
+        if (trail.entries[0] !== entry) return null;
+        visibleEntries.push(...trail.entries);
+        return <WebSearchTrail key={`search:${trail.key}`} entries={trail.entries} animate={animateLive} render={record => renderEntry(record, true)} />;
+      }).filter(Boolean);
       if (!rows.length) return null;
+      if (!hasExecutionScope(first)) return rows;
       const task = tasks.find(task => task.id === first.taskId);
-      const state = group.some(isFailedExecution) ? 'failed' : group.some(entry => isCurrentActivity(entry, task, entries)) ? 'active' : undefined;
+      const state = visibleEntries.some(isFailedExecution) ? 'failed' : visibleEntries.some(entry => isCurrentActivity(entry, task, entries)) ? 'active' : undefined;
       const title = task?.instruction?.split('\n')[0].trim();
-      return <ExecutionRecordGroup key={first.id} state={state} title={title} count={rows.length}>{rows}</ExecutionRecordGroup>;
+      let groupKey = first.id;
+      if (!projectTimeline) {
+        // Keep an existing disclosure mounted as records arrive or the preceding message changes.
+        const previous = visibleEntries.map(entry => executionGroupKeys.current.entries.get(entry.id))
+          .find(key => key !== undefined && !usedGroupKeys.has(key));
+        groupKey = previous ?? `execution-group:${nextGroupId++}`;
+        usedGroupKeys.add(groupKey);
+        for (const entry of visibleEntries) nextGroupKeys.set(entry.id, groupKey);
+      }
+      return <ExecutionRecordGroup key={groupKey} state={state} title={title} count={visibleEntries.length}>{rows}</ExecutionRecordGroup>;
     })}
     {tasks.filter(task => (task.status === 'failed' || task.status === 'needs_reconciliation' && task.steering !== 'sending') && entries.some(entry => entry.taskId === task.id)).map(task => (
       <div className="inline-warning" key={task.id}>

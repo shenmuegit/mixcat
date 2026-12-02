@@ -1,24 +1,17 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { fields, planStepKey, type PlanStep, type PlanStepReceipt, type PlanStepStatus } from '../shared/native-records';
+import type { ConversationEntry } from '../shared/types';
 import { Icon } from './Icon';
 
 export { readPlanSteps, recordError } from '../shared/native-records';
 
 const planLabels: Record<PlanStepStatus, string> = { pending: '待处理', inProgress: '进行中', completed: '已完成', failed: '失败', unknown: '状态未知' };
 type SearchSource = { url: string; address: string };
-type WebSearch = { action: string; queries: string[]; sources: SearchSource[] };
+type WebSearch = { action: string; queries: string[]; sources: SearchSource[]; results: SearchSource[] };
 
-export function readWebSearch(value: unknown, links: readonly { url?: string }[]): WebSearch | null {
-  const item = fields(value);
-  if (item?.type !== 'webSearch') return null;
-  const action = fields(item.action);
-  const open = action?.type === 'openPage' || action?.type === 'open_page';
-  const find = action?.type === 'findInPage' || action?.type === 'find_in_page';
-  const queries = [...new Set((find ? [action?.pattern] : open ? [] : [
-    action?.query, ...(Array.isArray(action?.queries) ? action.queries : []), item.query
-  ]).flatMap(value => typeof value === 'string' && value.trim() ? [value.trim()] : []))];
+function searchSources(values: readonly unknown[]) {
   const sources = new Map<string, SearchSource>();
-  for (const value of [open || find ? action?.url : undefined, ...links.map(link => link.url)]) {
+  for (const value of values) {
     if (typeof value !== 'string') continue;
     try {
       const url = new URL(value);
@@ -27,19 +20,82 @@ export function readWebSearch(value: unknown, links: readonly { url?: string }[]
       }
     } catch { /* An invalid address remains available only in the raw record. */ }
   }
-  return open || find || action?.type === 'search' || queries.length || sources.size
-    ? { action: find ? '页内查找' : open ? '打开页面' : '搜索', queries, sources: [...sources.values()] } : null;
+  return [...sources.values()];
 }
 
-export function WebSearchDetails({ search, onOpen }: { search: WebSearch; onOpen(url: string): void }) {
+export function readWebSearch(value: unknown, links: readonly { url?: string }[]): WebSearch | null {
+  const item = fields(value);
+  if (item?.type !== 'webSearch') return null;
+  const action = fields(item.action);
+  const open = action?.type === 'openPage' || action?.type === 'open_page';
+  const find = action?.type === 'findInPage' || action?.type === 'find_in_page';
+  const search = action?.type === 'search';
+  const queryValues = find ? [action?.pattern] : open ? [] : [
+    action?.query, ...(Array.isArray(action?.queries) ? action.queries : [])
+  ];
+  const queries = [...new Set(queryValues.flatMap(value => typeof value === 'string' && value.trim() ? [value.trim()] : []))];
+  // The top-level query is display text and can be a shortened summary of the action.
+  if (!open && !find && !queries.length && typeof item.query === 'string' && item.query.trim()) queries.push(item.query.trim());
+  const sources = searchSources([open || find ? action?.url : undefined, ...links.map(link => link.url)]);
+  // Results belong to the enclosing search item. An openPage item's query is its own URL.
+  const results = search && Array.isArray(item.results) ? searchSources(item.results.map(result => fields(result)?.url)) : [];
+  return open || find || search || queries.length || sources.length
+    ? { action: find ? '页内查找' : open ? '打开页面' : '搜索', queries, sources, results } : null;
+}
+
+export function WebSearchDetails({ search, trail, onOpen }: { search: WebSearch; trail?: boolean; onOpen(url: string): void }) {
+  function renderSource(source: SearchSource, result = false) {
+    return <li key={source.url} data-search-result={result ? '' : undefined}>
+      <button type="button" className="text-button" title={source.url} onClick={() => onOpen(source.url)}>
+        {trail && <span className="native-search-site" aria-hidden="true">{source.address[0].toUpperCase()}</span>}
+        <span>打开来源</span><span>{source.address}</span>
+      </button>
+    </li>;
+  }
   return <div className="web-search-record">
     {search.queries.length > 0 && <ul aria-label={search.action}>{search.queries.map(query => <li key={query}>{query}</li>)}</ul>}
-    {search.sources.length > 0 && <ul aria-label="检索来源">{search.sources.map(source =>
-      <li key={source.url}><button type="button" className="text-button" title={source.url} onClick={() => onOpen(source.url)}>
-        <span>打开来源</span><span>{source.address}</span>
-      </button></li>
-    )}</ul>}
+    {search.sources.length > 0 && <ul aria-label="检索来源">{search.sources.map(source => renderSource(source))}</ul>}
+    {trail && search.results.length > 0 && <ul className="native-search-sources" aria-label="检索结果">
+      {search.results.map(source => renderSource(source, true))}
+    </ul>}
   </div>;
+}
+
+export function WebSearchTrail({ entries, animate, render }: { entries: ConversationEntry[]; animate: boolean; render(entry: ConversationEntry): ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const rows = useRef<HTMLOListElement>(null);
+  const seen = useRef(new WeakSet<HTMLElement>());
+  useLayoutEffect(() => {
+    const list = rows.current;
+    if (!list) return;
+    const finish = (event: AnimationEvent) => {
+      if (event.animationName === 'execution-record-arrive' && event.target instanceof HTMLElement) {
+        event.target.removeAttribute('data-record-enter');
+      }
+    };
+    list.addEventListener('animationend', finish);
+    list.addEventListener('animationcancel', finish);
+    return () => {
+      list.removeEventListener('animationend', finish);
+      list.removeEventListener('animationcancel', finish);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const play = open && animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    for (const row of rows.current?.querySelectorAll<HTMLElement>('.native-search-row, [data-search-result]') ?? []) {
+      if (!play) row.removeAttribute('data-record-enter');
+      else if (!seen.current.has(row) && row.closest('[data-search-live]')) row.setAttribute('data-record-enter', '');
+      seen.current.add(row);
+    }
+  });
+  return <details className="native-search-trail" onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
+    <summary aria-label={`${open ? '收起' : '展开'}检索记录，${entries.length} 条`}>
+      <Icon name="search" size={16} /><strong>检索记录</strong><span>{entries.length} 条</span><Icon name="chevron" size={14} />
+    </summary>
+    <ol ref={rows} className="native-search-rows" aria-label="检索过程">
+      {entries.map(entry => <li key={entry.id}>{render(entry)}</li>)}
+    </ol>
+  </details>;
 }
 
 export function useArrivingRecords(ids: string[], scope: string | undefined, live: boolean) {
@@ -51,8 +107,12 @@ export function useArrivingRecords(ids: string[], scope: string | undefined, liv
 
 export function ExecutionRecordGroup({ count, state, title, children }: { count: number; state?: 'active' | 'failed'; title?: string; children: ReactNode }) {
   const [open, setOpen] = useState(true);
+  const disclosure = useRef<HTMLDetailsElement>(null);
   const single = count === 1;
-  return <details className="execution-log" data-single={single ? '' : undefined} open={single || open}
+  // Only initialise the native disclosure when its single-row mode changes.
+  // This lets navigation reveal it without a later render resetting the DOM's open state.
+  useLayoutEffect(() => { if (disclosure.current) disclosure.current.open = single || open; }, [single]);
+  return <details ref={disclosure} className="execution-log" data-single={single ? '' : undefined}
     onToggle={event => { if (!single && event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
     <summary hidden={single} aria-label={single ? undefined : open ? '收起执行记录' : '展开执行记录'}>
       {!single && <>

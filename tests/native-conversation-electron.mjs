@@ -39,11 +39,12 @@ function Fixture(){const[snapshot,setSnapshot]=useState(),[timeline,setTimeline]
   await screenshot('streaming-thought.png');
   emit('item/reasoning/summaryPartAdded', { itemId: reasoning.id, summaryIndex: 1 });
   emit('item/reasoning/summaryTextDelta', { itemId: reasoning.id, summaryIndex: 1, delta: 'Check the **result**.' });
+  const activityStartedAt = Date.now();
   const reply = { id: 'reply', type: 'agentMessage', phase: 'commentary', text: '' };
-  emit('item/started', { item: reply });
+  emit('item/started', { item: reply, startedAtMs: activityStartedAt });
   emit('item/agentMessage/delta', { itemId: reply.id, delta: 'Reading **native events**.' });
   const command = { id: 'shell', type: 'commandExecution', command: 'echo hello', status: 'inProgress', aggregatedOutput: '' };
-  emit('item/started', { item: command });
+  emit('item/started', { item: command, startedAtMs: activityStartedAt + 10 });
   emit('item/commandExecution/outputDelta', { itemId: command.id, delta: 'hello\n' });
   await publish();
   await poll(() => evaluate("document.querySelectorAll('.native-reasoning>.project-markdown').length===2&&document.querySelector('[data-native-phase=commentary] .project-markdown strong')?.textContent==='native events'"));
@@ -54,14 +55,23 @@ function Fixture(){const[snapshot,setSnapshot]=useState(),[timeline,setTimeline]
   const commandId = await evaluate("document.querySelector('[data-native-type=commandExecution]').dataset.entryId");
   const group = 'details.execution-log:has([data-native-type=commandExecution])';
   assert(await evaluate(`document.querySelector('${group} > summary').hidden`));
-  const search = { id: 'search', type: 'webSearch', query: '公开索引', action: { type: 'search', query: '公开索引', queries: ['公开索引', '使用说明'] } };
-  const page = { id: 'page', type: 'webSearch', query: '公开索引', action: { type: 'openPage', url: 'https://example.com/archive' } };
-  emit('item/completed', { item: search });
+  const commandRaw = '[data-native-type=commandExecution] .native-tool > details > summary';
+  await click(commandRaw, '原始记录');
+  await evaluate(`window.commandRaw = document.querySelector('${commandRaw}'); window.commandRaw.focus()`);
+  const page = { id: 'page', type: 'webSearch', query: 'https://example.com/archive', action: { type: 'openPage', url: 'https://example.com/archive' } };
+  const secondPage = { id: 'second-page', type: 'webSearch', query: 'https://example.org/release-notes', action: { type: 'openPage', url: 'https://example.org/release-notes' } };
+  const search = { id: 'search', type: 'webSearch', query: '公开索引 ...', action: { type: 'search', query: null, queries: ['公开索引', page.query] },
+    results: [{ url: page.query }, { url: secondPage.query }, { url: 'javascript:alert(1)' }, { title: 'URL-like text https://example.com' }] };
+  // An explicit legacy or extension failure, beyond the v2 WebSearchThreadItem fields.
+  const failedSearch = { id: 'failed-search', type: 'webSearch', query: '', action: null, status: 'failed', error: { message: '来源响应超时' } };
+  emit('item/started', { item: { id: search.id, type: search.type, query: '', action: null, results: null } });
   emit('item/completed', { item: page });
   const plan = [{ step: '核对资料', status: 'completed' }, { step: '下载材料', status: 'failed', error: '目标暂时不可写' }, { step: '整理结果', status: 'unknown' }];
   emit('turn/plan/updated', { plan });
   await publish();
   await poll(() => evaluate("document.querySelector('.native-plan')?.textContent.includes('目标暂时不可写')"));
+  assert(await evaluate("document.activeElement === window.commandRaw && window.commandRaw.parentElement.open"));
+  await click(commandRaw, '原始记录');
   assert.equal(await evaluate("document.querySelector('.native-plan').getAttribute('aria-label')"), '执行步骤');
   assert.equal(await evaluate("document.querySelector('.native-plan-count')?.textContent"), '已完成 1/3');
   const firstStepTime = await evaluate("document.querySelector('.native-plan .progress-step time')?.dateTime");
@@ -72,12 +82,96 @@ function Fixture(){const[snapshot,setSnapshot]=useState(),[timeline,setTimeline]
   await poll(() => evaluate(`!document.querySelector('${group}').open`));
   await evaluate(`window.fixture.locate(${JSON.stringify(commandId)})`);
   await poll(() => evaluate(`document.querySelector('${group}').open && document.activeElement?.dataset.entryId === ${JSON.stringify(commandId)}`));
-  await click('[data-native-type=webSearch] .native-tool > summary', '打开页面');
-  await click('[data-native-type=webSearch] .web-search-record button', '打开来源');
+  const searchTrail = 'details.native-search-trail';
+  const searchRow = (id) => `[data-entry-id$=":${id}"]`;
+  await screenshot('search-before-keyboard.png');
+  assert.equal(await evaluate(`document.querySelectorAll('${searchTrail}').length`), 1);
+  assert.equal(await evaluate(`document.querySelectorAll('${searchTrail} [data-entry-id]').length`), 2);
+  assert.equal(await evaluate(`document.querySelector('${searchTrail}').open`), false);
+  const key = async (key, code, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', {
+      type, key, code, windowsVirtualKeyCode, ...(type === 'keyDown' ? { text: key === 'Enter' ? '\r' : key } : {}),
+    });
+  };
+  await evaluate(`document.querySelector('${searchTrail} > summary').focus()`);
+  await key('Enter', 'Enter', 13);
+  await poll(() => evaluate(`document.querySelector('${searchTrail}').open`));
+  assert.equal(await evaluate(`document.querySelectorAll('${searchTrail} [data-record-enter]').length`), 0);
+  assert.equal(await evaluate(`document.querySelector('${searchRow('page')}').parentElement.parentElement.className`), 'native-search-rows');
+  await evaluate(`document.addEventListener('animationstart', function holdArrival(event) {
+    if (event.animationName !== 'execution-record-arrive' || !event.target.matches('${searchRow('second-page')}')) return;
+    document.removeEventListener('animationstart', holdArrival);
+    window.searchArrival = event.target.getAnimations().find(animation => animation.animationName === 'execution-record-arrive');
+    window.searchArrival.pause();
+  })`);
+  emit('item/completed', { item: search });
+  emit('item/completed', { item: secondPage });
+  await publish();
+  const results = `${searchRow('search')} .native-search-sources`;
+  await poll(() => evaluate(`!!document.querySelector('${searchRow('second-page')}')`));
+  assert.equal(await evaluate(`document.querySelectorAll('${results} button').length`), 2);
+  assert.equal(await evaluate(`document.querySelector('${searchRow('page')}').parentElement.parentElement.className`), 'native-search-rows');
+  assert.match(await evaluate(`document.querySelector('${searchTrail} > summary').getAttribute('aria-label')`), /3 条/);
+  assert.equal(await evaluate(`document.querySelector('${searchRow('search')}').innerText.includes('公开索引 ...')`), false);
+  assert.deepEqual(await evaluate(`(() => {
+    const result = document.querySelector('${results} li');
+    const page = document.querySelector('${searchRow('second-page')}');
+    return [getComputedStyle(page).animationDuration, getComputedStyle(result).animationDuration, getComputedStyle(result, '::before').animationDuration];
+  })()`), ['0.16s', '0.16s', '0.16s']);
+  await poll(() => evaluate('!!window.searchArrival'));
+  await publish();
+  assert(await evaluate(`(async () => {
+    await new Promise(requestAnimationFrame);
+    const page = document.querySelector('${searchRow('second-page')}');
+    const stable = page.getAnimations().includes(window.searchArrival);
+    window.searchArrival.play();
+    return stable;
+  })()`));
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  emit('item/completed', { item: failedSearch });
+  await publish();
+  await poll(() => evaluate(`!!document.querySelector('${searchRow('failed-search')}')`));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${searchRow('failed-search')}')).animationName`), 'none');
+  await evaluate(`Promise.all(document.getAnimations().filter(animation => animation.animationName === 'execution-record-arrive').map(animation => animation.finished.catch(() => {})))`);
+  await rpc('Emulation.setEmulatedMedia', { features: [] });
+  assert.equal(await evaluate(`document.querySelectorAll('${searchTrail} [data-entry-id]').length`), 4);
+  assert(await evaluate(`document.querySelector('${searchTrail} ${searchRow('failed-search')}').innerText.includes('来源响应超时')`));
+  await click(`${results} button`, 'example.com/archive');
   assert.deepEqual(await evaluate('window.fixture.opened'), [{ url: 'https://example.com/archive' }]);
-  assert.equal(await evaluate("!!document.querySelector('[data-native-type=webSearch] .native-output')"), false);
-  await click('[data-native-type=webSearch] .native-tool > summary', '搜索');
+  await click(`${searchTrail} ${searchRow('page')} details > summary`, '原始记录');
+  assert(await evaluate(`document.querySelector('${searchTrail} ${searchRow('page')} .result-json').innerText.includes('"id": "page"')`));
+  await click(`${searchTrail} ${searchRow('page')} details > summary`, '原始记录');
+  await evaluate(`document.querySelector('#root > div').style.width='320px'; document.querySelector('${searchTrail}').scrollIntoView({block:'center'})`);
+  assert(await evaluate(`(() => {
+    const trail = document.querySelector('${searchTrail}');
+    return trail.scrollWidth <= trail.clientWidth && [...trail.querySelectorAll('[data-entry-id]')].every(row => row.scrollWidth <= row.clientWidth);
+  })()`));
+  await screenshot('search-narrow.png');
+  await evaluate("document.querySelector('#root > div').style.width='600px'");
   await screenshot('execution-records-and-search.png');
+  await evaluate(`document.querySelector('${searchTrail} > summary').focus()`);
+  await key(' ', 'Space', 32);
+  await poll(() => evaluate(`!document.querySelector('${searchTrail}').open &&
+    document.querySelector('${searchTrail} > summary').getAttribute('aria-label') === '展开检索记录，4 条'`));
+  await click(`${group} > summary`);
+  await poll(() => evaluate(`!document.querySelector('${group}').open`));
+  await evaluate(`window.fixture.locate(document.querySelector('${searchRow('second-page')}').dataset.entryId)`);
+  await poll(() => evaluate(`document.querySelector('${group}').open && document.querySelector('${searchTrail}').open && document.activeElement.matches('${searchRow('second-page')}')`));
+  await screenshot('search-source-located.png');
+  await click(`${searchRow('second-page')} details > summary`, '原始记录');
+  await evaluate(`window.retainedRaw = document.querySelector('${searchRow('second-page')} details > summary'); window.retainedRaw.focus()`);
+  const repeat = { ...search, id: 'earlier-repeat', results: null };
+  emit('item/completed', { item: repeat, startedAtMs: activityStartedAt + 5 });
+  await publish();
+  await poll(() => evaluate(`!!document.querySelector('${searchRow('earlier-repeat')}')`));
+  assert(await evaluate(`document.querySelector('${searchTrail} [data-entry-id]').matches('${searchRow('earlier-repeat')}') &&
+    document.activeElement === window.retainedRaw && window.retainedRaw.parentElement.open && document.querySelector('${searchTrail}').open`));
+  const commentary = { id: 'late-commentary', type: 'agentMessage', phase: 'commentary', text: '继续核对来源。' };
+  emit('item/completed', { item: commentary, startedAtMs: activityStartedAt + 3 });
+  await publish();
+  await poll(() => evaluate("document.body.textContent.includes('继续核对来源。')"));
+  assert(await evaluate(`document.activeElement === window.retainedRaw && window.retainedRaw.parentElement.open && document.querySelector('${searchTrail}').open`));
+  await click(`${searchRow('second-page')} details > summary`, '原始记录');
   await evaluate("document.querySelector('.native-plan').scrollIntoView({block:'center'})");
   await screenshot('native-plan-steps.png');
   await evaluate("document.querySelector('#root > div').style.width = '340px'");
@@ -159,8 +253,8 @@ function Fixture(){const[snapshot,setSnapshot]=useState(),[timeline,setTimeline]
   await publish();
   await poll(() => evaluate("document.querySelector('[data-native-type=hookExecution] .native-status')?.textContent === '已完成'"));
   const finalAnswer = { id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '## Result\n\n**Ready**\n\n- One\n- Two\n\n```js\nconst ready = true;\n```\n\n[Unsafe](javascript:alert(1))\n\n<script>window.nativeChatInjected=true</script>' };
-  const finalItems = [input, { ...reasoning, summary: ['**Completed check**', 'Use original native content.'] }, { ...reply, text: 'Reading **native events**.' }, { ...command, status: 'completed', exitCode: 0, aggregatedOutput: 'hello\n' }, search, page, finalAnswer];
-  emit('turn/completed', { turn: { id: task.turnId, status: 'completed', items: finalItems } });
+  const finalItems = [input, { ...reasoning, summary: ['**Completed check**', 'Use original native content.'] }, { ...reply, text: 'Reading **native events**.' }, { ...command, status: 'completed', exitCode: 0, aggregatedOutput: 'hello\n' }, repeat, search, page, secondPage, failedSearch, finalAnswer];
+  emit('turn/completed', { turn: { id: task.turnId, status: 'completed', items: [...finalItems, commentary] } });
   emit('item/agentMessage/delta', { itemId: finalAnswer.id, delta: 'late duplicate' });
   await publish();
   await poll(() => evaluate("document.querySelector('[data-native-phase=final_answer] h2')?.textContent==='Result'&&!document.querySelector('.native-reasoning').open"));
@@ -170,17 +264,50 @@ function Fixture(){const[snapshot,setSnapshot]=useState(),[timeline,setTimeline]
   await click('.native-reasoning>summary');
   assert.equal(await evaluate("document.querySelector('.native-reasoning strong').textContent"), 'Completed check');
   const identities = await evaluate("[...document.querySelectorAll('[data-entry-id]')].map(e=>e.dataset.entryId)");
-  assert.equal(new Set(identities).size, 9);
+  assert.equal(new Set(identities).size, 13);
   await screenshot('completed-native-conversation.png');
   await click('#timeline');
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-entry-id]')].map(e=>e.dataset.entryId)"), identities);
+  const timelineIdentities = await evaluate("[...document.querySelectorAll('[data-entry-id]')].map(e=>e.dataset.entryId)");
+  assert.deepEqual(timelineIdentities.toSorted(), identities.toSorted());
+  assert(timelineIdentities.findIndex(id => id.includes(':plan:')) < timelineIdentities.findIndex(id => id.endsWith(':second-page')));
+  assert.equal(await evaluate(`!!document.querySelector('${searchTrail}')`), false);
   assert.equal(await evaluate("!!document.querySelector('[data-record-enter]')"), false);
   assert.equal(await evaluate("document.querySelector('.conversation-feed').getAttribute('aria-label')"), '项目会话历史');
   await rpc('Page.reload');
   await poll(() => evaluate("document.querySelector('[data-native-phase=final_answer] h2')?.textContent==='Result'"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-entry-id]')].map(e=>e.dataset.entryId)"), identities);
   assert.equal(await evaluate("document.querySelectorAll('.native-plan .progress-step')[1].querySelector('time')?.dateTime"), firstStepTime);
-  console.log(JSON.stringify({ fixture, nativeStream: 'passed', thoughtsAndTools: 'passed', completionAndReplay: 'passed', safeMarkdown: 'passed', sharedTimeline: 'passed', executionGroups: 'passed', searchSources: 'passed', observedPlan: 'passed' }));
+  const startTurn = async (nodeId) => {
+    await f.send(nodeId);
+    return poll(async () => (await snapshot()).tasks.find(candidate => candidate.nodeId === nodeId && candidate.status === 'running' && candidate.turnId));
+  };
+  const emitSearch = (turn, item) => emit('item/completed', { threadId: turn.threadId, turnId: turn.turnId, item });
+  const later = await startTurn(task.nodeId);
+  assert.equal(later.threadId, task.threadId);
+  assert.notEqual(later.turnId, task.turnId);
+  emitSearch(later, { ...search, id: 'later-search' });
+  emitSearch(later, { ...search, id: 'repeat-search' });
+  emitSearch(later, { ...page, id: 'ambiguous-page' });
+  emitSearch(later, { ...page, id: 'page-without-address', query: '', action: { ...page.action, url: null }, results: null });
+  emitSearch(later, { ...page, id: 'unsafe-page', query: 'javascript:alert(1)', action: { ...page.action, url: 'javascript:alert(1)' } });
+  const another = await startTurn((await snapshot()).nodes.find(node => node.id !== task.nodeId).id);
+  assert.notEqual(another.threadId, task.threadId);
+  emitSearch(another, { ...page, id: 'another-thread-page' });
+  await publish();
+  await poll(() => evaluate(`document.querySelectorAll('${searchTrail}').length === 2`));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${searchTrail}')].map(trail =>
+    [...trail.querySelectorAll('[data-entry-id]')].map(row => row.dataset.entryId.split(':').at(-1)))`),
+  [['earlier-repeat', 'search', 'page', 'second-page', 'failed-search'], ['later-search', 'repeat-search', 'ambiguous-page', 'page-without-address', 'unsafe-page']]);
+  for (const id of ['ambiguous-page', 'page-without-address', 'unsafe-page']) {
+    assert.equal(await evaluate(`document.querySelector('${searchRow(id)}').parentElement.parentElement.className`), 'native-search-rows');
+  }
+  assert.equal(await evaluate(`!!document.querySelector('${searchRow('unsafe-page')} button')`), false);
+  assert.equal(await evaluate(`document.querySelector('${searchRow('page-without-address')} .native-status').textContent`), '已完成');
+  await evaluate(`window.fixture.select(${JSON.stringify(another.nodeId)})`);
+  await poll(() => evaluate(`document.querySelectorAll('${searchTrail}').length === 1 && !!document.querySelector('${searchRow('another-thread-page')}')`));
+  assert.equal(await evaluate(`document.querySelector('${searchRow('another-thread-page')}').parentElement.parentElement.className`), 'native-search-rows');
+  assert.equal(await evaluate(`!!document.querySelector('${searchRow('later-search')}')`), false);
+  console.log(JSON.stringify({ fixture, nativeStream: 'passed', thoughtsAndTools: 'passed', completionAndReplay: 'passed', safeMarkdown: 'passed', sharedTimeline: 'passed', executionGroups: 'passed', searchSources: 'passed', searchMotion: 'passed', searchScopes: 'passed', observedPlan: 'passed' }));
 } finally {
   await driver?.close();
   for (const cleanup of cleanups) await cleanup();

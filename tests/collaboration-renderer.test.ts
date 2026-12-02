@@ -68,8 +68,36 @@ test('native web search labels only observed queries and HTTP origins', () => {
   ];
   const html = renderToStaticMarkup(createElement(ConversationFeed, { entries, nodes: [target], onOpen() {} }));
   assert.match(html, /检索记录.*公开索引.*使用说明.*打开页面.*打开来源.*example\.com.*页内查找.*版本号.*没有匹配文字/s);
-  assert.match(html, /data-entry-id="undetailed".*检索记录 · 打开页面/s);
+  assert.match(html, /data-entry-id="undetailed"[^>]*><header><strong>打开页面<\/strong>/);
+  assert.doesNotMatch(html, /native-search-sources/);
   assert.equal((html.match(/>打开来源</g) ?? []).length, 1);
+  const history = renderToStaticMarkup(createElement(ConversationFeed, { entries, nodes: [target], projectTimeline: true, onOpen() {} }));
+  assert.doesNotMatch(history, /native-search-trail/);
+  assert.match(history, /data-entry-id="undetailed".*检索记录 · 打开页面/s);
+});
+
+test('node search trails stay within the exact execution scope across narrative entries', () => {
+  const event: ConversationEntry = { ...input, id: 'query', direction: 'event', threadId: 'thread', turnId: 'turn',
+    resumeActionId: null, messageId: undefined, replyTo: undefined, text: '', status: 'completed',
+    content: { type: 'webSearch', query: '公开索引', action: { type: 'search', query: '公开索引' } } };
+  const prose: ConversationEntry = { ...event, id: 'prose', seq: 2, direction: 'output', text: '查看官方引用。', content: { type: 'agentMessage' } };
+  const page: ConversationEntry = { ...event, id: 'page', seq: 3,
+    content: { type: 'webSearch', query: 'https://example.com/archive', action: { type: 'openPage', url: 'https://example.com/archive' } } };
+  delete page.resumeActionId;
+  const entries = [event, prose, page,
+    { ...page, id: 'other-node', seq: 4, nodeId: source.id },
+    { ...page, id: 'other-thread', seq: 5, threadId: 'new-thread' },
+    { ...page, id: 'other-turn', seq: 6, turnId: 'new-turn' },
+    { ...page, id: 'other-task', seq: 7, taskId: 'new-task' },
+    { ...page, id: 'other-resume', seq: 8, resumeActionId: 'resume' },
+    { ...page, id: 'unknown-turn', seq: 9, turnId: null },
+  ];
+  const html = renderToStaticMarkup(createElement(ConversationFeed, { entries, nodes: [source, target], onOpen() {} }));
+  const trails = Array.from(html.matchAll(/<ol class="native-search-rows".*?(?=<details class="native-search-trail"|$)/gs),
+    match => Array.from(match[0].matchAll(/data-entry-id="([^"]+)"[^>]*data-native-type="webSearch"/g), row => row[1]));
+  assert.deepEqual(trails, [['query', 'page'], ['other-node'], ['other-thread'], ['other-turn'], ['other-task'], ['other-resume'], ['unknown-turn']]);
+  assert.doesNotMatch(html, /native-search-sources/);
+  assert.match(html, /data-entry-id="prose".*查看官方引用。/s);
 });
 
 test('existing nodes expose explicit collaboration choices without granting unchecked tools or hiding native choices', () => {
