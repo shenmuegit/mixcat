@@ -45,10 +45,15 @@ test('existing unreadable history remains an error and stale reads cannot write 
   state.nodes[0].threads.codex = 'existing';
   client.port.rpc = async () => { throw new Error('rollout is empty'); };
   await assert.rejects(f.engine.command({ type: 'read_history', projectId: f.projectId, nodeId: 'plan' }), /rollout is empty/);
-  const gate = deferred(); t.after(() => gate.resolve());
-  client.port.rpc = async () => { await gate.promise; return { data: [{ turnId: 'old', item: { id: 'stale', type: 'agentMessage', text: 'late history' } }] }; };
+  const gate = deferred(), started = deferred(); t.after(() => gate.resolve());
+  client.port.rpc = async () => {
+    started.resolve(); await gate.promise;
+    return { data: [{ turnId: 'old', item: { id: 'stale', type: 'agentMessage', text: 'late history' } }] };
+  };
   const reading = f.engine.command({ type: 'read_history', projectId: f.projectId, nodeId: 'plan' });
-  client.options.onDisconnect('disconnected'); gate.resolve(); await reading;
+  await started.promise;
+  client.options.onDisconnect('disconnected'); gate.resolve();
+  assert.equal((await reading).historyPending, true, 'a response from a retired runtime does not complete the read');
   assert.equal(state.conversation.some((item: any) => item.text === 'late history'), false);
 });
 

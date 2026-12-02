@@ -265,25 +265,28 @@ test('020 keeps the terminal execution disclosure and its position in the projec
   await screenshot('020-history-located-dark.png');
 });
 
-test('partial project history still shows saved messages and checks the next node', async t => {
+test('partial project history remains readable and stops retrying after opening a saved resource', async t => {
   let saved;
   const attempts = [];
-  const { click, evaluate, poll, rpc } = await openFeedFixture(t, {
+  const ui = await openFeedFixture(t, {
     nativeFactory() { assert.fail('The fixture handles paging without a native session.'); },
     async prepare(engine, fixture) {
       saved = await seedHistory(engine, fixture);
       const { source, target, project } = saved;
       source.threads[project.mode] = 'history-source';
       target.threads[project.mode] = 'history-target';
+      const reply = engine.states.get(project.id).conversation.find(entry => entry.id === 'archived-reply');
+      reply.content = { type: 'resource_link', name: '原始校对资料', uri: 'https://example.invalid/review' };
       const dispatch = engine.command.bind(engine);
       engine.command = async command => {
         if (command.type !== 'read_history') return dispatch(command);
         attempts.push(command.nodeId);
         const reply = await dispatch({ type: 'snapshot', projectId: command.projectId });
-        return { ...reply, historyPending: command.nodeId === source.id };
+        return { ...reply, historyPending: true };
       };
     },
   });
+  const { click, evaluate, poll, rpc } = ui;
   await click('button[aria-label="项目"]');
   await click('#sidebar-project-list button', saved.project.name);
   await openWorkflowCanvasMenu({ evaluate, poll, rpc });
@@ -291,8 +294,157 @@ test('partial project history still shows saved messages and checks the next nod
   await click('[role=menuitem]', '项目会话历史');
   await poll(() => evaluate('!!document.querySelector("dialog[open] .inline-warning")'));
   assert.deepEqual(attempts, [saved.source.id, saved.target.id]);
-  assert.match(await evaluate('document.querySelector("dialog[open] .inline-warning").textContent'), /当前展示已保存记录/);
+  assert.match(await evaluate('document.querySelector("dialog[open] .inline-warning").textContent'), /已保存的记录仍可查看/);
+  assert.match(await evaluate('document.querySelector("dialog[open] .inline-warning").textContent'), /等待原生历史/);
   assert.match(await evaluate('document.querySelector("dialog[open] .project-timeline").textContent'), /请准备两份校对材料[\s\S]*收到第二份交接/);
+
+  const delayed = ui.hold(command => command.type === 'read_history' && command.nodeId === saved.source.id);
+  await click('dialog[open] .project-history-feedback button', '重试补齐');
+  await delayed.arrived;
+  await click('dialog[open] .project-timeline .resource-actions button', '原始校对资料');
+  await poll(() => evaluate('!document.querySelector("dialog[open]") && !!document.querySelector("#node-panels-panel:not([hidden])")'));
+  delayed.release();
+  await poll(() => evaluate(`[...document.querySelectorAll('button')].some(button => button.textContent.trim() === '重置工作流' && !button.disabled)`));
+  assert.deepEqual(attempts, [saved.source.id, saved.target.id, saved.source.id]);
+});
+
+test('064 and 078 keep saved execution records readable and retry only missing native history', async t => {
+  let saved, readsForTarget = 0, betweenSavedTools;
+  const attempts = [], nativeCalls = [];
+  const failure = '原生历史连接已中断。';
+  const repeatFailure = '原生历史读取超时，请重试。';
+  const disconnect = '读取期间原生连接关闭。';
+  const restored = '补齐的第二份交接原生记录';
+  const ui = await openFeedFixture(t, {
+    onCommand(command) { if (command.type === 'read_history') attempts.push(command.nodeId); },
+    nativeFactory: ({ onDisconnect }) => ({
+      async connect() {}, async close() {},
+      async rpc(method, params) {
+        nativeCalls.push(method);
+        if (method !== 'thread/items/list') return {};
+        if (params.threadId === 'saved-thread') return { data: [], nextCursor: null };
+        assert.equal(params.threadId, 'target-thread');
+        readsForTarget++;
+        if (readsForTarget === 1) throw Error(failure);
+        if (readsForTarget === 2) throw Error(repeatFailure);
+        if (readsForTarget === 3) {
+          onDisconnect(disconnect);
+          throw Error(disconnect);
+        }
+        return { data: [
+          { turnId: 'saved-turn', startedAtMs: betweenSavedTools, completedAtMs: betweenSavedTools,
+            item: { id: 'concurrent-tool', type: 'commandExecution', command: '并行核对资料', status: 'completed' } },
+          { turnId: 'saved-turn', startedAtMs: Date.parse('2026-11-20T08:59:00Z'), completedAtMs: Date.parse('2026-11-20T08:59:30Z'),
+            item: { id: 'earlier-tool', type: 'commandExecution', command: '核验资料', status: 'completed' } },
+          { turnId: 'saved-turn', startedAtMs: Date.parse('2026-11-20T09:30:00Z'),
+            item: { id: 'restored-note', type: 'agentMessage', text: restored } },
+        ], nextCursor: null };
+      },
+    }),
+    async prepare(engine, fixture) {
+      saved = await seedHistory(engine, fixture);
+      const { source, target, project } = saved;
+      source.threads[project.mode] = 'saved-thread';
+      target.threads[project.mode] = 'target-thread';
+      const { conversation } = engine.states.get(project.id);
+      const tool = conversation.find(entry => entry.id === 'tool');
+      tool.content.command = '核验资料';
+      const index = conversation.indexOf(tool);
+      conversation.splice(index + 1, 0, { ...tool, id: 'saved-tool-followup' },
+        { ...tool, id: 'same-turn-retry', resumeActionId: 'retry-1' });
+      const base = Date.parse('2026-11-20T08:00:00Z');
+      betweenSavedTools = base + (index * 2 + 1) * 60_000;
+      conversation.forEach((entry, offset) => { entry.createdAt = new Date(base + offset * 120_000).toISOString(); });
+      conversation.push({ ...tool, id: 'second-thread-tool', nodeId: target.id, threadId: 'target-thread', taskId: null,
+        source: { kind: 'node', nodeId: target.id }, createdAt: '2026-11-20T09:00:00.000Z' });
+      conversation.forEach((entry, offset) => { entry.seq = offset + 1; });
+    },
+  });
+  const { click, evaluate, poll, rpc, screenshot, pressKey: key } = ui;
+  const { project, source, target } = saved;
+  const modal = 'dialog[aria-label="项目会话历史"][open]';
+  const feedback = `${modal} .inline-warning`;
+  const retry = `${feedback} button`;
+  const timeline = `${modal} .project-timeline`;
+  const bySelector = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const openHistory = async () => {
+    await openWorkflowCanvasMenu(ui);
+    await click('[role=menuitem]', '项目会话历史');
+  };
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await click('button[aria-label="项目"]');
+  await click('#sidebar-project-list button', project.name);
+  await openHistory();
+  await poll(() => evaluate(`!!${bySelector(feedback)}`));
+  const warning = await evaluate(`${bySelector(feedback)}.textContent`);
+  assert.ok(warning.includes(target.name) && warning.includes(failure), warning);
+  assert.doesNotMatch(warning, /Error invoking remote method/);
+  assert.deepEqual(attempts, [source.id, target.id]);
+
+  const groupIds = () => evaluate(`['tool', 'saved-tool-followup', 'same-turn-retry', 'second-thread-tool'].map(id => {
+    const group = ${bySelector(timeline)}.querySelector('[data-entry-id=' + id + ']').closest('.execution-log');
+    return [...group.querySelectorAll('.execution-log-rows > [data-entry-id]')].map(entry => entry.dataset.entryId);
+  })`);
+  const groups = await groupIds();
+  assert.deepEqual(groups, [['tool', 'saved-tool-followup'], ['tool', 'saved-tool-followup'], ['same-turn-retry'], ['second-thread-tool']]);
+  for (const metrics of [{ width: 1100, height: 720, deviceScaleFactor: 1 }, { width: 880, height: 576, deviceScaleFactor: 1.25 }]) {
+    await rpc('Emulation.setDeviceMetricsOverride', { ...metrics, mobile: false });
+    await poll(() => evaluate(`innerWidth === ${metrics.width}`));
+    assert(await evaluate(`(() => {
+      const panel = ${bySelector(feedback)}, button = ${bySelector(retry)}, history = ${bySelector(timeline)};
+      const { height, right } = button.getBoundingClientRect();
+      return height === 32 && right <= innerWidth && panel.scrollWidth === panel.clientWidth
+        && history.clientHeight > 0 && history.scrollHeight > history.clientHeight;
+    })()`));
+  }
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert(await evaluate(`getComputedStyle(${bySelector(modal)}).animationName === 'none'`));
+  assert(await evaluate(`getComputedStyle(${bySelector(retry)}).transitionDuration === '0s'`));
+  for (const theme of ['light', 'violet', 'dark']) {
+    await evaluate(`document.documentElement.dataset.theme = '${theme}'`);
+    await screenshot(`064-078-history-read-error-${theme}.png`);
+  }
+
+  const record = `${timeline} [data-entry-id=receive-only]`;
+  await click(`${record} button`, '定位原消息');
+  await poll(() => evaluate(`document.activeElement === ${bySelector(record)}`));
+  assert.deepEqual(attempts, [source.id, target.id], 'locating a saved entry does not reload project history');
+
+  const delayed = ui.hold(command => command.type === 'read_history' && command.nodeId === target.id, { before: true });
+  await evaluate(`${bySelector(retry)}.focus()`);
+  await key('Enter', 'Enter', 13);
+  await delayed.arrived;
+  assert(await evaluate(`document.activeElement === ${bySelector(retry)} && ${bySelector(retry)}.getAttribute('aria-disabled') === 'true'`));
+  await key('Enter', 'Enter', 13);
+  assert.deepEqual(attempts, [source.id, target.id, target.id]);
+  assert.deepEqual(await groupIds(), groups);
+  await screenshot('064-078-history-read-retrying.png');
+  delayed.release();
+  await poll(() => evaluate(`${bySelector(feedback)}.textContent.includes(${JSON.stringify(repeatFailure)})`));
+  assert(await evaluate(`document.activeElement === ${bySelector(retry)}`));
+  await key('Enter', 'Enter', 13);
+  await poll(() => evaluate(`${bySelector(feedback)}?.textContent.includes(${JSON.stringify(disconnect)})`));
+  assert(await evaluate(`document.activeElement === ${bySelector(retry)}`));
+
+  const savedTool = `${timeline} [data-entry-id=second-thread-tool] .native-tool`;
+  const splitTool = `${timeline} [data-entry-id=saved-tool-followup] .native-tool`;
+  await click(`${savedTool} > summary`);
+  await poll(() => evaluate(`${bySelector(savedTool)}.open`));
+  await click(`${splitTool} > summary`);
+  await poll(() => evaluate(`${bySelector(splitTool)}.open`));
+  await evaluate(`window.savedHistoryTool = ${bySelector(savedTool)}; ${bySelector(retry)}.focus()`);
+  await key('Enter', 'Enter', 13);
+  await poll(() => evaluate(`!${bySelector(feedback)} && ${bySelector(timeline)}.textContent.includes(${JSON.stringify(restored)})`));
+  assert(await evaluate(`document.activeElement === ${bySelector(`${modal} > [role=status]`)}`));
+  assert.deepEqual(await groupIds(), [['tool'], ['saved-tool-followup'], groups[2], ['native:target-thread:saved-turn:earlier-tool', 'second-thread-tool']]);
+  assert(await evaluate(`${bySelector(savedTool)} === window.savedHistoryTool && window.savedHistoryTool.open`));
+  assert(await evaluate(`${bySelector(splitTool)}.open`), 'a tool stays open when a different node’s history splits its execution group');
+  assert.deepEqual(attempts, [source.id, target.id, target.id, target.id, target.id]);
+  assert.equal(await evaluate(`${bySelector(timeline)}.querySelectorAll('[data-entry-id="native:target-thread:saved-turn:restored-note"]').length`), 1);
+  assert.equal(await evaluate(`${bySelector(timeline)}.querySelectorAll('[data-record-enter]').length`), 0);
+  assert.ok(nativeCalls.every(method => ['account/read', 'thread/items/list'].includes(method)), JSON.stringify(nativeCalls));
+  await evaluate(`${bySelector(timeline)}.scrollTop = ${bySelector(timeline)}.scrollHeight`);
+  await screenshot('064-078-history-read-recovered.png');
 });
 
 test('project history and document references preserve the original targets', async t => {
@@ -343,7 +495,7 @@ test('project history and document references preserve the original targets', as
   await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement?.dataset.entryId==='original-second'`));
   await openHistory();
   await click('dialog[open] [data-entry-id="receive-only"] button', '定位原消息');
-  await poll(() => evaluate(`document.querySelector('dialog[open] [role=status]')?.textContent.includes('已定位保留的接收记录') && document.activeElement?.dataset.entryId==='receive-only'`));
+  await poll(() => evaluate(`[...document.querySelectorAll('dialog[open] [role=status]')].some(status => status.textContent.includes('已定位保留的接收记录')) && document.activeElement?.dataset.entryId==='receive-only'`));
   assert.equal(await evaluate(`getComputedStyle(document.activeElement).animationName`), 'none');
   await click('dialog[open] [data-entry-id="receive-only"] button', '回到节点会话');
   await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement?.id==='task-instruction' && ${editorText('#task-instruction')}==='仍在编辑的补充内容'`));
