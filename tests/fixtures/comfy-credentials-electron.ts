@@ -40,7 +40,7 @@ app.whenReady().then(async () => {
     await fill('连接名称', 'Native fake MiniMax'); await fill('协议', 'minimax-cn');
     await fill('完整 API 基址', 'https://example.invalid/custom/api/');
     await fill('video 模型 ID', 'literal-video-model'); await fill('MiniMax 视频 API', 'v1'); await fill('API Key', key);
-    await click('保存连接'); await poll("document.body.textContent.includes('已配置，待实际调用验证')");
+    await click('保存连接'); await poll("document.querySelector('[role=status]')?.textContent === '连接已保存，待实际调用验证'");
     console.log('native: saved settings');
     assert.equal(await evaluate(`document.querySelector('[aria-label="API Key"]').value`), '');
     const profiles = await service.handle({ projectId: project.id, op: 'list' }, () => {});
@@ -51,7 +51,7 @@ app.whenReady().then(async () => {
     await click('关闭弹窗'); await poll("!!document.querySelector('button') && document.querySelector('button').textContent==='打开连接设置'");
     console.log('native: closed settings');
     await click('打开连接设置'); await poll("!!document.querySelector('button[type=submit]:not(:disabled)')");
-    await fill('连接', profiles[0].id); await poll("document.body.textContent.includes('已配置，待实际调用验证')");
+    await fill('连接', profiles[0].id); await poll("document.querySelector('[role=status]')?.textContent === '已配置，待实际调用验证'");
     assert.equal(await evaluate(`document.querySelector('[aria-label="API Key"]').value`), '');
     blocked = true; await click('移除连接'); await poll("document.querySelector('[role=alert]')?.textContent.includes('活动任务')"); blocked = false;
     const alien = new BrowserWindow({ show: false, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, preload: join(proof, 'preload.cjs') } });
@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
   } else {
     const [profile] = await service.handle({ projectId: project.id, op: 'list' }, () => {});
     await service.withCredential(project.id, profile.id, profile.revision, async credential => { assert.equal(credential.key, key); });
-    await fill('连接', profile.id); await poll("document.body.textContent.includes('已配置，待实际调用验证')");
+    await fill('连接', profile.id); await poll("document.querySelector('[role=status]')?.textContent === '已配置，待实际调用验证'");
     assert.equal(await evaluate(`document.querySelector('[aria-label="API Key"]').value`), '');
   }
   assert.equal(genericCalls, 0); assert(!JSON.stringify(state.snapshot).includes(key));
