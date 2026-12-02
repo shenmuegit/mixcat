@@ -1,0 +1,248 @@
+.boardui-usage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--theme-text);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.boardui-usage :is(h3, p, ul) {
+  margin: 0;
+}
+
+.boardui-usage h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.boardui-usage .boardui-usage__card {
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--theme-line);
+  border-radius: 8px;
+  background: var(--theme-surface);
+}
+
+.boardui-usage .boardui-usage__card--meter {
+  inline-size: min(100%, 280px);
+}
+
+.boardui-usage .boardui-usage__card--agent {
+  inline-size: min(100%, 320px);
+  gap: 8px;
+}
+
+.boardui-usage .boardui-usage__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.boardui-usage .boardui-usage__number {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.boardui-usage :is(.boardui-usage__meta, .boardui-usage__status) {
+  color: var(--theme-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.boardui-usage .boardui-usage__status {
+  margin-block-start: 2px;
+  text-align: end;
+}
+
+.boardui-usage [data-tone='accent'] { --usage-tone: var(--theme-accent); }
+.boardui-usage [data-tone='success'] { --usage-tone: var(--theme-success); }
+.boardui-usage [data-tone='warning'] { --usage-tone: var(--theme-warning); }
+.boardui-usage [data-tone='danger'] { --usage-tone: var(--theme-danger); }
+
+.boardui-usage .boardui-usage__status:is([data-tone='warning'], [data-tone='danger']) {
+  color: var(--usage-tone);
+}
+
+.boardui-usage .boardui-usage__track {
+  display: flex;
+  min-inline-size: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--theme-subtle);
+}
+
+.boardui-usage :is(.boardui-usage__track--meter, .boardui-usage__track--account) {
+  block-size: 6px;
+}
+
+.boardui-usage .boardui-usage__track--context {
+  block-size: 12px;
+}
+
+.boardui-usage .boardui-usage__fill {
+  flex: 0 0 auto;
+  background: var(--usage-tone);
+}
+
+.boardui-usage :is(.boardui-usage__track--meter, .boardui-usage__track--account) .boardui-usage__fill {
+  border-radius: inherit;
+}
+
+.boardui-usage .boardui-usage__track--meter .boardui-usage__fill {
+  transition: inline-size 140ms ease-out, background-color 140ms ease-out;
+}
+
+.boardui-usage .boardui-usage__track--context .boardui-usage__fill {
+  transition: inline-size 120ms ease-out, background-color 120ms ease-out;
+}
+
+.boardui-usage [data-bucket='messages'] { --usage-tone: var(--theme-accent); }
+.boardui-usage [data-bucket='tools'] { --usage-tone: color-mix(in srgb, var(--theme-accent) 68%, var(--theme-surface)); }
+.boardui-usage [data-bucket='system'] { --usage-tone: color-mix(in srgb, var(--theme-accent) 46%, var(--theme-text)); }
+.boardui-usage [data-bucket='delayed'] { --usage-tone: color-mix(in srgb, var(--theme-accent) 42%, var(--theme-surface)); }
+
+.boardui-usage .boardui-usage__context-meter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.boardui-usage :is(.boardui-usage__context, .boardui-usage__account, .boardui-usage__account-limit) {
+  display: grid;
+  gap: 6px;
+}
+
+.boardui-usage .boardui-usage__account {
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--theme-line);
+}
+
+.boardui-usage .boardui-usage__account-limit + .boardui-usage__account-limit {
+  margin-block-start: 6px;
+}
+
+.boardui-usage .boardui-usage__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.boardui-usage :is(.boardui-usage__choices button, .boardui-usage__context-toggle, .boardui-usage__member-toggle) {
+  border: 1px solid var(--theme-line);
+  border-radius: 6px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.boardui-usage :is(.boardui-usage__choices button, .boardui-usage__context-toggle) {
+  min-block-size: 32px;
+  padding: 3px 9px;
+}
+
+.boardui-usage .boardui-usage__context-toggle {
+  justify-self: start;
+}
+
+.boardui-usage :is(.boardui-usage__choices button, .boardui-usage__context-toggle, .boardui-usage__member-toggle):hover {
+  background: var(--theme-subtle);
+}
+
+.boardui-usage .boardui-usage__choices button[aria-pressed='true'] {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent-bg);
+  color: var(--theme-accent);
+}
+
+.boardui-usage :is(button, [tabindex='0']):focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+
+.boardui-usage :is(.boardui-usage__buckets, .boardui-usage__members) {
+  padding: 0;
+  list-style: none;
+}
+
+.boardui-usage .boardui-usage__bucket-row {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto 24px;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 32px;
+}
+
+.boardui-usage .boardui-usage__swatch {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 2px;
+  background: var(--usage-tone, var(--theme-subtle));
+}
+
+.boardui-usage .boardui-usage__member-toggle {
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+}
+
+.boardui-usage .boardui-usage__member-toggle::before {
+  content: '';
+  inline-size: 6px;
+  block-size: 6px;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.boardui-usage .boardui-usage__member-toggle[aria-expanded='true']::before {
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.boardui-usage .boardui-usage__members {
+  padding-inline-start: 16px;
+  padding-inline-end: 32px;
+  color: var(--theme-muted);
+  font-size: 12px;
+}
+
+.boardui-usage :is(.boardui-usage__context-details, .boardui-usage__members):not([hidden]) {
+  animation: boardui-usage-reveal 160ms ease-out;
+}
+
+.boardui-usage .boardui-usage__sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes boardui-usage-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.boardui-usage[data-reduced-motion='true'] :is(.boardui-usage__fill, .boardui-usage__context-details, .boardui-usage__members) {
+  animation: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boardui-usage :is(.boardui-usage__fill, .boardui-usage__context-details, .boardui-usage__members) {
+    animation: none;
+    transition: none;
+  }
+}
