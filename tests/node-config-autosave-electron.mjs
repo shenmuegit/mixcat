@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { WorkflowEngine } from '../src/core/engine.ts';
 import { CommandDispatcher } from '../src/core/commands.ts';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 
 const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'node-config-autosave'), 'electron-'));
 const path = name => insideProject(root, join(fixture, name));
@@ -230,7 +230,7 @@ async function run() {
   await click('#tab-config'); await fill('.node-config textarea', '消息草稿之外的已保存配置');
   await poll(async () => (await readNode('plan')).instructions === '消息草稿之外的已保存配置');
   assert(await evaluate("!!document.querySelector('.draft-indicator')"), 'Message drafts still need protection');
-  await click('#tab-conversation'); assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '尚未发送的消息');
+  await click('#tab-conversation'); assert.equal(await evaluate(editorText('#task-instruction')), '尚未发送的消息');
   await fill('#task-instruction', ''); await clean();
   const persisted = (await snapshot()).nodes;
   await engine.close(); engine = new WorkflowEngine(options); await engine.init(); dispatcher = new CommandDispatcher(engine);

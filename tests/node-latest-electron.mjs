@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 import { projectDirectory, insideProject } from '../src/core/paths.ts';
 
 const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'node-latest'), 'electron-'));
@@ -43,7 +43,7 @@ try {
   assert(Math.abs((await metrics()).top - previous) < 3, 'Reading old messages must not be pulled to the latest update');
   await click('.react-flow__node[data-id=a] h3');
   await latest('a-newest');
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '保留消息草稿');
+  assert.equal(await evaluate(editorText('#task-instruction')), '保留消息草稿');
   await click('.react-flow__node[data-id=b] h3'); await latest('b-latest');
   await evaluate('window.fixture.locateTask()');
   await poll(() => evaluate("document.querySelector('[data-entry-id=a-1]')?.classList.contains('is-located')"));

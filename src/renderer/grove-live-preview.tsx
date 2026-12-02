@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { isBase64ImageUrl, markdownUrlTransform } from "./markdown-url";
+import { deleteReferenceBefore, projectReferenceDecorator, ProjectReferenceToken } from "./ProjectReferenceToken";
 
 type Cell = { from: number; to: number };
 type SyntaxNode = ReturnType<typeof markdownLanguage.parser.parse>["topNode"];
@@ -17,6 +18,7 @@ type MountBlock = (element: HTMLElement, content: string | null) => void;
 const mountedBlocks = Facet.define<MountBlock, MountBlock | null>({ combine: (values) => values.at(-1) ?? null });
 export const mountLivePreview = (mount: MountBlock) => mountedBlocks.of(mount);
 export const previewHeadingPrefix = Facet.define<string, string>({ combine: values => values.at(-1) ?? "" });
+export const previewReferenceProject = Facet.define<string, string>({ combine: values => values.at(-1) ?? "" });
 const renderedImages = new WeakMap<HTMLElement, PreviewBlock | PreviewImage>();
 
 function tableCells(content: string): Cell[][] {
@@ -372,6 +374,8 @@ function decorate(state: EditorState, focused: boolean): DecorationSet {
   tree.iterate({ enter(node) { if (node.name === "LinkReference") definitions.push(source.slice(node.from, node.to)); } });
   const references = definitions.length ? `\n\n${definitions.join("\n")}\n` : "";
   const prefix = state.facet(previewHeadingPrefix);
+  const referenceProject = state.facet(previewReferenceProject);
+  const addReference = referenceProject ? projectReferenceDecorator(source, referenceProject, references) : null;
   let headingIndex = 0;
   if (prefix) tree.iterate({ enter(node) {
     if (!/^(ATXHeading[1-6]|SetextHeading[12])$/.test(node.name)) return;
@@ -423,7 +427,10 @@ function decorate(state: EditorState, focused: boolean): DecorationSet {
 
     for (let index = source.indexOf("\n", from); index >= 0 && index < to; index = source.indexOf("\n", index + 1)) {
       let part: SyntaxNode | null = tree.resolveInner(index, 1);
-      while (part && part.name !== "Paragraph" && part.name !== "HardBreak") part = part.parent;
+      while (part && part.name !== "Paragraph" && part.name !== "HardBreak") {
+        if (part.name === "Link" && addReference?.(part, false)) break;
+        part = part.parent;
+      }
       if (part?.name !== "Paragraph") continue;
       let end = index + 1;
       while (end < part.to && (/[ \t]/.test(source[end])
@@ -449,16 +456,16 @@ function decorate(state: EditorState, focused: boolean): DecorationSet {
     }
 
     const inner = block.cursor();
-    let hiddenImageTo = -1;
+    let hiddenWidgetTo = -1;
     do {
       const node = inner.node;
-      if (node.from < hiddenImageTo && node.to <= hiddenImageTo) continue;
+      if (node.from < hiddenWidgetTo && node.to <= hiddenWidgetTo) continue;
       if (node.name === "Image") {
         const url = node.getChild("URL");
         if (url && isBase64ImageUrl(source.slice(url.from, url.to))) {
           ranges.push(Decoration.replace({ widget: new PreviewImage(source.slice(node.from, node.to), node.from,
             selected(node.from, node.to)) }).range(node.from, node.to));
-          hiddenImageTo = node.to;
+          hiddenWidgetTo = node.to;
           continue;
         }
       }
@@ -470,7 +477,13 @@ function decorate(state: EditorState, focused: boolean): DecorationSet {
         if (marks.length >= 2) mark(marks[0].to, marks.at(-1)!.from,
           node.name === "StrongEmphasis" ? "live-preview-strong"
             : node.name === "Emphasis" ? "live-preview-emphasis" : "live-preview-code");
-      } else if (node.name === "Link") {
+      } else if (node.name === "Link" || node.name === "Autolink") {
+        const token = addReference?.(node, selected(node.from, node.to));
+        if (token) {
+          ranges.push(token);
+          hiddenWidgetTo = node.to;
+          continue;
+        }
         const marks = node.getChildren("LinkMark");
         if (marks.length >= 2) mark(marks[0].to, marks[1].from, "live-preview-link");
       }
@@ -538,7 +551,7 @@ export const livePreview = [
     const images: Range<Decoration>[] = [];
     view.state.field(previewField).decorations.between(0, view.state.doc.length, (from, to, decoration) => {
       const widget = decoration.spec.widget;
-      if (widget instanceof PreviewImage || widget instanceof PreviewBlock && widget.kind === "Base64Image") {
+      if (widget instanceof PreviewImage || widget instanceof ProjectReferenceToken || widget instanceof PreviewBlock && widget.kind === "Base64Image") {
         images.push(decoration.range(from, to));
       }
     });
@@ -554,6 +567,7 @@ export const livePreview = [
     });
   }),
   Prec.highest(keymap.of([
+    { key: "Backspace", run: deleteReferenceBefore },
     { key: "ArrowDown", run: (view) => enterPreviewBlock(view, true) },
     { key: "ArrowUp", run: (view) => enterPreviewBlock(view, false) },
   ])),

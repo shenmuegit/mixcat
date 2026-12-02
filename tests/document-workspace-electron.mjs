@@ -262,7 +262,7 @@ try {
   await key('Escape');
   await fillBody('@T-22');
   await poll(() => evaluate("document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('候选 21')"));
-  await key('Enter'); await poll(async () => (await text()).includes('mixcat://'));
+  await key('Enter'); await poll(() => evaluate("document.querySelector('.document-editing .project-reference-token')?.textContent.includes('@T-22')"));
   await key('s', 'KeyS', 2); await clean();
   assert.equal(await evaluate("!!document.querySelector('.document-editing')"), true, 'Ctrl+S keeps editing');
   assert.match((await get()).item.body, /@T-22 候选 21/);

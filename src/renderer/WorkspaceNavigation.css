@@ -103,6 +103,39 @@ body:has(.app-shell-settings) { min-width: 0; }
   from { opacity: 0; transform: translateY(var(--popover-enter-offset, -4px)); }
 }
 
+.reference-editor { min-width: 0; }
+.reference-editor-input {
+  padding: 8px;
+  border: 1px solid var(--theme-line);
+  border-radius: 8px;
+  color: var(--theme-text);
+  background: var(--theme-surface);
+}
+.reference-editor-input:focus-within { outline: 2px solid var(--theme-accent); outline-offset: -1px; }
+.reference-editor-input .cm-editor { max-height: 320px; font-family: inherit; font-size: 14px; line-height: 22px; }
+.reference-editor-input .cm-editor.cm-focused { outline: none; }
+.reference-editor-input .cm-scroller { font-family: inherit; }
+.reference-editor-input .cm-content { min-height: var(--reference-min-height, 66px); padding: 0; }
+.reference-editor-input .cm-line { padding: 0; }
+.reference-editor-input .cm-placeholder { color: var(--theme-muted); }
+
+.project-reference-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding-inline: 5px;
+  border-radius: 6px;
+  color: var(--theme-accent);
+  background: var(--theme-accent-bg);
+  font-weight: 500;
+  line-height: 20px;
+  vertical-align: baseline;
+}
+.project-reference-token > svg { flex: none; }
+.project-reference-token > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-reference-token[data-selected] { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+
 .reference-results {
   position: fixed;
   inset: auto;
@@ -135,7 +168,10 @@ body:has(.app-shell-settings) { min-width: 0; }
 
 .reference-results > button[aria-selected=true],
 .reference-results > button:hover { background: var(--theme-accent-bg); }
-.reference-results strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.reference-option-title { display: grid; flex: 1; min-width: 0; }
+.reference-results :is(strong, .reference-path) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reference-results strong { font-weight: 500; }
+.reference-results > button > svg { flex: none; color: var(--theme-accent); }
 .reference-results small, .reference-results p { font-size: 12px; color: var(--theme-muted); }
 .reference-results p { margin: 8px; }
 

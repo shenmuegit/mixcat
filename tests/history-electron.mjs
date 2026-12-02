@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { editorText, setFixtureField } from './human-review-electron-fixture.mjs';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -46,7 +47,7 @@ async function click(selector, text) {
   const point = await poll(() => evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => ${text ? `e.textContent.includes(${JSON.stringify(text)})` : 'true'}); if (!e) return null; e.scrollIntoView({block:'nearest',inline:'nearest'}); const r=e.getBoundingClientRect(); const x=r.x+r.width/2,y=r.y+r.height/2; if (!(e.closest('.react-flow__edge') ?? e).contains(document.elementFromPoint(x,y))) return null; return {x,y}; })()`));
   await rpc('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }); await rpc('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
-async function fill(selector, value) { await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); const prototype=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype,'value').set.call(e,${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`); }
+const fill = (selector, value) => setFixtureField(evaluate, rpc, selector, value);
 async function screenshot(name) { await delay(300); const image = await rpc('Page.captureScreenshot', { format: 'png' }); writeFileSync(safe(join(evidence, name)), Buffer.from(image.data, 'base64')); }
 async function close() {
   try { if (socket?.readyState === 1) await rpc('Browser.close'); } catch {}
@@ -85,7 +86,7 @@ try {
  await fill('#task-instruction','等待期间的新草稿');
  writeFileSync(safe(join(project,'release-send')),'release');
  await poll(()=>evaluate("document.querySelector('.conversation-feed')?.textContent.includes('原始回复正文')"));
- assert.equal(await evaluate("document.querySelector('#task-instruction').value"),'等待期间的新草稿');
+ assert.equal(await evaluate(editorText('#task-instruction')),'等待期间的新草稿');
  assert.match(await evaluate("document.querySelector('.conversation-feed').textContent"),/用户原始正文/);
  assert.doesNotMatch(await evaluate("document.querySelector('.conversation-feed').textContent"),/native context plus/);
  const geometry=await evaluate("(()=>{const a=document.querySelector('.chat-input .chat-bubble').getBoundingClientRect(),b=document.querySelector('.chat-output .chat-bubble').getBoundingClientRect();return {inputRight:a.right,outputRight:b.right,inputLeft:a.left,outputLeft:b.left}})()");
@@ -102,7 +103,7 @@ try {
  const other=safe(join(fixture,'other'));mkdirSync(other);
  await evaluate(`window.mixcat.command({id:crypto.randomUUID(),command:{type:'create_project',name:'other',root:${JSON.stringify(other)},goal:'other'}})`);
  await delay(250);
- assert.equal(await evaluate("document.querySelector('#task-instruction').value"),'等待期间的新草稿');
+ assert.equal(await evaluate(editorText('#task-instruction')),'等待期间的新草稿');
  assert.equal(await evaluate("document.querySelector('.sidebar-project-list button[aria-current=page]').textContent"),'历史同步验收');
  writeFileSync(safe(join(evidence,'task-6-electron-result.json')),JSON.stringify({passed:true,fixture,geometry,checks:['pending send preserves newer draft','raw input preserved','node and project same text','input right output left','history Escape keeps session drawer open','unrelated project preserves current draft'],nativeModels:false},null,2));
  console.log('PASS history and draft isolated Electron checks');

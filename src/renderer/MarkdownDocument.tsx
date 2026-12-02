@@ -7,16 +7,19 @@ import { autocompletion, completionKeymap, type CompletionContext } from '@codem
 import { insertNewlineContinueMarkupCommand, markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
-import { livePreview, mountLivePreview, previewHeadingPrefix } from './grove-live-preview';
+import { livePreview, mountLivePreview, previewHeadingPrefix, previewReferenceProject } from './grove-live-preview';
 import { SharedMarkdown, type MarkdownSourceHooks } from './SharedMarkdown';
+import { projectReferenceCopy, projectReferenceIconElement } from './ProjectReferenceToken';
+import type { ItemKind } from '../shared/project-items';
 
-export interface MarkdownCompletion { label: string; detail?: string; apply: string; }
+export interface MarkdownCompletion { label: string; detail?: string; apply: string; type?: ItemKind; }
 export interface MarkdownDocumentProps extends MarkdownSourceHooks {
   identity: string;
   content: string;
   editing: boolean;
   disabled?: boolean;
   headingPrefix?: string;
+  referenceProjectId?: string;
   bodyLabel?: string;
   maxLength?: number;
   onContentChange(content: string): void;
@@ -89,8 +92,8 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
     }
     const editor = new EditorView({ parent: host.current, state: EditorState.create({ doc: props.current.content.replace(/\r\n?/g, '\n'), extensions: [
       markdown({ base: markdownLanguage }), history(), EditorView.lineWrapping,
-      keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap]),
-      Prec.highest(keymap.of([{ key: 'Enter', run: editor => {
+      keymap.of([...defaultKeymap, ...historyKeymap]),
+      Prec.highest(keymap.of([...completionKeymap, { key: 'Enter', run: editor => {
         const before = editor.state, selection = before.selection.main;
         const emptyListAtEnd = before.selection.ranges.length === 1 && selection.empty && selection.head === before.doc.length && /^\s*(?:[-+*]|\d+[.)])\s*$/.test(before.doc.lineAt(selection.head).text);
         if (!continueMarkup(editor)) return false;
@@ -98,9 +101,14 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
         if (emptyListAtEnd && after.doc.length < before.doc.length && after.doc.lines > 1 && after.selection.main.head === after.doc.length && !after.doc.lineAt(after.doc.length).text) { const end = after.doc.length; editor.dispatch({ changes: { from: end, insert: '\n' }, selection: { anchor: end + 1 }, scrollIntoView: true }); }
         return true;
       } }])),
-      autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 0 }),
+      autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 0, defaultKeymap: false, icons: false,
+        addToOptions: [{ position: 20, render(option) {
+          const kind = option.type;
+          return kind === 'document' || kind === 'issue' || kind === 'todo' ? projectReferenceIconElement(kind) : null;
+        } }] }),
       mode.current.of(readOnly()), headings.current.of(previewHeadingPrefix.of(props.current.editing ? props.current.headingPrefix ?? '' : '')),
-      livePreview, mountLivePreview(mount.current),
+      livePreview, mountLivePreview(mount.current), previewReferenceProject.of(props.current.referenceProjectId ?? ''),
+      props.current.referenceProjectId ? projectReferenceCopy(props.current.referenceProjectId) : [],
       EditorView.contentAttributes.of({ 'aria-label': props.current.bodyLabel ?? '工作项正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' }),
       // Existing large files can still be loaded, shortened and undone.
       EditorState.changeFilter.of(transaction => !transaction.isUserEvent('input') || sourceLength(transaction.newDoc) <= Math.max(props.current.maxLength ?? 131072, sourceLength(transaction.startState.doc))),
@@ -163,8 +171,12 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
         },
       }),
     ] }) });
+    function composingEnter(event: KeyboardEvent) {
+      if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.stopPropagation();
+    }
+    editor.dom.addEventListener('keydown', composingEnter, true);
     view.current = editor;
-    return () => { alive.current = false; if (pendingMedia) props.current.onPendingMediaChange?.(false); view.current = null; editor.destroy(); mounted.current.clear(); };
+    return () => { alive.current = false; if (pendingMedia) props.current.onPendingMediaChange?.(false); view.current = null; editor.dom.removeEventListener('keydown', composingEnter, true); editor.destroy(); mounted.current.clear(); };
   }, [editorMounted]);
   useEffect(() => {
     const editor = view.current; if (!editor) return;
