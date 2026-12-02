@@ -86,7 +86,7 @@
   position: relative;
   display: flex;
   flex: 1;
-  min-height: 0;
+  min-height: 44px;
 }
 
 .session-pane :is(.session-conversation, .session-config, .node-composer)[hidden] { display: none; }
@@ -190,13 +190,21 @@
   text-overflow: ellipsis;
 }
 
-.session-pane .node-composer { flex: none; padding: 8px 12px 12px; border-color: var(--theme-line); }
-.session-pane .node-composer .composer-header { min-height: 24px; gap: 8px; margin-block-end: 6px; line-height: 18px; }
+.session-pane .node-composer {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: 8px 12px 12px;
+  border-color: var(--theme-line);
+}
+.session-pane .node-composer .composer-header { flex: none; min-height: 24px; gap: 8px; margin-block-end: 6px; line-height: 18px; }
 .session-pane .node-composer .composer-header label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-pane .node-composer .composer-header > span { flex: none; }
 .session-pane .node-composer .composer-work-context { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-block-end: 6px; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
 .session-pane .session-delivery-note {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 6px;
   margin-block: 0 6px;
@@ -206,17 +214,25 @@
 }
 .session-delivery-note svg { flex: none; }
 
-.session-queue {
-  max-height: min(142px, 24vh);
-  overflow: auto;
+.session-composer-context {
+  flex: 0 2 auto;
+  min-block-size: 24px;
+  max-block-size: 240px;
+  margin-block-end: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.session-composer-context:empty { display: none; }
+
+.session-queue {
   list-style: none;
   margin: 0 0 6px;
   padding: 0;
   border: 1px solid var(--theme-line);
   border-radius: 8px;
   background: var(--theme-subtle);
-  scrollbar-width: thin;
 }
 .session-queue-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; }
 .session-queue-row + .session-queue-row { border-top: 1px solid var(--theme-line); }
@@ -249,9 +265,8 @@
 .session-pane .node-composer .session-file-attachments {
   flex-wrap: wrap;
   height: auto;
-  max-height: 104px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  max-height: none;
+  overflow: visible;
 }
 
 .session-attachment {
@@ -345,6 +360,9 @@ dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw -
 .session-attachment-preview .inline-error { margin: 0; }
 
 .session-editor {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 124px;
   padding: 8px;
   border: 1px solid var(--theme-line);
   border-radius: 10px;
@@ -353,16 +371,36 @@ dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw -
 
 .session-editor:focus-within { outline: 2px solid var(--theme-accent); outline-offset: -1px; }
 
+.session-pane .session-editor .reference-editor,
+.session-pane .session-editor .reference-editor-input {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
 .session-pane .session-editor .reference-editor-input {
   padding: 0;
   border: 0;
   background: transparent;
 }
 .session-pane .session-editor .reference-editor-input:focus-within { outline: none; }
-.session-pane .session-editor .reference-editor-input .cm-editor { max-height: 132px; }
-.session-pane .node-composer .composer-bottom { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.session-pane .session-editor .reference-editor-input .cm-editor { min-block-size: 0; max-height: 132px; }
+.session-pane .node-composer .composer-bottom { display: flex; flex: none; align-items: center; gap: 8px; margin-top: 4px; }
 .session-pane .composer-bottom .session-attach { display: flex; align-items: center; min-height: 32px; gap: 4px; color: var(--theme-text); font-size: 14px; line-height: 20px; }
 .session-pane .composer-bottom .session-send { margin-inline-start: auto; }
+
+@media (max-height: 640px) {
+  .session-pane > .detail-heading { padding-block: 6px; }
+  .comfy-session-actions { padding-block: 5px; }
+  .session-pane .node-composer:has(.session-composer-context:not(:empty)) { padding-block: 4px; }
+  .session-pane .node-composer:has(.session-composer-context:not(:empty)) .composer-header { min-height: 18px; margin-block-end: 4px; }
+  .session-pane .node-composer:has(.session-composer-context:not(:empty)) .session-editor { min-block-size: 114px; padding-block: 3px; }
+  .session-composer-context { min-block-size: 32px; }
+}
+
+@media (min-height: 720px) {
+  .session-conversation { min-block-size: 96px; }
+}
 
 dialog.modal:has(> .review-inbox)[open] {
   display: flex;

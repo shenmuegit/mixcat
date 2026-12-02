@@ -209,6 +209,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const [departingAttachments, setDepartingAttachments] = useState<DepartingAttachment[]>([]);
   const removalTimers = useRef(new Set<number>());
   const composer = useRef<HTMLFormElement>(null);
+  const composerContext = useRef<HTMLDivElement>(null);
+  const attachmentReveal = useRef<{ nodeId: string; selector: string } | null>(null);
   const historyDestination = useRef<string | null>(null);
   const replacementFocus = useRef<{ nodeId: string; artifactId?: string; trigger: HTMLButtonElement } | null>(null);
   const [attaching, setAttaching] = useState(false);
@@ -238,6 +240,22 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     || (snapshot.humanReviews ?? []).some(review => review.status === 'pending' && !!reviewAnswers[review.id]);
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   const draft = drafts[selected?.id ?? ''] ?? { text: '', attachments: [] };
+  useLayoutEffect(() => {
+    const reveal = attachmentReveal.current, context = composerContext.current;
+    if (!reveal || reveal.nodeId !== selected?.id || !context?.clientHeight) return;
+    const target = context.querySelector(reveal.selector);
+    if (!target) return;
+    attachmentReveal.current = null;
+    if (context.scrollHeight > context.clientHeight) {
+      context.scrollTop += target.getBoundingClientRect().top - context.getBoundingClientRect().top;
+    }
+    const list = target.closest<HTMLElement>('.attachment-list');
+    if (list && list.scrollWidth > list.clientWidth) {
+      const item = target.getBoundingClientRect(), clip = list.getBoundingClientRect();
+      if (item.left < clip.left) list.scrollLeft += item.left - clip.left;
+      else if (item.right > clip.right) list.scrollLeft += item.right - clip.right;
+    }
+  }, [draft.attachments, attachmentErrors, selected?.id, tab, visible]);
   const tiles = draft.attachments.map(item => ({ item, departing: false }));
   for (const leaving of [...departingAttachments].sort((a, b) => a.index - b.index)) {
     if (leaving.nodeId === selected?.id) tiles.splice(leaving.index, 0, { item: leaving.item, departing: true });
@@ -639,6 +657,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       const input = await window.mixcat.chooseAttachments(project.id, nodeId);
       if (request !== sessionRequest.current || !input.length) return;
       if (replace) replacementFocus.current = { nodeId, trigger: replace.trigger, artifactId: input[0].mixcatAttachment?.artifact_id };
+      else {
+        const artifactId = input.at(-1)?.mixcatAttachment?.artifact_id;
+        attachmentReveal.current = { nodeId, selector: artifactId
+          ? `[data-attachment-id="${CSS.escape(artifactId)}"]` : '.session-attachments' };
+      }
       setDrafts(current => {
         const previous = current[nodeId] ?? { text: '', attachments: [] };
         const attachments = replace
@@ -650,6 +673,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       if (request === sessionRequest.current) {
         const detail = error instanceof Error ? error.message : String(error);
         const reason = detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+        attachmentReveal.current = { nodeId, selector: '.session-attachment-error' };
         setAttachmentErrors(current => ({ ...current, [nodeId]: reason || '请重新选择附件。' }));
       }
     } finally {
@@ -897,22 +921,24 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             <div className="session-jump-slot" ref={setJumpTarget} />
           </div>
           {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}
-          <SessionMessageQueue messages={queuedMessages} active={runningTask} paused={['paused', 'pausing', 'resuming'].includes(selected.status)} busy={busy}
-            onSteer={(task, trigger) => {
-              if (runningTask?.turnId) queueAction({ type: 'steer_node_message', projectId: project.id, nodeId: selected.id,
-                taskId: task.id, activeTaskId: runningTask.id, expectedTurnId: runningTask.turnId }, trigger);
-            }}
-            onCheck={(_task, trigger) => queueAction({ type: 'read_history', projectId: project.id, nodeId: selected.id }, trigger)}
-            onRetry={task => { setRetry(task); setConfirmed(false); }} />
-          {(references.length > 0 || (draft.context?.primary_issue_id ?? draft.context?.primary_todo_id)) && <p className="composer-work-context">
-            {references.length > 0 && <span>已引用 {references.length} 个工作项</span>}
-            {(draft.context?.primary_issue_id ?? draft.context?.primary_todo_id) && <>
-              <span>已关联 Issue</span><button type="button" className="text-button" onClick={() => updateDraft({ context: undefined })}>解除工作关联</button>
-            </>}
-          </p>}
-          {renderAttachments()}
+          <div ref={composerContext} className="session-composer-context">
+            <SessionMessageQueue messages={queuedMessages} active={runningTask} paused={['paused', 'pausing', 'resuming'].includes(selected.status)} busy={busy}
+              onSteer={(task, trigger) => {
+                if (runningTask?.turnId) queueAction({ type: 'steer_node_message', projectId: project.id, nodeId: selected.id,
+                  taskId: task.id, activeTaskId: runningTask.id, expectedTurnId: runningTask.turnId }, trigger);
+              }}
+              onCheck={(_task, trigger) => queueAction({ type: 'read_history', projectId: project.id, nodeId: selected.id }, trigger)}
+              onRetry={task => { setRetry(task); setConfirmed(false); }} />
+            {(references.length > 0 || (draft.context?.primary_issue_id ?? draft.context?.primary_todo_id)) && <p className="composer-work-context">
+              {references.length > 0 && <span>已引用 {references.length} 个工作项</span>}
+              {(draft.context?.primary_issue_id ?? draft.context?.primary_todo_id) && <>
+                <span>已关联 Issue</span><button type="button" className="text-button" onClick={() => updateDraft({ context: undefined })}>解除工作关联</button>
+              </>}
+            </p>}
+            {renderAttachments()}
+            {attachmentError && <p id={attachmentErrorId} className="inline-error session-attachment-error" role="alert">添加附件失败。{attachmentError}</p>}
+          </div>
           {attaching && <span className="visually-hidden" role="status">正在选择或导入附件…</span>}
-          {attachmentError && <p id={attachmentErrorId} className="inline-error session-attachment-error" role="alert">添加附件失败。{attachmentError}</p>}
           <div className="session-editor">
             <ReferenceEditor key={selected.id} submitOnEnter id="task-instruction" projectId={project.id} value={draft.text} onChange={text => updateDraft({ text })}
               execute={execute} label="节点消息" placeholder="输入消息，@ 引用项目内容" rows={3} />
