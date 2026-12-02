@@ -25,6 +25,14 @@ interface Draft { item: ProjectItem; hash: string | null; dirty: boolean; reason
 interface ItemTableRow { item: ItemSummary; depth: number; children: boolean; expanded: boolean; }
 interface IssueEditorHandle { leave(): boolean; busy(): boolean; }
 type ProjectView = 'workflow' | 'issue' | 'document';
+type IssueSortField = 'title' | 'updatedAt';
+type IssueSort = { field: IssueSortField; direction: 'ascending' | 'descending' };
+const issueColumns = [
+  { label: '标题', sortField: 'title' }, { label: '状态' }, { label: '类型' }, { label: '进度' },
+  { label: '优先级' }, { label: '负责人' }, { label: '更新时间', sortField: 'updatedAt' },
+] as const;
+const issueTitleOrder = new Intl.Collator('zh-CN', { numeric: true });
+const compareIssuePositions = (a: ItemSummary, b: ItemSummary) => (a.position ?? 0) - (b.position ?? 0) || a.number - b.number;
 const draftOf = (detail: ItemDetail): Draft => ({ item: structuredClone(detail.item), hash: detail.hash, dirty: false, reason: '', path: detail.item.path ?? '' });
 const isNew = (id: string) => id.startsWith('new-issue:');
 const hasDraftChanges = (draft?: Draft) => !!draft && (draft.dirty || !isNew(draft.item.id) && draft.path !== (draft.item.path ?? ''));
@@ -146,6 +154,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const [searchRetry, setSearchRetry] = useState(0);
   const [statusFilter, setStatusFilter] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
+  const [issueSort, setIssueSort] = useState<IssueSort | null>(null);
   const [draggingTodo, setDraggingTodo] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; position: 'before' | 'inside' | 'after' } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null), [targetNode, setTargetNode] = useState(snapshot.nodes[0]?.id ?? '');
@@ -426,7 +435,8 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   async function move(id: string, parentId: string | null, beforeId: string | null = null) {
     const target = items.find(item => item.id === id);
     if (!target || hasDraftChanges(drafts[id]) || drafts[id]?.reason.trim()) { setError('请先保存 Issue 的修改，再调整层级或顺序。'); return; }
-    await mutate({ operation: 'move', id, expected_revision: target.revision, parentId, beforeId }, id);
+    const saved = await mutate({ operation: 'move', id, expected_revision: target.revision, parentId, beforeId }, id);
+    if (saved) setIssueSort(null);
   }
   async function toggleDocumentMode() {
     if (!item || pending || conflicted || mediaPending) return;
@@ -448,9 +458,13 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const searchFailed = searching && searchFailure === searchText;
   const searchPending = searching && !searchFailed && matches?.text !== searchText;
   const searchResults = kind !== 'issue' || matches?.text === searchText ? matches?.items : undefined;
-  const currentItems = searching ? searchResults ?? (kind === 'issue' ? [] : items) : items;
   const todoItems = kind === 'issue' ? items.filter(item => item.kind !== 'document' && !item.archived) : [];
   const todoById = new Map(todoItems.map(item => [item.id, item]));
+  const currentItems = !searching ? items : kind === 'issue'
+    ? (searchResults ?? []).map(match => {
+      const listed = todoById.get(match.id);
+      return listed && listed.revision > match.revision ? listed : match;
+    }) : searchResults ?? items;
   function issuePath(current: ProjectItem) {
     const parents = [], seen = new Set([current.id]);
     let next = current.parentId;
@@ -488,8 +502,22 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       }
     }
   }
+  function changeIssueSort(field: IssueSortField) {
+    if (pendingRef.current) return;
+    setIssueSort(current => {
+      if (current?.field !== field) return { field, direction: 'ascending' };
+      return current.direction === 'ascending' ? { field, direction: 'descending' } : null;
+    });
+  }
+  function compareVisibleIssues(a: ItemSummary, b: ItemSummary) {
+    if (!issueSort) return compareIssuePositions(a, b);
+    const difference = issueSort.field === 'title'
+      ? issueTitleOrder.compare(a.title, b.title)
+      : (Date.parse(a.updatedAt) || 0) - (Date.parse(b.updatedAt) || 0);
+    return (issueSort.direction === 'ascending' ? difference : -difference) || compareIssuePositions(a, b);
+  }
   function rows(parentId: string | null, depth: number, seen = new Set<string>()): ItemTableRow[] {
-    return visible.filter(item => (item.parentId ?? null) === parentId || depth === 0 && !visibleIds.has(item.parentId ?? '')).sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.number - b.number).flatMap(item => {
+    return visible.filter(item => (item.parentId ?? null) === parentId || depth === 0 && !visibleIds.has(item.parentId ?? '')).sort(compareVisibleIssues).flatMap(item => {
       if (seen.has(item.id)) return [];
       const children = visible.some(child => child.parentId === item.id), expanded = children && (filtering || !collapsed.has(item.id));
       return [{ item, depth, children, expanded }, ...(expanded ? rows(item.id, depth + 1, new Set(seen).add(item.id)) : [])];
@@ -509,7 +537,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     return offset < .25 ? 'before' : offset > .75 ? 'after' : 'inside';
   }
   function siblingsOf(row: ItemSummary, excludeId?: string) {
-    return todoItems.filter(item => item.id !== excludeId && item.parentId === row.parentId).sort((a, b) => a.position - b.position || a.number - b.number);
+    return todoItems.filter(item => item.id !== excludeId && item.parentId === row.parentId).sort(compareIssuePositions);
   }
   function dropTodo(event: React.DragEvent, row?: ItemSummary) {
     if (!todoEditable) return;
@@ -602,7 +630,28 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       })} selectedId={selectedId} dirtyIds={new Set(Object.values(drafts).filter(hasDraftChanges).map(draft => draft.item.id))}
         onSelect={id => { if (!mediaPending) onSelect(id); }} onDelete={requestDocumentDeletion} />}
       {kind !== 'document' ? <div className={`item-table-scroll issue-table-scroll${visible.length ? '' : ' is-compact'}`} role="region" aria-label="Issue 表格" aria-busy={loading || searchPending} tabIndex={0}><table className="item-table issue-table todo-table" aria-label="Issue 列表" style={{ '--issue-tree-indent': `${maxDepth * 18}px` } as CSSProperties}>
-        <thead><tr>{['标题', '状态', '类型', '进度', '优先级', '负责人', '更新时间'].map((label, index) => <th key={label} scope="col" className={index === 0 ? `todo-root-drop${draggingTodo ? ' is-dragging' : ''}` : undefined} title={index === 0 ? '拖到此处移至根级' : undefined} onDragOver={event => { if (todoEditable && draggingTodo && index === 0) { event.preventDefault(); setDropTarget(null); } }} onDrop={event => { if (index === 0) dropTodo(event); }}>{index === 0 && draggingTodo ? '拖到此处移至根级' : label}</th>)}</tr></thead>
+        <thead><tr>{issueColumns.map((column, index) => {
+          const { label } = column;
+          const field = 'sortField' in column ? column.sortField : undefined;
+          if (!field) return <th key={label} scope="col">{label}</th>;
+          const direction = issueSort?.field === field ? issueSort.direction : undefined;
+          const sortAction = direction === 'ascending' ? '升序，切换为降序'
+            : direction === 'descending' ? '降序，恢复手动顺序'
+            : issueSort ? '，按升序排列' : '，当前为手动顺序，按升序排列';
+          const rootColumn = index === 0;
+          return <th key={label} scope="col" aria-sort={direction} className={rootColumn ? `todo-root-drop${draggingTodo ? ' is-dragging' : ''}` : undefined}
+            title={rootColumn && draggingTodo ? '拖到此处移至根级' : undefined}
+            onDragOver={event => { if (todoEditable && draggingTodo && rootColumn) { event.preventDefault(); setDropTarget(null); } }}
+            onDrop={event => { if (rootColumn) dropTodo(event); }}>
+            {rootColumn && draggingTodo ? '拖到此处移至根级' : <button type="button" className="issue-sort-button"
+              aria-label={`${label}${sortAction}`} aria-disabled={pending || undefined} onClick={() => changeIssueSort(field)}>
+              {label}<span className="issue-sort-arrow" aria-hidden="true" data-direction={direction}>
+                <Icon name="chevronDown" size={direction ? 14 : 10} />
+                {!direction && <Icon name="chevronDown" size={10} />}
+              </span>
+            </button>}
+          </th>;
+        })}</tr></thead>
         <tbody>
         {!visible.length && !searchFailed && <tr className="issue-empty-row"><td colSpan={7} className="management-empty"><span role="status">{searchPending ? '正在搜索 Issue…' : loading ? '正在读取…' : filtering ? '没有匹配的 Issue，请调整搜索或筛选条件。' : '还没有 Issue'}</span></td></tr>}
         {tableRows.map(({ item: row, depth, children, expanded }) => {
