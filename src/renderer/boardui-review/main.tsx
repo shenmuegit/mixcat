@@ -2,17 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Icon } from '../Icon';
 import '../theme.css';
+import '../ImageAttachmentPreview.css';
 import './review.css';
 import { reviewEntryAtHash, reviewHref, searchReviewCatalog, type ReviewEntry } from './catalog';
 import { usageCases } from './cases/UsageCases';
 import { settingsCases } from './cases/SettingsCases';
 import { conversationCases } from './cases/ConversationCases';
 import { runtimeReplayCase } from './cases/RuntimeReplay';
+import { attachmentGalleryCase } from './cases/AttachmentGalleryCase';
+import { dataGridCase } from './cases/DataGridCase';
+import { workNoticeCases } from './cases/WorkNoticeCases';
 import type { ReviewTheme } from './types';
 
 declare const REVIEW_ENTRIES: readonly ReviewEntry[];
 
-const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, runtimeReplayCase]
+const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, ...workNoticeCases,
+  runtimeReplayCase, attachmentGalleryCase, dataGridCase]
   .filter(sample => REVIEW_ENTRIES.some(entry => entry.id === sample.entryId && entry.slug === sample.caseId))
   .map(sample => [sample.entryId, sample]));
 const themes = [['dark', '深色'], ['light', '浅色'], ['violet', '紫色']] as const;

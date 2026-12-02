@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { installAccountFixture } from './electron-account-fixture.mjs';
+import { openRendererFixture } from './human-review-electron-fixture.mjs';
+
+const root = resolve('.');
+const largePng = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAA/UlEQVR42u3dMQ2AMBBA0bpACVYwgAE8saOFCQUMTATGbhjo2qYtL/kGem/pcrlw3lEdF4wAsAALsAALsAALMGABFmABFmABFmDAAqw/AQ/jpJIBBgwYMGDAgAELsACrYuD3OqoNMGDAgAED9skSYAEGDBgwYMCAAQuw+gCet725kg951qVYgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAFbALcADhgwYMACLMACDBgwYMCAAQMWYDULLBfABViABViAAQuwAAuwAAuwAAswYAEWYAFWnj7SWWGkj5frCgAAAABJRU5ErkJggg==';
+const smallPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6BsUAAAAASUVORK5CYII=';
+
+test('built desktop imports and previews same-named local images via the native bridge', async t => {
+  const fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'attachment-gallery'), 'electron-'));
+  const at = name => insideProject(fixture, join(fixture, name));
+  const original = join(projectDirectory(fixture, 'selection', 'original'), '同名图片.png');
+  const revised = join(projectDirectory(fixture, 'selection', 'revised'), '同名图片.png');
+  const audio = join(projectDirectory(fixture, 'selection'), '录音.wav');
+  writeFileSync(original, Buffer.from(largePng, 'base64'));
+  writeFileSync(revised, Buffer.from(smallPng, 'base64'));
+  const wave = Buffer.alloc(204);
+  wave.write('RIFF', 0);
+  wave.writeUInt32LE(196, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20);
+  wave.writeUInt16LE(1, 22);
+  wave.writeUInt32LE(8000, 24);
+  wave.writeUInt32LE(16000, 28);
+  wave.writeUInt16LE(2, 32);
+  wave.writeUInt16LE(16, 34);
+  wave.write('data', 36);
+  wave.writeUInt32LE(160, 40);
+  writeFileSync(audio, wave);
+  installAccountFixture(fixture, path => insideProject(fixture, path));
+  cpSync(join(root, 'dist', 'client'), projectDirectory(fixture, 'dist', 'client'), { recursive: true });
+  // Keep the production preload, worker and attachment IPC. Only the native file chooser is scripted.
+  writeFileSync(at('main.cjs'), `const {dialog}=require('electron');
+process.argv.push(${JSON.stringify('--workbench-root=' + fixture)});
+process.env.MIXCAT_ROOT=${JSON.stringify(fixture)};
+process.env.MIXCAT_CODEX=${JSON.stringify(process.execPath)};
+dialog.showOpenDialog=async (_,options)=>{
+  if(options.title !== '添加节点会话附件') throw Error('Unexpected fixture file chooser');
+  return {canceled:false,filePaths:${JSON.stringify([original, revised, audio])}};
+};
+require('./dist/client/desktop/main.cjs');`);
+  const window = await openRendererFixture(root, fixture);
+  t.after(async () => {
+    await window.close();
+    console.log(JSON.stringify({ fixture, nativeAttachmentBridge: true }));
+  });
+  const { click, evaluate, poll, rpc, screenshot } = window;
+  await poll(() => evaluate("!!document.querySelector('.page-heading')"));
+  await evaluate("window.mixcat.command({id:'fixture-gallery-create', command:{type:'create_demo'}})");
+  await click('.project-card', '发布清单 · 演练项目');
+  await click('.react-flow__node[data-id=plan] h3');
+  await click('.node-composer .session-attach');
+  const imageTile = index => `.attachment-list .session-attachment:nth-child(${index}) button[aria-label^="预览 同名图片"]`;
+  const dialogImage = "document.querySelector('dialog[open] .image-preview-stage img')";
+  await poll(() => evaluate("document.querySelectorAll('.session-attachment[data-attachment-id]').length === 3"));
+  assert.equal(await evaluate("new Set([...document.querySelectorAll('.session-attachment[data-attachment-id]')].map(node => node.dataset.attachmentId)).size"), 3);
+  await click(imageTile(1));
+  await poll(() => evaluate(`${dialogImage}?.naturalWidth === 160`));
+  assert.equal(await evaluate("document.querySelector('.image-preview-count').textContent.trim()"), '1 / 2');
+  await screenshot('native-image-gallery.png');
+  await click('dialog[open] button[aria-label=下一张]');
+  await poll(() => evaluate(`${dialogImage}?.naturalWidth === 1`));
+  assert.equal(await evaluate("document.querySelector('.image-preview-count').textContent.trim()"), '2 / 2');
+  for (const type of ['keyDown','keyUp']) await rpc('Input.dispatchKeyEvent', { type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
+  await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.matches(${JSON.stringify(imageTile(1))})`));
+  await click('button[aria-label="预览 录音.wav"]');
+  await poll(() => evaluate("document.querySelector('dialog[open] audio')?.controls"));
+  assert.equal(await evaluate("!!document.querySelector('dialog[open] .image-preview-count')"), false);
+});

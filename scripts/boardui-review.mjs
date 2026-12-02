@@ -37,7 +37,8 @@ if (startup === '--build') {
   const rendererImports = externalImports(renderer);
   const unsafe = [...desktopInputs.filter(input => input.startsWith('src/') && input !== 'src/desktop/boardui-review.ts'),
     ...rendererInputs.filter(input => input.startsWith('src/') && !input.startsWith(rendererRoot)
-      && !['src/renderer/Icon.tsx', 'src/renderer/theme.css'].includes(input)),
+      && !['src/renderer/Icon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
+        'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css'].includes(input)),
     ...desktopImports.filter(name => !['electron', 'node:fs', 'node:path'].includes(name)), ...rendererImports];
   if (unsafe.length) throw new Error(`评审包包含非评审代码：${unsafe.join(', ')}`);
   const artifacts = [...desktop.outputFiles, ...renderer.outputFiles];

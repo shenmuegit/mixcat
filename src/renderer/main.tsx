@@ -8,6 +8,7 @@ import './feed.css';
 import './theme.css';
 import './WorkbenchChrome.css';
 import './SessionPane.css';
+import './ImageAttachmentPreview.css';
 import './ProjectSetup.css';
 import './CapabilityFields.css';
 import './NodeSettings.css';

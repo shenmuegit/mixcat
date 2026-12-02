@@ -11,6 +11,7 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAA/UlEQVR42u3dMQ2AMBB
 await build({ stdin: { contents: `
 import React,{useState}from'react';import{createRoot}from'react-dom/client';import{Workbench}from'./src/renderer/Workbench.tsx';import{ReferenceEditor}from'./src/renderer/ReferenceEditor.tsx';import{EditorView}from'@codemirror/view';import '@xyflow/react/dist/style.css';import './src/renderer/styles.css';import './src/renderer/theme.css';import './src/renderer/WorkbenchChrome.css';import './src/renderer/SessionPane.css';import './src/renderer/WorkspaceNavigation.css';
 import './src/renderer/ProjectSetup.css';
+import './src/renderer/ImageAttachmentPreview.css';
 const node=(id,x)=>({id,name:'节点 '+id.toUpperCase(),instructions:'键盘消息',tools:[],resultSchema:{},position:{x,y:100},revision:1,threadId:null,status:'idle'});
 const initial={project:{id:'p',name:'消息快捷键',root:${JSON.stringify(fixture)},goal:'Composer keyboard',mode:'codex',status:'idle',updatedAt:''},nodes:[node('a',30),node('b',300)],tasks:[],handoffs:[],activities:[],reviewPolicy:{revision:0,checkpoints:[]},humanReviews:[],requests:[],messages:[],conversation:[]};
 const commands=[];let sendMode='success',searchMode='ready',pendingSend,pendingSearch;
@@ -28,12 +29,15 @@ chooseAttachments:async()=>{
   if(fileMode==='files')return [file('document-a',fileA),file('document-b',fileB)];
   if(fileMode==='add')return [file('document-c','补充材料.txt')];
   if(fileMode==='media')return Array.from({length:7},(_,index)=>({...image,mixcatAttachment:{artifact_id:'media-'+index,name:'审阅图片 '+index+'.png',path:image.path}}));
+  if(fileMode==='media-replacement')return [{...image,mixcatAttachment:{artifact_id:'media-replacement',name:'审阅图片替换.png',path:image.path}}];
   return (++attachmentChoices===1?['removed','kept']:['replacement']).map(artifact_id=>({...image,mixcatAttachment:{artifact_id,name:'同名附件.png',path:image.path}}));
 },
 previewAttachment:async(_project,node,id,thumbnail)=>{
   if(id==='removed'&&thumbnail)throw Error('无法读取缩略图。');
+  if(id==='media-2'&&!thumbnail)throw Error('此图片已经移除，无法读取。');
   if(node!=='a'&&!id.startsWith('media-')||id==='kept'&&!thumbnail&&attachmentChoices===1&&window.fixture.missingMedia)throw Error('附件没有可读取的预览。');
-  return {mime:'image/png',url:'data:image/png;base64,${png}'};
+  if(id==='removed'&&!thumbnail)await new Promise(done=>setTimeout(done,140));
+  return {mime:'image/png',url:'data:image/png;base64,${png}#'+id};
 }};
 let missingMedia=false;
 function Fixture(){const[snapshot,setSnapshot]=useState(initial),[busy,setBusy]=useState(false),[other,setOther]=useState(''),[workRequest,setWorkRequest]=useState();
@@ -223,6 +227,17 @@ try {
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(preview)}).getBoundingClientRect().height`), 56, 'the media tile is the preview control');
   await click(preview);
   await poll(() => evaluate("document.querySelector('dialog[open] .session-attachment-preview img')?.naturalWidth === 160"));
+  assert.equal(await evaluate("document.querySelector('dialog[open] .image-preview-count')?.textContent"), '2 / 2');
+  assert.equal(await evaluate("document.querySelector('dialog[open] button[aria-label=下一张]')?.disabled"), true);
+  const previewHeight = await evaluate("document.querySelector('dialog[open] .image-preview-stage').getBoundingClientRect().height");
+  await keyPress('ArrowLeft', 37);
+  await poll(() => evaluate("document.querySelector('dialog[open] .image-preview-count')?.textContent === '1 / 2'"));
+  assert.equal(await evaluate("document.querySelector('dialog[open] button[aria-label=上一张]').disabled"), true);
+  await keyPress('ArrowRight', 39);
+  await poll(() => evaluate("document.querySelector('dialog[open] img')?.src.endsWith('#kept')"));
+  await new Promise(done => setTimeout(done, 160));
+  assert(await evaluate("document.querySelector('dialog[open] img')?.src.endsWith('#kept')"), 'The previous image response cannot replace the current preview');
+  assert.equal(await evaluate("document.querySelector('dialog[open] .image-preview-stage').getBoundingClientRect().height"), previewHeight);
   await screenshot('attachment-preview.png');
   await keyPress('Escape', 27);
   await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.matches(${JSON.stringify(preview)})`));
@@ -241,6 +256,7 @@ try {
   await evaluate('window.fixture.missingMedia=true');
   await click(preview);
   await poll(() => evaluate("document.querySelector('dialog[open] [role=alert]')?.textContent.includes('没有可读取')"));
+  assert.equal(await evaluate("!!document.querySelector('dialog[open] .image-preview-count, dialog[open] button[aria-label=上一张]')"), false);
   await click('dialog[open] button', '重新选择');
   await poll(() => evaluate("!document.querySelector('dialog[open]') && !!document.querySelector('[data-attachment-id=replacement]')"));
   assert.equal(await evaluate(`document.activeElement.closest('[data-attachment-id]')?.dataset.attachmentId`), 'replacement', 'the replacement preview receives focus');
@@ -423,6 +439,25 @@ try {
       && first.getBoundingClientRect().top === last.getBoundingClientRect().top
       && document.querySelector('.session-send').getBoundingClientRect().bottom <= innerHeight;
   })()`), 'mixed attachments keep a 72px horizontal media rail and a separate file region');
+  const galleryOrigin = '[data-attachment-id=media-0] button[aria-label^="预览"]';
+  await click(galleryOrigin);
+  await poll(() => evaluate("document.querySelector('dialog[open] img')?.src.endsWith('#media-0')"));
+  await keyPress('ArrowRight', 39);
+  await keyPress('ArrowRight', 39);
+  await poll(() => evaluate("document.querySelector('dialog[open] [role=alert]')?.textContent.includes('已经移除')"));
+  assert.equal(await evaluate("document.querySelector('dialog[open] .image-preview-count').textContent"), '3 / 7');
+  await screenshot('attachment-gallery-unavailable.png');
+  await evaluate(`[...document.querySelectorAll('dialog[open] button')].find(button=>button.textContent==='重新选择').focus()`);
+  await keyPress('ArrowRight', 39);
+  await poll(() => evaluate("document.querySelector('dialog[open] img')?.src.endsWith('#media-3')"));
+  assert(await evaluate("document.activeElement.matches('.image-preview-stage')"));
+  await keyPress('ArrowLeft', 37);
+  await poll(() => evaluate("document.querySelector('dialog[open] [role=alert]')?.textContent.includes('已经移除')"));
+  await evaluate("window.fixture.fileMode('media-replacement')");
+  await click('dialog[open] button', '重新选择');
+  await poll(() => evaluate("!!document.querySelector('[data-attachment-id=media-replacement]')"));
+  assert(!(await fileIds()).includes('media-2') && (await fileIds()).includes('media-0'));
+  assert.equal(await evaluate("document.activeElement.closest('[data-attachment-id]')?.dataset.attachmentId"), 'media-replacement');
   await evaluate("document.querySelector('[data-attachment-id=media-6] .attachment-remove-button').focus()");
   await enter();
   await poll(() => evaluate("!document.querySelector('[data-attachment-id=media-6]')"));
@@ -430,6 +465,6 @@ try {
   await click('.session-send');
   await poll(() => evaluate(`window.fixture.messages().length === ${messagesBefore + 1}`));
   assert.deepEqual(await evaluate('window.fixture.messages().at(-1).input.map(value => value.mixcatAttachment.artifact_id)'),
-    ['document-b', 'document-c', ...Array.from({ length: 6 }, (_, index) => `media-${index}`)]);
+    ['document-b', 'document-c', 'media-0', 'media-1', 'media-replacement', 'media-3', 'media-4', 'media-5']);
   console.log(JSON.stringify({ fixture, readingPosition: 'passed', editorLayout: 'passed', enterSend: 'passed', ctrlNewline: 'passed', composition: 'passed', references: 'passed', limitsAndDisabled: 'passed', attachmentsAndDrafts: 'passed', otherEditors: 'passed' }));
 } finally { await driver.close(); }

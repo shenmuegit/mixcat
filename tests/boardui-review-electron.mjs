@@ -20,7 +20,8 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   const inputs = JSON.parse(readFileSync(join(appPath, 'bundle-inputs.json'), 'utf8'));
   assert.deepEqual(inputs.desktop.filter(path => path.startsWith('src/')), ['src/desktop/boardui-review.ts']);
   assert(inputs.renderer.filter(path => path.startsWith('src/')).every(path =>
-    path.startsWith('src/renderer/boardui-review/') || path === 'src/renderer/Icon.tsx' || path === 'src/renderer/theme.css'));
+    path.startsWith('src/renderer/boardui-review/') || ['src/renderer/Icon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
+      'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css'].includes(path)));
   assert.deepEqual(new Set(inputs.desktopImports), new Set(['electron', 'node:fs', 'node:path']));
   assert.deepEqual(inputs.rendererImports, []);
   const fixture = mkdtempSync(join(reviewRoot, 'electron-'));
@@ -47,8 +48,8 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   const click = (selector, label) => window.click(selector, label);
   const poll = (check, attempts) => window.poll(check, attempts);
   const screenshot = name => window.screenshot(name);
-  const key = async (key, windowsVirtualKeyCode) => {
-    for (const type of ['keyDown', 'keyUp']) await window.rpc('Input.dispatchKeyEvent', { type, key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode,
+  const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['keyDown', 'keyUp']) await window.rpc('Input.dispatchKeyEvent', { type, key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode, modifiers,
       ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}) });
   };
   async function go(path) {
@@ -83,7 +84,7 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   assert.match(await mainText(), /无法定位样例/);
   await window.fill('[aria-label="搜索设计"]', '');
   await click(controls, '有样例');
-  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 8);
+  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 12);
   await evaluate(`(() => {
     const theme = document.querySelector('select[aria-label="主题"]');
     theme.value = 'violet'; theme.dispatchEvent(new Event('change', { bubbles: true }));
@@ -220,6 +221,143 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   await poll(async () => (await mainText()).includes('已提交回答'));
   assert(await evaluate("[...document.querySelectorAll('main button')].find(button=>button.textContent.includes('提交回答')).disabled"));
 
+  await go('#/065/carousel');
+  const opener = 'main button[aria-label="预览 节点会话概览.png"]';
+  await click(opener);
+  const gallery = 'dialog[open].image-preview-modal';
+  const galleryCount = `document.querySelector('${gallery} .image-preview-count')?.textContent`;
+  await poll(() => evaluate(`document.querySelector('${gallery} img')?.naturalWidth > 0`));
+  assert.equal(await evaluate(galleryCount), '1 / 10');
+  assert(await evaluate(`document.querySelector('${gallery} button[aria-label=上一张]').disabled`));
+  const stageSize = `document.querySelector('${gallery} .image-preview-stage').getBoundingClientRect().height`;
+  const firstHeight = await evaluate(stageSize);
+  await screenshot('review-065-carousel.png');
+  await key('ArrowRight', 39);
+  await key('ArrowRight', 39);
+  await poll(() => evaluate(`document.querySelector('${gallery} [role=alert]')?.textContent.includes('示例文件已移除')`));
+  assert.equal(await evaluate(galleryCount), '3 / 10');
+  assert.equal(await evaluate(stageSize), firstHeight);
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${gallery} .image-preview-slide')).animationDuration`), '0.16s');
+  await delay(180);
+  await screenshot('review-065-carousel-unavailable.png');
+  await window.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${gallery} .image-preview-slide')).animationName`), 'none');
+  await key('Escape', 27);
+  await poll(() => evaluate(`!document.querySelector('${gallery}') && document.activeElement.matches('${opener}')`));
+  await click('main button[aria-label="预览单张图片"]');
+  await poll(() => evaluate(`!!document.querySelector('${gallery} img')`));
+  assert.equal(await evaluate(galleryCount), undefined);
+  await key('Escape', 27);
+  await poll(() => evaluate(`!document.querySelector('${gallery}')`));
+  await window.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+
+  await go('#/068/announcement');
+  await click(buttons, '查看版本说明');
+  assert.match(await evaluate("document.querySelector('.review-announcement-preview h2').textContent"), /版本说明 · 公告 A/);
+  await screenshot('review-068-announcement.png');
+  await click('main [aria-label="关闭此公告"]');
+  await poll(async () => (await mainText()).includes('公告 A 已关闭'));
+  assert.match(await evaluate('document.activeElement?.textContent'), /工作流待审/);
+  await click(buttons, '公告 B');
+  assert.match(await evaluate("document.querySelector('main article[data-dismissed=\"false\"] h2').textContent"), /项目文档已更新/);
+
+  await go('#/084/data-grid');
+  const grid = '[role=grid][aria-label="批量编辑网格"]';
+  const b1 = '[data-cell-address="B1"]';
+  const b3 = '[data-cell-address="B3"]';
+  const stats = () => evaluate("document.querySelector('[aria-label=选区统计]').innerText");
+  const points = await evaluate(`[${JSON.stringify(b1)}, ${JSON.stringify(b3)}].map(selector => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })`);
+  await window.rpc('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', clickCount: 1 });
+  await window.rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], button: 'left', buttons: 1 });
+  await window.rpc('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', clickCount: 1 });
+  await poll(async () => (await stats()).includes('B1:B3'));
+  assert.match(await stats(), /合计\D*40/);
+  await click(b1);
+  await key('ArrowDown', 40, 8);
+  await key('ArrowDown', 40, 8);
+  await poll(async () => (await stats()).includes('B1:B3'));
+  assert.match(await stats(), /平均\D*13\.33/);
+  await screenshot('review-084-data-grid.png');
+  await click(b1);
+  await key('Enter', 13);
+  const numberInput = '[aria-label="编辑 B1 数量"]';
+  await window.fill(numberInput, '-1');
+  await key('Enter', 13);
+  await poll(() => evaluate(`document.querySelector(${JSON.stringify(numberInput)})?.getAttribute('aria-invalid') === 'true'`));
+  assert.match(await mainText(), /0 至 999,999/);
+  await window.fill(numberInput, '27');
+  await key('Enter', 13);
+  const qty = () => evaluate(`document.querySelector(${JSON.stringify(b1)})?.textContent.trim()`);
+  await poll(async () => await qty() === '27');
+  await click(buttons, '撤销');
+  await poll(async () => await qty() === '12');
+  await click(buttons, '重做');
+  await poll(async () => await qty() === '27');
+  await evaluate(`document.querySelector(${JSON.stringify(grid)}).scrollTop = 36 * 220`);
+  await poll(() => evaluate(`!!document.querySelector('[data-cell-address=B221]') && !document.querySelector(${JSON.stringify(b3)})`));
+  await evaluate(`document.querySelector(${JSON.stringify(grid)}).scrollTop = 0`);
+  await poll(async () => await qty() === '27');
+  const a1 = '[data-cell-address="A1"]';
+  const pasteGrid = text => evaluate(`(() => {
+    const transfer = new DataTransfer();
+    transfer.setData('text/plain', ${JSON.stringify(text)});
+    document.querySelector(${JSON.stringify(grid)}).dispatchEvent(new ClipboardEvent('paste', {
+      clipboardData: transfer, bubbles: true, cancelable: true
+    }));
+  })()`);
+  await click(a1);
+  await pasteGrid('粘贴原型\t31\t含 "引号", 逗号\r\n粘贴规范\t7\t复核\r\n');
+  await poll(async () => await qty() === '31' && (await stats()).includes('A1:C2'));
+  assert.match(await stats(), /合计\D*38/);
+  await click(buttons, '导出样例');
+  const csv = await evaluate("document.querySelector('[aria-label=\"CSV 内容\"]').value");
+  assert.match(csv, /名称,数量,备注/);
+  assert.match(csv, /粘贴原型,31,"含 ""引号"", 逗号"/);
+  await click('main button[aria-label="关闭 CSV 预览"]');
+  await click(buttons, '撤销');
+  await poll(async () => await qty() === '27');
+  await click(a1);
+  await pasteGrid('未应用\t99\n未应用\t-1');
+  assert.match(await evaluate("document.querySelector('[data-cell-address=B2] [role=alert]')?.textContent"), /0 至 999,999/);
+  assert.equal(await qty(), '27');
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(a1)}).textContent.trim()`), '交互原型');
+  await click(a1);
+  await pasteGrid('多行原型\t31\t"含""引号""\n另起一行"');
+  await poll(async () => await qty() === '31');
+  assert.equal(await evaluate("document.querySelector('[data-cell-address=C1] .boardui-data-grid__value').textContent"), '含"引号"\n另起一行');
+  assert.equal(await evaluate("document.querySelector('[data-cell-address=A2] .boardui-data-grid__value').textContent"), '视觉规范');
+  await click(buttons, '撤销');
+  await poll(async () => await qty() === '27');
+  await click('[data-cell-address=C1]');
+  await pasteGrid('不写入\t超出列');
+  assert.match(await evaluate("document.querySelector('[data-cell-address=C1] [role=alert]')?.textContent"), /超出/);
+  assert.equal(await evaluate("document.querySelector('[data-cell-address=C1] .boardui-data-grid__value').textContent"), '第一批');
+  await click(a1);
+  await pasteGrid('不写入\t99\t"缺少闭合引号');
+  assert.match(await evaluate("document.querySelector('[data-cell-address=C1] [role=alert]')?.textContent"), /引号格式错误/);
+  assert.equal(await qty(), '27');
+
+  await go('#/089/important-alerts-card');
+  const reminders = 'main [role=list][aria-label="当前重要提醒"], main ul[aria-label="当前重要提醒"]';
+  const messageTitles = await evaluate(`Array.from(document.querySelector(${JSON.stringify(reminders)}).children, item => item.querySelector('h3').textContent)`);
+  assert.deepEqual(messageTitles, ['文档保存失败', '采集节点异常', '待回答', '复核权限待确认', '待核对']);
+  assert.doesNotMatch(await mainText(), /历史已处理/);
+  await click('main ul[aria-label="当前重要提醒"] li:first-child button', '打开原位置');
+  await poll(() => evaluate("document.querySelector('.review-important-alerts-source h3')?.textContent === '发布清单.md'"));
+  const missingScroll = await evaluate(`(() => {
+    const list = document.querySelector(${JSON.stringify(reminders)});
+    list.scrollTop = 30;
+    list.children[1].querySelector('button').focus();
+    return list.scrollTop;
+  })()`);
+  await key('Enter', 13);
+  await poll(async () => (await mainText()).includes('相关节点已移除'));
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(reminders)}).scrollTop`), missingScroll);
+  await screenshot('review-089-work-alerts.png');
+
   await go('#/074/agent-runtime');
   const actions = ['发送消息', '响应授权', '选取附件', '提交排期', '生成图像'];
   for (const [index, action] of actions.entries()) {
@@ -238,6 +376,9 @@ test('the desktop review runs the current catalogue and its cases in isolation',
     await go(path);
     assert.equal(await checked(), savedPreferences.get(path));
   }
+  await go('#/068/announcement');
+  assert.match(await mainText(), /公告 A 已关闭/);
+  assert(await evaluate('document.querySelector("main article[data-dismissed=true]").inert'));
   await go('#/074/agent-runtime');
   assert.equal(await evaluate('document.querySelectorAll(\'[aria-label="已收到的样例回执"] li\').length'), 5);
   await click(buttons, '清除回执');
