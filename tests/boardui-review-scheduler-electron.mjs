@@ -53,6 +53,15 @@ test('073 selects a single instant during fall-back and restores the prior selec
   assert(await evaluate(`${query(confirmation)}.disabled`));
   assert.match(await evaluate(`${query(slot(first))}.innerText`), /01:30\s+UTC-04:00/);
   assert.match(await evaluate(`${query(slot(second))}.innerText`), /01:30\s+UTC-05:00/);
+  const boundaryContrast = await evaluate(String.raw`(() => {
+    const style = getComputedStyle(${query(slot(first))});
+    const luminance = color => color.match(/\d+/g).slice(0, 3).map(value => Number(value) / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+    const border = luminance(style.borderTopColor), surface = luminance(style.backgroundColor);
+    return (Math.max(border, surface) + 0.05) / (Math.min(border, surface) + 0.05);
+  })()`);
+  assert(boundaryContrast >= 3, `available slot boundary contrast is ${boundaryContrast.toFixed(2)}:1`);
   for (const [instant, reason] of [['2026-11-01T04:30:00Z', /已过期/], ['2026-11-01T07:30:00Z', /时段冲突/]]) {
     assert(await evaluate(`${query(slot(instant))}.disabled`));
     assert.match(await evaluate(`${query(slot(instant))}.innerText`), reason);

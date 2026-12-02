@@ -98,6 +98,7 @@ test('099 reviews collection activity by local date, original schedule and run h
   await click(`${dialog} button`, '周末资讯');
   assert.match(await contents(dialog), /2026-03-07 21:30 GMT-5.*Asia\/Shanghai.*2026-03-08 10:30:00\.000 GMT\+8/s);
   await closeWithEscape(day('2026-03-07'));
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(day('2026-03-07'))})).textDecorationLine`), 'underline');
 
   const dstPlan = `${cell(march8)} button[aria-label^="跨时区巡检"]`;
   await click(dstPlan);

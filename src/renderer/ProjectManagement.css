@@ -148,9 +148,8 @@
 .table-workspace .management-detail:focus{outline:none}.table-workspace .item-title:focus-visible,.table-workspace .item-table-scroll:focus-visible{outline:2px solid var(--theme-accent,#739ee7);outline-offset:-2px}
 @container items (max-width:900px){.table-workspace.with-item-detail .management-body{grid-template-columns:minmax(0,1fr)}.table-workspace.with-item-detail .management-list{display:none}.table-workspace .management-detail{border-left:0}}
 @container issue-list (max-width:1050px){
-  .issue-workspace .management-filters{grid-template-columns:minmax(0,1fr) auto}
+  .issue-workspace .management-filters{grid-template-columns:minmax(0,324px) max-content;justify-content:start}
   .issue-search{grid-column:1/-1}
-  .issue-filter-controls{width:min(100%,324px)}
   .issue-table{--issue-title-inset:min(0px,calc(100cqi - 2 * var(--issue-gutter) - var(--issue-title-width) - 180px))}
   .issue-table :is(th:first-child, tbody tr:not(.issue-empty-row) td:first-child){position:sticky;inset-inline-start:var(--issue-title-inset)}
   .issue-table th:first-child{z-index:3}
@@ -164,7 +163,6 @@
 }
 @container issue-list (max-width:520px){
   .issue-workspace .management-filters{grid-template-columns:minmax(0,1fr)}
-  .issue-filter-controls{width:100%}
   .issue-workspace .management-actions{justify-self:end}
 }
 @container issue-list (max-width:390px){

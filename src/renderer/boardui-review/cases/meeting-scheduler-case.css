@@ -83,7 +83,7 @@
   inline-size: 100%;
   block-size: 32px;
   padding: 0 8px;
-  border: 1px solid var(--theme-line);
+  border: 1px solid var(--theme-border-strong);
   border-radius: 7px;
   background: var(--theme-surface);
   color: var(--theme-text);
@@ -91,10 +91,10 @@
   transition: background-color 120ms ease-out, color 120ms ease-out;
 }
 
-.review-schedule-slot:disabled { background: transparent; color: var(--theme-muted); }
+.review-schedule-slot:disabled { border-color: var(--theme-line); background: transparent; color: var(--theme-muted); }
 .review-schedule-slot:not(:disabled, [aria-pressed="true"]):hover { background: var(--theme-subtle); }
 .review-schedule-slot[aria-pressed="true"] {
-  border-color: transparent;
+  border-color: var(--theme-accent);
   background: var(--theme-accent-bg);
   color: var(--theme-accent);
 }

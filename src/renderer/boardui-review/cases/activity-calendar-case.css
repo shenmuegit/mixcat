@@ -133,6 +133,8 @@
 .review-activity-grid [aria-selected="true"] > .review-activity-day {
   background: var(--theme-accent-bg);
   color: var(--theme-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .review-activity-day:hover { background: var(--theme-hover); }
 .review-activity-chips { display: grid; gap: 2px; margin-block-start: 2px; }

@@ -191,12 +191,12 @@ function TimeFieldCase() {
             <label>
               <input type="radio" name={frequencyName} value="daily" checked={schedule.frequency === 'daily'}
                 onChange={() => update({ frequency: 'daily' })} />
-              <span>每日</span>
+              <span><Icon name="check" size={12} />每日</span>
             </label>
             <label>
               <input type="radio" name={frequencyName} value="weekly" checked={schedule.frequency === 'weekly'}
                 onChange={() => update({ frequency: 'weekly' })} />
-              <span>每周</span>
+              <span><Icon name="check" size={12} />每周</span>
             </label>
           </div>
         </fieldset>

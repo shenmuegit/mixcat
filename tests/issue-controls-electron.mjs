@@ -113,7 +113,9 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
     const status = document.querySelector(${JSON.stringify(status)}).getBoundingClientRect();
     const owner = document.querySelector(${JSON.stringify(owner)}).getBoundingClientRect();
     const actions = document.querySelector('.management-actions').getBoundingClientRect();
-    return status.top >= search.bottom + 7 && status.top === owner.top && owner.right < actions.left && actions.right <= innerWidth;
+    return status.top >= search.bottom + 7 && status.top === owner.top
+      && Math.abs(owner.left - status.right - 8) <= 1 && Math.abs(actions.left - owner.right - 8) <= 1
+      && actions.right <= innerWidth;
   })()`), 'the narrow toolbar places both filters and actions below the search');
   await screenshot('issue-controls-compact.png');
   await evaluate("document.querySelector('.issue-workspace .management-list').style.inlineSize='360px'");

@@ -120,6 +120,10 @@ test('desktop review number and time inputs apply fixture settings without side 
     const selectWeekly = async () => {
       await click('main label', '每周');
       await focused(weekly);
+      assert.deepEqual(await evaluate(`[${JSON.stringify(daily)}, ${JSON.stringify(weekly)}].map(selector => {
+        const mark = document.querySelector(selector).nextElementSibling.querySelector('svg');
+        return mark && getComputedStyle(mark).visibility;
+      })`), ['hidden', 'visible']);
       await key('Tab', 9);
       await focused(day);
       await key('End', 35);
