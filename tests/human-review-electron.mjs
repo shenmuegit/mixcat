@@ -470,6 +470,31 @@ try {
   await key('ArrowLeft', 'ArrowLeft', 37);
   assert(Math.abs(await offsetInResults(questionCard) - originalOffset) <= 1, 'A filter with no shared current item restores its own reading position');
 
+  const lastQuestion = `${viewport} [data-native-request-key=arrival-5]`;
+  const lastQuestionControl = `${lastQuestion} .question-option`;
+  const nearbyMaterial = `${viewport} [data-review-id=filter-material-0]`;
+  await evaluate(`document.querySelector('${lastQuestionControl}').focus()`);
+  const lastQuestionOffset = await offsetInResults(lastQuestion);
+  await click(`${filters} button`, '待回答');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  assert(Math.abs(await offsetInResults(lastQuestion) - lastQuestionOffset) <= 1, 'All opens at the question being read');
+  await alignReadingPosition(lastQuestion, 24);
+  await evaluate(`document.querySelector('${lastQuestionControl}').focus({ preventScroll: true })`);
+  const visibleHeight = await evaluate(`document.querySelector('${viewport}').clientHeight`);
+  const nearbyOffset = await offsetInResults(nearbyMaterial);
+  assert(nearbyOffset > 0 && nearbyOffset < visibleHeight, 'A different material is visible below the current question');
+  assert(await offsetInResults(materialCard) >= visibleHeight, 'The previously read material is farther down the list');
+  await waitForFilterSlider();
+  await screenshot('review-filter-incidental-material.png');
+  await click(`${filters} button`, '全部');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  const restoredMaterialOffset = await offsetInResults(materialCard);
+  assert(Math.abs(restoredMaterialOffset - materialOffset) <= 1,
+    `When the current question is excluded, Reviews returns to its saved material (${materialOffset}px), got ${restoredMaterialOffset}px`);
+  await waitForFilterSlider();
+  await screenshot('review-filter-saved-material.png');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+
   const completedMaterials = materials.map((item, index) => index < 2 ? item : { ...item, status: 'approved' });
   await fixtureCall('notices', { humanReviews: [...completedMaterials, otherMaterial] });
   await poll(() => evaluate(`document.querySelector('${filters} [aria-label="待核对 2"]') !== null`));
@@ -493,6 +518,6 @@ try {
   await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement.matches('.react-flow__node[data-id=design] .node-review-marker')"));
   console.log('Review filter reading position verified in the production renderer');
 
-  console.log(JSON.stringify({ result: 'PASS', fixture, pixels, checks: ['production App envelope reuses exact action after lost response and reopen', 'real mouse hit tests and keyboard confirmation', 'focus return and raw comment/input preserved', 'duplicate click suppressed', 'node switch ignores delayed focus and material response', 'new version clears old confirmation', 'full/delta SnapshotReceiver', 'native PanelHost fixed Markdown and image despite changed source', 'white gray pixels', 'approve and withdraw exact versions', 'task cancellation confirmation', 'late prior project material response fenced', 'verified failed receipt restores exact raw opinion across reopen', '20001 character opinion remains intact and blocked without a command', 'explicit correction uses a new ID after failure', 'verified cancelled receipt allows explicit withdrawal', 'closed details and hidden native view survive delayed material open', '089 independent reminder scrolling and focus return', '067 shared row and typed answer survive filtering, reordering and live requests', '067 removal fallback, node scope and reduced motion'], nativeModels: false, humanApproval: false }));
+  console.log(JSON.stringify({ result: 'PASS', fixture, pixels, checks: ['production App envelope reuses exact action after lost response and reopen', 'real mouse hit tests and keyboard confirmation', 'focus return and raw comment/input preserved', 'duplicate click suppressed', 'node switch ignores delayed focus and material response', 'new version clears old confirmation', 'full/delta SnapshotReceiver', 'native PanelHost fixed Markdown and image despite changed source', 'white gray pixels', 'approve and withdraw exact versions', 'task cancellation confirmation', 'late prior project material response fenced', 'verified failed receipt restores exact raw opinion across reopen', '20001 character opinion remains intact and blocked without a command', 'explicit correction uses a new ID after failure', 'verified cancelled receipt allows explicit withdrawal', 'closed details and hidden native view survive delayed material open', '089 independent reminder scrolling and focus return', '067 shared row and typed answer survive filtering, reordering and live requests', '067 saved filter position wins over incidental overlap', '067 removal fallback, node scope and reduced motion'], nativeModels: false, humanApproval: false }));
 } catch (error) { try { await screenshot('failure.png'); } catch {} throw error; }
 finally { await driver.close(); }

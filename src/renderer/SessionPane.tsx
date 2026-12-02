@@ -279,9 +279,12 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   useLayoutEffect(() => {
     const viewport = reviewViewport.current;
     if (!viewport) return;
-    const positions = [...outgoingReviewPositions.current, ...(reviewPositions.current[reviewFilter] ?? [])];
+    const [currentPosition, ...nearbyPositions] = outgoingReviewPositions.current;
+    const savedPositions = reviewPositions.current[reviewFilter] ?? [];
+    const positions = [currentPosition, ...savedPositions, ...nearbyPositions];
     outgoingReviewPositions.current = [];
     for (const position of positions) {
+      if (!position) continue;
       const row = viewport.querySelector<HTMLElement>(reviewResultSelector(position));
       if (!row?.getClientRects().length) continue;
       const bounds = row.getBoundingClientRect();
