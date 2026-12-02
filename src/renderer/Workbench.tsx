@@ -11,7 +11,7 @@ import { groupBounds, projectEdgeBounds } from '../shared/group-geometry';
 import { GroupNode, GroupEditor, type GroupCanvasNode } from './WorkflowGroups';
 import { NewNodeForm, nodeConfigModel } from './NodeSettings';
 import { classifyNativeRequest } from '../shared/native-requests';
-import type { ReviewAction } from './HumanReviews';
+import { pendingReviewItems, type ReviewAction } from './HumanReviews';
 import type { WorkbenchRequest } from './ProjectManagement';
 import { SessionPane, type SessionPaneHandle } from './SessionPane';
 
@@ -167,7 +167,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const resetReason = snapshot.requests?.length ? '工作流仍有待回应请求，请先处理请求后重置。' : null;
   const resetAvailability = resetReason ?? (busy || resetting ? '请等待当前操作完成。' : null);
   const { reviewNodeIds, otherRequests } = useMemo(() => {
-    const reviewNodeIds = new Set<string | null>((snapshot.humanReviews ?? []).filter(review => review.status === 'pending').map(review => review.nodeId));
+    const reviewNodeIds = new Set<string | null>(pendingReviewItems(snapshot.humanReviews ?? []).map(review => review.nodeId));
     const otherRequests = [];
     for (const request of snapshot.requests ?? []) {
       if (classifyNativeRequest(request) === 'question') reviewNodeIds.add(request.nodeId);

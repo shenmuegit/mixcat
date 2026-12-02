@@ -16,7 +16,7 @@ import { NotesStore } from './notes.js';
 import type { ProjectState, StoredHumanReview, StoredNode, StoredTask } from './model.js';
 import { addConversation, confirmSteeredMessage, contentText, nativeItem, recordContinuation, recordInput, steeredTaskForItem } from './history.js';
 import { ensureSelectedPlugins, loadCapabilityCatalog, loadModels, loadRuntimeCapabilities } from './catalog.js';
-import { classifyNativeRequest } from '../shared/native-requests.js';
+import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/native-requests.js';
 import { validateNativeResponse } from './native-responses.js';
 import { executionProvenance } from './provenance.js';
 import { SharedAccount } from './account.js';
@@ -721,7 +721,7 @@ export class WorkflowEngine {
       }
       case 'respond_native': {
         const request = this.requests.get(command.requestKey), runtime = this.runtimes.get(state.project.id);
-        if (!request || request.projectId !== state.project.id || !runtime?.status.connected || !runtime.client.respond) throw new Error('原生请求已经结束或连接已断开，请刷新状态。');
+        if (!request || request.projectId !== state.project.id || !runtime?.status.connected || !runtime.client.respond) throw new Error(NATIVE_REQUEST_UNAVAILABLE);
         validateNativeResponse(request, command.result);
         runtime.client.respond(request.id, command.result); this.requests.delete(request.key); this.emit(); break;
       }
