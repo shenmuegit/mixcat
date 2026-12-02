@@ -182,7 +182,13 @@
 }
 
 .session-pane .activity-label { flex: none; font-weight: 600; }
-.session-pane .activity-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.session-pane .activity-copy {
+  min-width: 0;
+  overflow: hidden;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--theme-line);
+  text-overflow: ellipsis;
+}
 
 .session-pane .node-composer { flex: none; padding: 8px 12px 12px; border-color: var(--theme-line); }
 .session-pane .node-composer .composer-header { min-height: 24px; gap: 8px; margin-block-end: 6px; line-height: 18px; }

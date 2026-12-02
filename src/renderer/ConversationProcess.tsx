@@ -23,7 +23,7 @@ function searchSources(values: readonly unknown[]) {
   return [...sources.values()];
 }
 
-export function readWebSearch(value: unknown, links: readonly { url?: string }[]): WebSearch | null {
+export function readWebSearch(value: unknown, links: readonly { url?: string }[], { includeDisplayQuery = true } = {}): WebSearch | null {
   const item = fields(value);
   if (item?.type !== 'webSearch') return null;
   const action = fields(item.action);
@@ -35,7 +35,7 @@ export function readWebSearch(value: unknown, links: readonly { url?: string }[]
   ];
   const queries = [...new Set(queryValues.flatMap(value => typeof value === 'string' && value.trim() ? [value.trim()] : []))];
   // The top-level query is display text and can be a shortened summary of the action.
-  if (!open && !find && !queries.length && typeof item.query === 'string' && item.query.trim()) queries.push(item.query.trim());
+  if (includeDisplayQuery && !open && !find && !queries.length && typeof item.query === 'string' && item.query.trim()) queries.push(item.query.trim());
   const sources = searchSources([open || find ? action?.url : undefined, ...links.map(link => link.url)]);
   // Results belong to the enclosing search item. An openPage item's query is its own URL.
   const results = search && Array.isArray(item.results) ? searchSources(item.results.map(result => fields(result)?.url)) : [];

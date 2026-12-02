@@ -76,7 +76,7 @@ import { createInterface } from 'node:readline';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 const write = value => process.stdout.write(JSON.stringify(value)+'\\n');
-let next=0; const session=randomUUID();
+let next=0, activityThread; const session=randomUUID();
 createInterface({input:process.stdin}).on('line',line=>{
   const m=JSON.parse(line); if(m.id===undefined)return;
   appendFileSync('native-calls.jsonl',JSON.stringify(m)+'\\n');
@@ -96,8 +96,11 @@ createInterface({input:process.stdin}).on('line',line=>{
   if(m.method==='turn/start'){
     const turnId='turn-'+(++next);result={turn:{id:turnId}};write({id:m.id,result});
     let phaseEvents;
-    if(m.params.input.some(item=>item.text?.includes('hold busy node for activity display'))){
+    const holdActivity=m.params.threadId===activityThread || m.params.input.some(item=>item.text?.includes('hold busy node for activity display'));
+    if(holdActivity){
+      activityThread=m.params.threadId;
       let previous;
+      try { previous=JSON.parse(readFileSync('activity-event.json','utf8')).id; } catch {}
       phaseEvents=setInterval(()=>{
         let next;
         try { next=JSON.parse(readFileSync('activity-event.json','utf8')); } catch { return; }
@@ -109,7 +112,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     setTimeout(()=>{
       clearInterval(phaseEvents);
       write({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id:turnId,status:'completed',items:[{id:turnId+'-reply',type:'agentMessage',text:'Fixture free reply'}]}}});
-    },m.params.input.some(item=>item.text?.includes('hold busy'))?30000:150);
+    },holdActivity || m.params.input.some(item=>item.text?.includes('hold busy'))?30000:150);
     return;
   }
   write({id:m.id,result});
@@ -374,6 +377,16 @@ try {
   await evaluate(`(() => {
     const line = document.querySelector('.current-activity');
     window.observedActivity = [];
+    window.activityFades = 0;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args);
+      if (this.matches('.activity-copy')) {
+        window.activityFades++;
+        if (window.holdActivityFade) animation.pause();
+      }
+      return animation;
+    };
     new MutationObserver(() => {
       const copy = line.querySelector('.activity-copy');
       if (copy) window.observedActivity.push({
@@ -391,7 +404,10 @@ try {
   assert.deepEqual(await observedActivity('核对资料清单'), { text: '核对资料清单', height: 24, fades: [140] });
   await screenshot('node-activity-phase.png');
   emitActivity('fixture-output', 'item/commandExecution/outputDelta', { itemId: 'fixture-check-sources', delta: '已读取两份资料' });
-  assert.deepEqual((await observedActivity('已读取两份资料')).fades, [], 'output within one phase does not replay its transition');
+  const commandRow = '.chat-entry[data-native-type="commandExecution"]';
+  await poll(() => evaluate(`document.querySelector('${commandRow} .native-output')?.textContent.includes('已读取两份资料')`));
+  assert.equal(await evaluate("document.querySelector('.activity-copy').textContent"), '核对资料清单');
+  assert.equal(await evaluate('window.activityFades'), 1, 'command output does not repeat the phase transition');
   await evaluate("Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }); window.dispatchEvent(new Event('blur'))");
   await poll(() => evaluate("!document.querySelector('.current-activity[data-pulse]')"));
   runStage('fixture-background', '后台整理引用');
@@ -406,18 +422,104 @@ try {
     id: 'fixture-foreground', type: 'commandExecution', command: '检查出处', status: 'completed', exitCode: 0,
   } });
   assert.deepEqual((await observedActivity('后台整理引用')).fades, [], 'an earlier phase remains static when a newer phase ends');
+  const readActivity = () => evaluate(`(() => {
+    const line = document.querySelector('.current-activity');
+    const copy = line.querySelector('.activity-copy');
+    return { text: copy.textContent, title: copy.title, height: line.getBoundingClientRect().height,
+      editorTop: document.querySelector('.node-composer').getBoundingClientRect().top };
+  })()`);
+  const { editorTop } = await readActivity();
+  emitActivity('fixture-plan-start', 'turn/plan/updated', { plan: [
+    { step: '查阅原始材料', status: 'inProgress' }, { step: '整理引用', status: 'pending' },
+  ] });
+  await poll(() => evaluate("!!document.querySelector('.native-plan')"));
+  assert.deepEqual(await readActivity(), { text: '执行步骤 · 查阅原始材料', title: '执行步骤 · 查阅原始材料', height: 24, editorTop });
+  assert.deepEqual((await observedActivity('执行步骤 · 查阅原始材料')).fades, [140]);
+  await screenshot('node-activity-native-plan.png');
+  const nextPlan = [{ step: '查阅原始材料', status: 'completed' }, { step: '整理引用', status: 'inProgress' }];
+  emitActivity('fixture-plan-revision', 'turn/plan/updated', { plan: nextPlan });
+  assert.deepEqual((await observedActivity('执行步骤 · 整理引用')).fades, [140]);
+  const afterChangedPlan = await evaluate('window.activityFades');
+  emitActivity('fixture-plan-repeat', 'turn/plan/updated', { plan: nextPlan, explanation: '材料核对通过' });
+  await poll(() => evaluate("document.querySelector('.native-plan-explanation')?.textContent === '材料核对通过'"));
+  assert.equal(await evaluate('window.activityFades'), afterChangedPlan, 'same phase does not start a new fade');
+  await click('.native-plan-record > summary');
+  assert.match(await evaluate("document.querySelector('.native-plan-record[open] pre').innerText"), /"explanation": "材料核对通过"/);
+  await click('.native-plan-record > summary');
+
+  const searchItem = { id: 'fixture-live-search', type: 'webSearch', query: '截断摘要 …',
+    action: { type: 'search', query: '项目发布指南' } };
+  emitActivity('fixture-search-start', 'item/started', { item: searchItem });
+  assert.deepEqual(await observedActivity('搜索 · 项目发布指南'), { text: '搜索 · 项目发布指南', height: 24, fades: [140] });
+  await click('.native-search-trail > summary');
+  await screenshot('node-activity-native-search.png');
+  await click('.native-search-row details > summary');
+  assert.match(await evaluate("document.querySelector('.native-search-row details[open] pre').innerText"), /"query": "项目发布指南"/);
+  await click('.native-search-row details > summary');
+
+  emitActivity('fixture-plan-during-search', 'turn/plan/updated', { plan: [
+    { step: '整理引用', status: 'completed' }, { step: '复核引文', status: 'inProgress' },
+  ] });
+  await poll(() => evaluate("document.querySelector('.native-plan .progress-step[data-state=inProgress]')?.textContent.includes('复核引文')"));
+  assert.equal((await readActivity()).text, '搜索 · 项目发布指南');
+  emitActivity('fixture-search-complete', 'item/completed', { item: { ...searchItem, status: 'completed' } });
+  assert.deepEqual((await observedActivity('执行步骤 · 复核引文')).fades, [140], 'the earlier plan advanced during search');
+
+  const backgroundSearch = { ...searchItem, id: 'fixture-background-search', action: { type: 'search', query: '补充出处' } };
+  emitActivity('fixture-background-search-start', 'item/started', { item: backgroundSearch });
+  await observedActivity('搜索 · 补充出处');
+  await evaluate("Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }); window.dispatchEvent(new Event('blur'))");
+  await poll(() => evaluate("!document.querySelector('.current-activity[data-pulse]')"));
+  emitActivity('fixture-plan-in-background', 'turn/plan/updated', { plan: [{ step: '标记已核对来源', status: 'inProgress' }] });
+  await poll(() => evaluate("document.querySelector('.native-plan .progress-step[data-state=inProgress]')?.textContent.includes('标记已核对来源')"));
+  await evaluate("delete document.hasFocus; window.dispatchEvent(new Event('focus'))");
+  await poll(() => evaluate("!!document.querySelector('.current-activity[data-pulse]')"));
+  emitActivity('fixture-background-search-complete', 'item/completed', { item: { ...backgroundSearch, status: 'completed' } });
+  assert.deepEqual((await observedActivity('执行步骤 · 标记已核对来源')).fades, [], 'a plan updated while unfocused stays static');
+
+  emitActivity('fixture-query-unavailable', 'item/started', { item: { id: 'fixture-query-unavailable', type: 'webSearch',
+    query: '只有截断摘要 …', action: { type: 'search', query: null, queries: [] } } });
+  await poll(() => evaluate("document.querySelector('[data-entry-id$=\"fixture-query-unavailable\"] .web-search-record')?.textContent.includes('只有截断摘要')"));
+  assert.deepEqual(await readActivity(), { text: '搜索', title: '搜索', height: 24, editorTop });
+
+  emitActivity('fixture-unrecognized-start', 'item/started', { item: { id: 'fixture-unrecognized', type: 'fixtureCustom', data: { n: 1 } } });
+  assert.deepEqual(await observedActivity('执行操作'), { text: '执行操作', height: 24, fades: [140] });
+  const afterUnknownEvent = await evaluate('window.activityFades');
+  emitActivity('fixture-unrecognized-repeat', 'item/started', { item: { id: 'fixture-similar', type: 'fixtureCustom', data: { n: 2 } } });
+  await poll(() => evaluate("document.querySelector('[data-entry-id$=\"fixture-similar\"] .native-output')?.textContent.includes('fixture-similar')"));
+  assert.equal(await evaluate('window.activityFades'), afterUnknownEvent, 'a new record with the same visible stage stays static');
+  assert.deepEqual(await readActivity(), { text: '执行操作', title: '执行操作', height: 24, editorTop });
+
+  await evaluate('window.holdActivityFade = true');
+  runStage('fixture-prepare-summary', '准备汇总');
+  assert.deepEqual((await observedActivity('准备汇总')).fades, [140]);
   await rpc('Emulation.setEmulatedMedia', { features: [{name: 'prefers-reduced-motion', value: 'reduce'}] });
+  await poll(() => evaluate("document.querySelector('.activity-copy').getAnimations().length === 0"));
+  await evaluate('window.holdActivityFade = false');
   runStage('fixture-no-motion', '汇总核对结果');
   assert.deepEqual((await observedActivity('汇总核对结果')).fades, []);
   await rpc('Emulation.setEmulatedMedia', { features: [] });
-  await rpc('Emulation.setFocusEmulationEnabled', { enabled: false });
+  await keyboardMenu('.flow-wrap');
+  await click('[role=menuitem]', '项目会话历史');
+  await poll(() => evaluate("document.querySelector('dialog[open][aria-label=\"项目会话历史\"]') && !document.querySelector('.current-activity[data-pulse]')"));
+  assert.equal(await evaluate("document.querySelector('.activity-copy').getAnimations().length"), 0);
+  await click('dialog[open][aria-label="项目会话历史"] button[aria-label="关闭弹窗"]');
+  await poll(() => evaluate("!!document.querySelector('.current-activity[data-pulse]')"));
+  await click(`.react-flow__node[data-id="${child.id}"] h3`);
+  await poll(() => evaluate("!document.querySelector('.current-activity')"));
+  await click('.react-flow__node[data-id="plan"] h3');
+  await poll(() => evaluate("document.querySelector('.activity-copy')?.textContent === '汇总核对结果'"));
+  assert.equal(await evaluate("document.querySelector('.activity-copy').getAnimations().length"), 0);
+
   await click('.node-controls button', '暂停节点');
   await poll(() => evaluate("document.querySelector('.current-activity[data-status=paused]')?.textContent.trim() === '已暂停'"));
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.current-activity .node-status-dot'), '::after').animationName"), 'none');
   assert.equal(await evaluate("document.querySelector('.current-activity').getAnimations().length"), 0);
   await screenshot('node-activity-paused.png');
   await click('.node-controls button', '启用节点');
-  await poll(() => evaluate("!!document.querySelector('.current-activity[data-status=running]')"));
+  await poll(() => evaluate("document.querySelector('.current-activity[data-status=running][data-pulse]')?.textContent.trim() === '运行中'"));
+  runStage('fixture-resumed-stage', '续接后确认引用');
+  await poll(() => evaluate("document.querySelector('.activity-copy')?.textContent === '续接后确认引用'"));
   await click('.project-controls button', '停止本轮');
   await poll(async () => (await state()).tasks.some(task => task.instruction === 'hold busy node for activity display' && task.status === 'cancelled'));
   await poll(() => evaluate("!document.querySelector('.current-activity')"));
