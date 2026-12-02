@@ -95,6 +95,7 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   assert.deepEqual(new Set(await rows()), new Set(['未分配的待处理工作', '已分配的待处理工作']));
   await click('.issue-title', '已分配的待处理工作');
   await poll(() => evaluate("document.querySelector('.management-detail [aria-label=工作项标题]')?.value==='已分配的待处理工作'"));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.management-detail [aria-label=工作项标题]')).borderRadius"), '6px');
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.item-fields select[aria-label=工作项状态],.item-fields select[aria-label=负责人]')].map(field=>[field.getBoundingClientRect().height,getComputedStyle(field).borderRadius])"),
     [[36, '8px'], [36, '8px']]);
   await click('[aria-label="关闭 Issue 详情"]');

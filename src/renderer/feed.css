@@ -6,6 +6,15 @@
 .feed-workspace h2{line-height:1.5}
 .feed-workspace p{line-height:1.7}
 .feed-workspace :focus-visible{outline:2px solid var(--theme-accent,#5d7062);outline-offset:3px}
+.feed-collection-list .project-context-menu {
+  width: 180px;
+  border-color: var(--theme-line);
+  border-radius: 4px;
+  box-shadow: var(--theme-overlay-shadow);
+}
+.feed-collection-list .project-context-menu button { color: var(--theme-text); border-radius: 3px; }
+.feed-collection-list .project-context-menu button.danger-button { color: var(--theme-danger); }
+.feed-collection-list .project-context-menu button:is(:hover, :focus) { background: var(--theme-subtle); }
 .feed-collection-list,.feed-collection,.feed-new{min-width:0}
 .feed-actions{display:flex;flex-wrap:wrap;gap:8px}
 .feed-actions:empty{display:none}

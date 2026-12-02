@@ -127,6 +127,10 @@ try{
       assert.equal(await evaluate('document.querySelector(".template-satisfied").open'),false);
       await click('.template-satisfied > summary');
       await poll(()=>evaluate('document.querySelector(".template-satisfied").open && document.querySelector(".template-setup-item[data-state=failed]").getClientRects().length > 0'));
+      const rows = await evaluate(`[...document.querySelectorAll('.template-step-summary')].filter(row => row.getClientRects().length)
+        .map(row => row.getBoundingClientRect().height)`);
+      assert.deepEqual(rows, [40, 40, 40, 40, 40], 'prepared, failed and other capability summaries share a stable line height');
+      await screenshot('template-step-rows.png');
       await click('.template-satisfied > summary');
       assert.equal(await evaluate('document.querySelector(".template-satisfied").open'),false);
       await screenshot('partial-install-retry.png');

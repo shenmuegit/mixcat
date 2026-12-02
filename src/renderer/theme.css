@@ -10,9 +10,12 @@
   --theme-warning:#80590f;--theme-warning-bg:#fff4dd;
   --theme-danger:#9b3e36;--theme-danger-bg:#fbedeb;
   --theme-on-primary:#fff;--theme-backdrop:#11111566;
+  --theme-chrome:#f3f3f5;
+  --theme-field-radius:6px;--theme-overlay-radius:10px;
+  --theme-overlay-shadow:0 8px 22px #17182429;
 }
 :root .workspace-sidebar{background:var(--theme-sidebar)}
-:root:not([data-theme=dark],[data-theme=violet]) :is(.app-shell,.workspace-shell,.window-titlebar,.icon-rail){background:#f3f3f5}
+:root :is(.app-shell,.workspace-shell,.window-titlebar,.icon-rail){background:var(--theme-chrome)}
 :root:not([data-theme=dark],[data-theme=violet]) :is(.project-card,.appearance-settings,.account-settings,.modal,.dialog){background:#fff}
 :root:not([data-theme=dark],[data-theme=violet]) .button.primary{background:var(--theme-text);border-color:var(--theme-text);color:var(--theme-on-primary)}
 :root:not([data-theme=dark],[data-theme=violet]) .button.primary:hover:not(:disabled){background:#3b3b3f;border-color:#3b3b3f}
@@ -34,29 +37,29 @@
   --theme-danger:#ecaea4;--theme-danger-bg:#3f2c2d;
   --theme-on-primary:#141415;
   --theme-backdrop:#090a0bc2;
+  --theme-chrome:#0f0f10;--theme-overlay-shadow:0 8px 24px #0009;
 }
 .appearance-settings{display:flex;align-items:center;flex-wrap:wrap;gap:16px 24px;max-width:650px;padding:24px;margin-bottom:24px;border:1px solid var(--line);border-radius:12px}
 .appearance-settings h2{margin:0 0 8px;font-size:18px}
 .appearance-settings p{font-size:13px;color:var(--muted)}
 .appearance-settings>.inline-error{flex-basis:100%;color:var(--red)}
-:root:is([data-theme=dark],[data-theme=violet]) .app-shell,:root:is([data-theme=dark],[data-theme=violet]) .workspace-shell,:root:is([data-theme=dark],[data-theme=violet]) .window-titlebar,:root:is([data-theme=dark],[data-theme=violet]) .icon-rail{background:#0f0f10}
 :root:is([data-theme=dark],[data-theme=violet]) .modal,:root:is([data-theme=dark],[data-theme=violet]) .dialog,:root:is([data-theme=dark],[data-theme=violet]) .appearance-settings,:root:is([data-theme=dark],[data-theme=violet]) .account-settings,:root:is([data-theme=dark],[data-theme=violet]) .project-card{background:#19191b}
 :root:is([data-theme=dark],[data-theme=violet]) .modal,:root:is([data-theme=dark],[data-theme=violet]) .dialog{box-shadow:none}
 :root:is([data-theme=dark],[data-theme=violet]) .project-card:hover:not(:disabled){background:#202022}
 :root:is([data-theme=dark],[data-theme=violet]) .button.secondary{background:var(--theme-subtle);color:var(--theme-text)}
 :root:is([data-theme=dark],[data-theme=violet]) .button.secondary:hover:not(:disabled){background:var(--theme-hover)}
-:root:is([data-theme=dark],[data-theme=violet]) :is(input,select,textarea):not(.excalidraw *,[type=range]),:root:is([data-theme=dark],[data-theme=violet]) .feed-message-form{border-color:var(--theme-border-strong)}
+:root:is([data-theme=dark],[data-theme=violet]) :is(input,select,textarea):not(.excalidraw *,[type=range]),:root:is([data-theme=dark],[data-theme=violet]) .feed-message-form:not(:focus-within){border-color:var(--theme-border-strong)}
 :root:is([data-theme=dark],[data-theme=violet]) .feed-effort-slider input[type=range]::-webkit-slider-thumb{background:var(--theme-text);border-color:var(--theme-text);box-shadow:none}
 :root:is([data-theme=dark],[data-theme=violet]) .button.primary{background:var(--theme-text);border-color:var(--theme-text);color:var(--theme-on-primary)}
 :root:is([data-theme=dark],[data-theme=violet]) .button.primary:hover:not(:disabled){background:#f0f1f3;color:var(--theme-on-primary)}
 :root:is([data-theme=dark],[data-theme=violet]) .button.primary:disabled{background:var(--theme-subtle);color:var(--theme-faint);border-color:var(--theme-line);opacity:1}
 :root:is([data-theme=dark],[data-theme=violet]) .button.danger-button:hover:not(:disabled){background:var(--theme-danger-bg);color:var(--theme-danger)}
-:root[data-theme=dark] .workflow-reset-content .button.primary.danger-button:not(:disabled){
+:root[data-theme=dark] .button.primary.danger-button:not(:disabled){
   background:var(--theme-danger);
   border-color:var(--theme-danger);
   color:var(--theme-on-primary);
 }
-:root[data-theme=dark] .workflow-reset-content .button.primary.danger-button:hover:not(:disabled){
+:root[data-theme=dark] .button.primary.danger-button:hover:not(:disabled){
   background:color-mix(in srgb,var(--theme-danger) 86%,var(--theme-text));
 }
 :root:is([data-theme=dark],[data-theme=violet]) .note-topic[data-topic-kind=central]{color:#fff}
@@ -83,17 +86,17 @@
   --theme-warning:#f0cc84;--theme-warning-bg:#473721;
   --theme-danger:#f2a8c1;--theme-danger-bg:#472537;
   --theme-on-primary:#fff;--theme-backdrop:#08051dd1;
+  --theme-chrome:#15102f;--theme-overlay-shadow:0 8px 24px #0d0920b3;
 }
-:root[data-theme=violet] :is(.app-shell,.workspace-shell,.window-titlebar,.icon-rail){background:#15102f}
+:root[data-theme=violet] .workspace-sidebar{--theme-sidebar:#292252}
 :root[data-theme=violet] .window-titlebar{color:var(--theme-text)}
-:root[data-theme=violet] :is(.app-content,.project-workspace,.notes-workspace,.feed-workspace){background-color:var(--theme-surface);background-image:linear-gradient(135deg,#211b46,#15102f 80%)}
+:root[data-theme=violet] :is(.app-content,.project-workspace,.notes-workspace,.feed-workspace){background-color:var(--theme-surface);background-image:linear-gradient(135deg,var(--theme-surface),var(--theme-chrome) 80%)}
 :root[data-theme=violet] :is(.project-card,.appearance-settings,.account-settings,.modal,.dialog,.conversation-node){background-color:#302966;background-image:linear-gradient(135deg,#302966,#211b4d 75%,#29225b);box-shadow:inset 0 1px 0 #c3afff24,0 8px 28px #7850dc24}
 :root[data-theme=violet] .project-card:hover:not(:disabled){background-color:#3b317d;background-image:linear-gradient(135deg,#3b317d,#29205d);box-shadow:inset 0 1px 0 #d9c5ff44,0 0 24px #9166f54d}
 :root[data-theme=violet] .project-card{border-color:var(--theme-border-strong)}
 :root[data-theme=violet] .page-heading h1{color:#e5c5ff;text-shadow:0 0 20px #a475ff4d}
-:root[data-theme=violet] :is(.icon-rail button[aria-current=page],.workspace-sidebar nav button.active,.project-view-nav>button.active){color:#fff;background-color:#4054cc;background-image:linear-gradient(110deg,#4054cc,#7543be);box-shadow:0 0 18px #8054ef55}
+:root[data-theme=violet] :is(.icon-rail button[aria-current=page],.workspace-sidebar nav button.active:not(.sidebar-project-list button),.project-view-nav>button.active){color:#fff;background-color:#4054cc;background-image:linear-gradient(110deg,#4054cc,#7543be);box-shadow:0 0 18px #8054ef55}
 :root[data-theme=violet] .workspace-sidebar .workspace-list button.active small{color:var(--theme-text)}
-:root[data-theme=violet] .project-view-nav>button:focus-visible{outline:2px solid var(--theme-accent);outline-offset:-2px}
 :root[data-theme=violet] .button.primary{color:#fff;background-color:#4054cc;background-image:linear-gradient(110deg,#4054cc,#7543be);border-color:var(--theme-border-strong);box-shadow:0 0 18px #8054ef44}
 :root[data-theme=violet] .button.primary:hover:not(:disabled){color:#fff;background-color:#4e64de;background-image:linear-gradient(110deg,#4e64de,#8650d3);box-shadow:0 0 24px #9468ff66}
 :root[data-theme=violet] .button.primary:disabled{background-image:none;box-shadow:none;opacity:.6}
@@ -102,8 +105,16 @@
 :root[data-theme=violet] .button.primary.danger-button{color:#fff;background:#a53c62;border-color:#e98eb3;box-shadow:0 0 16px #c34b7e33}
 :root[data-theme=violet] .button.primary.danger-button:hover:not(:disabled){color:#fff;background:#b0486c;border-color:#f1a7c5;box-shadow:0 0 20px #df65964d}
 :root[data-theme=violet] .conversation-node.is-working{box-shadow:0 0 0 2px #9ee7c840,0 0 18px #9ee7c822}
-:root[data-theme=violet] .feed-new .feed-message-form:focus-within{border-color:var(--theme-accent);box-shadow:0 0 16px #a579ff33}
+:root[data-theme=violet] .feed-new .feed-message-form:focus-within{box-shadow:0 0 16px #a579ff33}
 :root[data-theme=violet] .feed-message-user{background:var(--theme-accent-bg)}
 :root[data-theme=violet] .feed-new .feed-send:not(:disabled){color:#fff;background:#4054cc;box-shadow:0 0 14px #8054ef55}
 :root[data-theme=violet] :where(:not(.excalidraw,.excalidraw *))::selection{background:#654295;color:#fff}
 :root[data-theme=violet] .cm-selectionBackground{background:#654295!important}
+
+:root .modal .button.primary:disabled {
+  background: var(--theme-subtle);
+  border-color: var(--theme-line);
+  color: var(--theme-muted);
+  box-shadow: none;
+  opacity: 1;
+}

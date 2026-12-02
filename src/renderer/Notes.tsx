@@ -71,6 +71,10 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
   const [failedCreation, setFailedCreation] = useState<{ id: string; parentId: string | null; beforeId?: string | null; side?: Side }>();
   const [selectedId, setSelectedId] = useState<string | null>(null), [openedId, setOpenedId] = useState<string | null>(null);
   const navigationRevision = useRef(0);
+  const documentScroll = useRef<HTMLDivElement>(null);
+  const noteScrollPosition = useRef<{ id: string; top: number } | null>(null);
+  const restoringNoteScroll = useRef(false);
+  const wasActive = useRef(active);
   const [closeRequested, setCloseRequested] = useState<string | null>(null);
   const importingMedia = useRef(new Map<string, number>()), [mediaRevision, setMediaRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({}), draftsRef = useRef(drafts); draftsRef.current = drafts;
@@ -156,6 +160,24 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
     return () => window.removeEventListener('keydown', escape, true);
   });
   useEffect(() => { if (active) void reload(); }, [active, reload]);
+  useLayoutEffect(() => {
+    const viewport = documentScroll.current, saved = noteScrollPosition.current;
+    const returning = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returning || !viewport || !saved || saved.id !== openedId) return;
+    // CodeMirror measures the editor again after its hidden workspace becomes visible.
+    restoringNoteScroll.current = true;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        viewport.scrollTop = saved.top;
+        restoringNoteScroll.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      restoringNoteScroll.current = false;
+    };
+  }, [active, openedId]);
   useEffect(() => { if (loaded && !missingSource && !roots.some(note => note.id === canvasId)) selectCanvas(roots[0]?.id ?? null); }, [loaded, book.notes, canvasId, missingSource, pending]);
   useEffect(() => { if (loaded && openedId && !opened) { setOpenedId(null); setCloseRequested(null); } }, [loaded, openedId, opened]);
   useEffect(() => { if (!active) { confirmationRef.current = null; setConfirmation(null); drawerPress.current = null; } }, [active]);
@@ -284,7 +306,7 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
     if (isEditing && !await save(id)) return;
     if (navigation !== navigationRevision.current) return;
     if (blockMediaNavigation()) return;
-    const scroll = workspace.current?.querySelector<HTMLElement>('.notes-document-scroll'), scrollTop = scroll?.scrollTop ?? 0;
+    const scroll = documentScroll.current, scrollTop = scroll?.scrollTop ?? 0;
     setEditing(current => { const next = new Set(current); isEditing ? next.delete(id) : next.add(id); return next; });
     requestAnimationFrame(() => requestAnimationFrame(() => { if (navigation === navigationRevision.current && scroll?.isConnected) scroll.scrollTop = scrollTop; }));
   }
@@ -556,7 +578,9 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
         <DocumentSplitHandle label="调整笔记抽屉宽度" width={drawerWidth} min={minDrawerWidth} max={maxDrawerWidth} reverse onResize={width => setCanvas(current => ({ ...current, drawerWidth: Math.round(Math.max(minDrawerWidth, Math.min(maxDrawerWidth, width))) }))} />
         <div className="notes-document-toolbar"><button type="button" className="text-button" disabled={pending} onClick={() => void returnToMap()}>← 脑图</button><span role="status">{importingMedia.current.has(opened.id) ? '正在插入媒体…' : autosave.savingId === opened.id ? '保存中…' : missingSource ? '笔记已删除，可复制当前输入' : !draft.title.trim() ? '请填写标题' : isDirty(draft) ? '未保存' : status}</span>{!missingSource && <button type="button" className="text-button" disabled={pending || conflicted} onClick={() => void toggleMode()}>{isEditing ? '阅读' : '编辑'}</button>}</div>
         {conflicted && <div className="notes-conflict" role="alert"><strong>笔记已有其他修改，当前修改尚未保存。</strong><details><summary>查看最新内容</summary><h3>{opened.title}</h3><pre>{opened.body}</pre></details><button type="button" className="text-button" onClick={() => confirmDraft('load')}>载入最新内容</button><button type="button" className="text-button" onClick={() => confirmDraft('merge')}>已合并，继续编辑</button></div>}
-        <div className="notes-document-scroll"><DocumentEditorPane identity={`note:${opened.id}`} title={draft.title} content={draft.body} editing={isEditing} disabled={pending && !savingNote.current} onTitleChange={title => updateDraft(opened.id, { title })} onContentChange={body => updateDraft(opened.id, { body })} titleLabel="笔记标题" bodyLabel="笔记正文" headingPrefix={`note-${opened.id}`} onComplete={async query => allNotes.filter(note => note.id !== opened.id && note.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())).slice(0, 20).map(note => ({ label: note.title, apply: `[${note.title.replace(/[\\[\]]/g, '\\$&')}](mixcat-note://${note.id}) ` }))} onOpenLink={href => { const match = /^mixcat-note:\/\/([A-Za-z0-9_-]+)\/?$/.exec(href); if (match) open(match[1]); else if (/^https?:\/\//i.test(href)) void window.mixcat?.openExternal?.(href).catch(caught => setError(String(caught))); else setError('这个链接目前无法打开。'); }} resolveResource={media.resolveResource} onPasteImage={files => importNoteMedia(opened, () => media.importImages(files))} onInsertMedia={(files, address) => importNoteMedia(opened, () => media.importMedia(files, address))} />
+        <div className="notes-document-scroll" ref={documentScroll} onScroll={event => {
+          if (active && !restoringNoteScroll.current) noteScrollPosition.current = { id: opened.id, top: event.currentTarget.scrollTop };
+        }}><DocumentEditorPane identity={`note:${opened.id}`} title={draft.title} content={draft.body} editing={isEditing} disabled={pending && !savingNote.current} onTitleChange={title => updateDraft(opened.id, { title })} onContentChange={body => updateDraft(opened.id, { body })} titleLabel="笔记标题" bodyLabel="笔记正文" headingPrefix={`note-${opened.id}`} onComplete={async query => allNotes.filter(note => note.id !== opened.id && note.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())).slice(0, 20).map(note => ({ label: note.title, apply: `[${note.title.replace(/[\\[\]]/g, '\\$&')}](mixcat-note://${note.id}) ` }))} onOpenLink={href => { const match = /^mixcat-note:\/\/([A-Za-z0-9_-]+)\/?$/.exec(href); if (match) open(match[1]); else if (/^https?:\/\//i.test(href)) void window.mixcat?.openExternal?.(href).catch(caught => setError(String(caught))); else setError('这个链接目前无法打开。'); }} resolveResource={media.resolveResource} onPasteImage={files => importNoteMedia(opened, () => media.importImages(files))} onInsertMedia={(files, address) => importNoteMedia(opened, () => media.importMedia(files, address))} />
           {isDirty(draft) && <button type="button" className="text-button" disabled={pending} onClick={() => confirmDraft('discard')}>放弃修改</button>}
         </div>
       </section>}

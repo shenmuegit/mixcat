@@ -334,6 +334,10 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const reviewWaits = snapshot.tasks.filter(task => task.nodeId === selected?.id && task.status === 'waiting_review');
   const runningTask = snapshot.tasks.find(task => task.nodeId === selected?.id && task.status === 'running');
   const ongoing = runningTask && nodeEntries.findLast(entry => entry.direction === 'event' && isCurrentActivity(entry, runningTask, nodeEntries));
+  const activitySequence = ongoing?.text ? ongoing.seq : 0;
+  const replayedActivity = !!ongoing?.fromHistory;
+  const activityText = useRef<HTMLSpanElement>(null);
+  const previousActivity = useRef({ projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id, sequence: activitySequence });
   const nodeStatus = selected ? nodeStatusLabels[selected.status] : '';
   const deliveryNotice = selected?.status === 'paused' || selected?.status === 'pausing' ? '消息将排队，启用节点后处理'
     : selected?.status === 'resuming' ? '新消息将在节点续接后处理' : '';
@@ -537,6 +541,18 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     catch (error) { if (request === resourceRequest.current) onError(error instanceof Error ? error.message : String(error)); }
   }
   const modalOpen = obscured || historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview;
+  const foregroundActivity = windowFocused && visible && tab === 'conversation' && !modalOpen && nativeConnected
+    && selected?.status === 'running' && !!runningTask?.turnId;
+  useLayoutEffect(() => {
+    const previous = previousActivity.current;
+    const sameNode = previous.projectId === project.id && previous.nodeId === selected?.id;
+    const seenSequence = sameNode && previous.taskId === runningTask?.id ? previous.sequence : 0;
+    previousActivity.current = { projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id, sequence: Math.max(seenSequence, activitySequence) };
+    if (!sameNode || !foregroundActivity || replayedActivity || activitySequence <= seenSequence
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const transition = activityText.current?.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+    return () => transition?.cancel();
+  }, [activitySequence, foregroundActivity, project.id, replayedActivity, runningTask?.id, selected?.id]);
   useEffect(() => {
     const destination = historyDestination.current;
     if (!destination || selected?.id !== destination || tab !== 'conversation' || !visible || modalOpen) return;
@@ -660,10 +676,10 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         </div>
         <div id="node-panels-panel" role="tabpanel" aria-labelledby="tab-panels" className="panels-container" hidden={tab !== 'panels'}><NodePanels key={selected.id} projectId={project.id} nodeId={selected.id} visible={detailsOpen && tab === 'panels' && !modalOpen && !resizingDetails} /></div>
         {showActivity && tab === 'conversation' && <div key={selected.id} className="current-activity" role="status" data-status={selected.status}
-          data-pulse={windowFocused && visible && !modalOpen && nativeConnected && selected.status === 'running' && !!runningTask?.turnId ? '' : undefined}>
+          data-pulse={foregroundActivity ? '' : undefined}>
           <span className="node-status-dot" aria-hidden="true" />
           <span className="activity-label">{nodeStatus}</span>
-          {ongoing?.text && <span className="activity-copy" title={ongoing.text}>{ongoing.text}</span>}
+          {ongoing?.text && <span ref={activityText} className="activity-copy" title={ongoing.text}>{ongoing.text}</span>}
         </div>}
         <form ref={composer} data-node-id={selected.id} className="task-composer node-composer" hidden={tab !== 'conversation'} onSubmit={send}>
           <div className="composer-header">

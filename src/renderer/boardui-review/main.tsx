@@ -12,12 +12,13 @@ import { runtimeReplayCase } from './cases/RuntimeReplay';
 import { attachmentGalleryCase } from './cases/AttachmentGalleryCase';
 import { dataGridCase } from './cases/DataGridCase';
 import { workNoticeCases } from './cases/WorkNoticeCases';
+import { dateCases } from './cases/DateCases';
 import type { ReviewTheme } from './types';
 
 declare const REVIEW_ENTRIES: readonly ReviewEntry[];
 
 const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, ...workNoticeCases,
-  runtimeReplayCase, attachmentGalleryCase, dataGridCase]
+  ...dateCases, runtimeReplayCase, attachmentGalleryCase, dataGridCase]
   .filter(sample => REVIEW_ENTRIES.some(entry => entry.id === sample.entryId && entry.slug === sample.caseId))
   .map(sample => [sample.entryId, sample]));
 const themes = [['dark', '深色'], ['light', '浅色'], ['violet', '紫色']] as const;

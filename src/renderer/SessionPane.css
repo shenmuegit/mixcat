@@ -248,7 +248,6 @@
   color: var(--theme-muted);
   font-size: 12px;
   line-height: 18px;
-  animation: session-appear 140ms ease-out;
 }
 
 .session-pane .activity-label { flex: none; font-weight: 600; }
@@ -635,7 +634,7 @@ dialog.project-history-modal[open] {
   .message-copy-notice[data-leaving] { transform: none; }
   .session-pane .detail-tabs::after, .review-inbox-filters::before { transition: none; }
   .session-node-title .node-status-dot::before, .session-node-title .node-status-dot::after { transition: none; }
-  .session-pane .current-activity, dialog.modal:has(> .review-inbox)[open] { animation: none; }
+  dialog.modal:has(> .review-inbox)[open] { animation: none; }
   .session-message-stack > .native-request[data-question], .session-message-stack .review-card[data-pending-question] { animation: none; }
   .review-inbox-body :is(.review-inbox-question, .review-card)[data-arriving] { animation: none; }
   .session-attachment:is([data-arriving], [data-departing]) { animation: none; }

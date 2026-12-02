@@ -314,7 +314,16 @@
   border-radius: 0;
 }
 
-.template-step-copy > .field-note { margin-top: 4px; }
+.progress-steps .template-setup-item { display: block; padding-block-start: 0; }
+.template-step-summary {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-block-size: 40px;
+}
+.template-step-copy { padding-inline-start: 24px; }
+.template-step-copy > .field-note + .field-note { margin-top: 4px; }
 .template-step-copy > .inline-warning { margin-top: 8px; }
 .progress-step-icon { display: grid; place-items: center; width: 16px; height: 22px; color: var(--theme-muted); }
 .progress-step-icon > span { width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 50%; }

@@ -73,7 +73,7 @@ async function close() {
 // The app-server fixture exercises the real worker/stdio path without login or model calls.
 writeFileSync(safe(join(project, 'app-server')), `
 import { createInterface } from 'node:readline';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 const write = value => process.stdout.write(JSON.stringify(value)+'\\n');
 let next=0; const session=randomUUID();
@@ -95,7 +95,21 @@ createInterface({input:process.stdin}).on('line',line=>{
   }
   if(m.method==='turn/start'){
     const turnId='turn-'+(++next);result={turn:{id:turnId}};write({id:m.id,result});
-    setTimeout(()=>write({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id:turnId,status:'completed',items:[{id:turnId+'-reply',type:'agentMessage',text:'Fixture free reply'}]}}}),m.params.input.some(item=>item.text?.includes('hold busy'))?30000:150);
+    let phaseEvents;
+    if(m.params.input.some(item=>item.text?.includes('hold busy node for activity display'))){
+      let previous;
+      phaseEvents=setInterval(()=>{
+        let next;
+        try { next=JSON.parse(readFileSync('activity-event.json','utf8')); } catch { return; }
+        if(next.id===previous)return;
+        previous=next.id;
+        write({method:next.method,params:{threadId:m.params.threadId,turnId,...next.params}});
+      },40);
+    }
+    setTimeout(()=>{
+      clearInterval(phaseEvents);
+      write({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id:turnId,status:'completed',items:[{id:turnId+'-reply',type:'agentMessage',text:'Fixture free reply'}]}}});
+    },m.params.input.some(item=>item.text?.includes('hold busy'))?30000:150);
     return;
   }
   write({id:m.id,result});
@@ -213,6 +227,11 @@ try {
   await keyboardMenu('.react-flow__node[data-id="plan"]'); assert.equal(await evaluate("document.activeElement.textContent"), '新增关联节点');
   await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await poll(() => evaluate("document.activeElement?.matches('.react-flow__node[data-id=plan]')"));
+  const focusedNode = await evaluate(`(() => {
+    const node = document.activeElement.querySelector('.conversation-node'), style = getComputedStyle(node);
+    return { selected: node.classList.contains('is-selected'), outline: style.outlineStyle, width: style.outlineWidth };
+  })()`);
+  assert.deepEqual(focusedNode, { selected: false, outline: 'solid', width: '2px' }, 'keyboard focus is visible on the unselected node');
   await keyboardMenu('.react-flow__node[data-id="plan"]');
   await click('[role=menuitem]', '新增关联节点'); await poll(() => evaluate("!!document.querySelector('dialog[open]')"));
   await fill('dialog input', 'Keyboard related'); await chooseModel(); await click('dialog .modal-actions button:not(:disabled)', '创建关联节点');
@@ -348,9 +367,54 @@ try {
   await fill('#task-instruction', 'hold busy node for activity display');
   await click('.node-composer button', '发送');
   await poll(() => evaluate("document.querySelector('.current-activity[data-status=running]')?.textContent.includes('运行中')"));
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await rpc('Emulation.setEmulatedMedia', { features: [{name: 'prefers-reduced-motion', value: 'no-preference'}] });
+  await evaluate("window.dispatchEvent(new Event('focus'))");
+  await poll(() => evaluate("!!document.querySelector('.current-activity[data-pulse]')"));
+  await evaluate(`(() => {
+    const line = document.querySelector('.current-activity');
+    window.observedActivity = [];
+    new MutationObserver(() => {
+      const copy = line.querySelector('.activity-copy');
+      if (copy) window.observedActivity.push({
+        text: copy.textContent,
+        height: line.getBoundingClientRect().height,
+        fades: copy.getAnimations().map(animation => animation.effect.getTiming().duration),
+      });
+    }).observe(line, {subtree:true, childList:true, characterData:true});
+  })()`);
+  const activityEvent = safe(join(project, 'activity-event.json'));
+  const emitActivity = (id, method, params) => writeFileSync(activityEvent, JSON.stringify({ id, method, params }));
+  const runStage = (id, title) => emitActivity(id, 'item/started', { item: { id, type: 'commandExecution', command: title, status: 'inProgress' } });
+  const observedActivity = text => poll(() => evaluate(`window.observedActivity.find(change => change.text.includes(${JSON.stringify(text)}))`));
+  runStage('fixture-check-sources', '核对资料清单');
+  assert.deepEqual(await observedActivity('核对资料清单'), { text: '核对资料清单', height: 24, fades: [140] });
+  await screenshot('node-activity-phase.png');
+  emitActivity('fixture-output', 'item/commandExecution/outputDelta', { itemId: 'fixture-check-sources', delta: '已读取两份资料' });
+  assert.deepEqual((await observedActivity('已读取两份资料')).fades, [], 'output within one phase does not replay its transition');
+  await evaluate("Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }); window.dispatchEvent(new Event('blur'))");
+  await poll(() => evaluate("!document.querySelector('.current-activity[data-pulse]')"));
+  runStage('fixture-background', '后台整理引用');
+  assert.deepEqual((await observedActivity('后台整理引用')).fades, []);
+  await evaluate("delete document.hasFocus; window.dispatchEvent(new Event('focus'))");
+  await poll(() => evaluate("!!document.querySelector('.current-activity[data-pulse]')"));
+  assert.deepEqual(await evaluate("document.querySelector('.activity-copy').getAnimations().map(a=>a.effect.getTiming().duration)"), []);
+  runStage('fixture-foreground', '检查出处');
+  assert.deepEqual((await observedActivity('检查出处')).fades, [140]);
+  await evaluate('window.observedActivity.length = 0');
+  emitActivity('fixture-foreground-complete', 'item/completed', { item: {
+    id: 'fixture-foreground', type: 'commandExecution', command: '检查出处', status: 'completed', exitCode: 0,
+  } });
+  assert.deepEqual((await observedActivity('后台整理引用')).fades, [], 'an earlier phase remains static when a newer phase ends');
+  await rpc('Emulation.setEmulatedMedia', { features: [{name: 'prefers-reduced-motion', value: 'reduce'}] });
+  runStage('fixture-no-motion', '汇总核对结果');
+  assert.deepEqual((await observedActivity('汇总核对结果')).fades, []);
+  await rpc('Emulation.setEmulatedMedia', { features: [] });
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: false });
   await click('.node-controls button', '暂停节点');
   await poll(() => evaluate("document.querySelector('.current-activity[data-status=paused]')?.textContent.trim() === '已暂停'"));
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.current-activity .node-status-dot'), '::after').animationName"), 'none');
+  assert.equal(await evaluate("document.querySelector('.current-activity').getAnimations().length"), 0);
   await screenshot('node-activity-paused.png');
   await click('.node-controls button', '启用节点');
   await poll(() => evaluate("!!document.querySelector('.current-activity[data-status=running]')"));
