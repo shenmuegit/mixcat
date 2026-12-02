@@ -204,6 +204,7 @@ test('collection paging keeps errors at the original control and anchors earlier
   assert(standalonePosition.offset < -240);
   await focus(history); await enter();
   await f.poll(() => f.evaluate('document.querySelectorAll(".feed-message").length === 106'));
+  assert.equal(await f.evaluate('document.activeElement === document.querySelector(".feed-conversation-history")'), true);
   assert(await f.evaluate(`(() => {
     const row = document.querySelector('.feed-activity-group[open] [data-feed-item="page-message-5"]');
     const tool = row?.querySelector('.native-tool[open]');
@@ -217,6 +218,7 @@ test('collection paging keeps errors at the original control and anchors earlier
       && raw.querySelector('.native-output').scrollTop === 32;
   })()`), 'a deeply scrolled standalone tool stays visible and keeps both expanded records');
   assert.equal(await f.evaluate('new Set([...document.querySelectorAll(".feed-message")].map(row => row.dataset.feedItem)).size'), 106);
+  await f.screenshot('paging-history-end-focus.png');
 
   await f.click('.feed-results-trigger');
   await f.poll(() => f.evaluate(`document.querySelector(${pageButton(results)})?.textContent === "加载更多结果"`));
@@ -231,7 +233,29 @@ test('collection paging keeps errors at the original control and anchors earlier
   assert.deepEqual(pageReads.slice(retryResultsIndex).filter(read => read.type === 'list_feed_results').map(read => read.cursor), [failedResultsCursor]);
   await focus(results); await enter();
   await f.poll(() => f.evaluate('document.querySelectorAll(".feed-result-list [data-result-id]").length === 105'));
+  assert.equal(await f.evaluate('document.activeElement === document.querySelector(".feed-result-list")'), true);
   assert.equal(await f.evaluate('new Set([...document.querySelectorAll(".feed-result-list [data-result-id]")].map(row => row.dataset.resultId)).size'), 105);
+  await f.screenshot('paging-results-end-focus.png');
+});
+
+test('finishing a page keeps any focus the user moved while waiting', async t => {
+  const f = await openFeedFixture(t);
+  const admission = await createCollection(f, '末页键盘验收');
+  for (let index = 0; index < 51; index++) saveResult(f, admission, `核对结果 ${index + 1}`);
+  f.engine.feed.changed();
+  await openCollection(f, '末页键盘验收');
+  await f.click('.feed-results-trigger');
+  const gate = f.hold(command => command.type === 'list_feed_results' && !!command.cursor);
+  const next = '.feed-result-list .feed-page-control button';
+  await f.click(next);
+  await gate.arrived;
+  const current = '.feed-result-list [data-result-id]';
+  await f.evaluate(`document.querySelector('${current}').focus()`);
+  const id = await f.evaluate('document.activeElement.dataset.resultId');
+  assert.ok(id);
+  gate.release();
+  await f.poll(() => f.evaluate(`document.querySelectorAll('${current}').length === 51 && !document.querySelector('${next}')`));
+  assert.equal(await f.evaluate('document.activeElement.dataset.resultId'), id);
 });
 
 test('late result body response cannot cross collection navigation', async t => {

@@ -1,3 +1,4 @@
+@import './CopyNoticeStack.css';
 @import './NodeAvatar.css';
 
 .session-pane {
@@ -119,57 +120,6 @@
 .chat-message-meta { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
 .session-pane .chat-copy-button { width: 24px; height: 24px; padding: 0; }
 .session-pane .chat-copy-button:hover { color: var(--theme-accent); }
-
-.message-copy-notices {
-  --copy-notice-bottom: 16px;
-  position: absolute;
-  z-index: 2;
-  inset-inline-end: 8px;
-  inset-block-end: calc(var(--copy-notice-bottom) - 8px);
-  inline-size: min(336px, calc(100% - 16px));
-  max-block-size: calc(100% - var(--copy-notice-bottom) + 8px);
-  padding: 0 8px 8px;
-  display: flex;
-  flex-direction: column-reverse;
-  overflow: auto;
-  scrollbar-width: none;
-  pointer-events: none;
-}
-.message-copy-notice-row {
-  display: grid;
-  grid-template-rows: 1fr;
-  flex: none;
-  transition: grid-template-rows 140ms ease-out;
-}
-.message-copy-notice-slot { min-block-size: 0; display: flex; flex-direction: column; justify-content: flex-end; }
-.message-copy-notice {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-block-size: 44px;
-  margin-block-start: 8px;
-  padding: 4px 6px 4px 12px;
-  border: 1px solid var(--theme-line);
-  border-radius: 12px;
-  background: var(--theme-surface);
-  color: var(--theme-text);
-  box-shadow: 0 3px 8px rgb(0 0 0 / 22%);
-  font-size: 13px;
-  line-height: 18px;
-  pointer-events: auto;
-  transition: opacity var(--copy-notice-fade) ease-out, transform var(--copy-notice-fade) ease-out;
-}
-.message-copy-notice > svg { color: var(--theme-success); }
-.message-copy-notice[data-failed] > svg { color: var(--theme-danger); }
-.message-copy-notice .icon-button { width: 32px; height: 32px; padding: 0; }
-.message-copy-notice-row[data-leaving] { grid-template-rows: 0fr; }
-.message-copy-notice[data-leaving] { opacity: 0; transform: translateY(6px); pointer-events: none; }
-@starting-style {
-  .message-copy-notice-row { grid-template-rows: 0fr; }
-  .message-copy-notice { opacity: 0; transform: translateY(6px); }
-}
 
 .session-pane .chat-entry .chat-bubble {
   padding: 0;
@@ -610,8 +560,6 @@ dialog.project-history-modal[open] {
 @keyframes session-appear { from { opacity: 0.8; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .message-copy-notice-row, .message-copy-notice { transition: none; }
-  .message-copy-notice[data-leaving] { transform: none; }
   .session-pane .detail-tabs::after, .review-inbox-filters::before { transition: none; }
   .session-node-title .node-status-dot::before, .session-node-title .node-status-dot::after { transition: none; }
   dialog.modal:has(> .review-inbox)[open] { animation: none; }

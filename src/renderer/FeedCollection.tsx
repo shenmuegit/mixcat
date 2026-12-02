@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { FeedCollectionDetail, FeedCommand, FeedConversationEntry, FeedEntry, FeedRun, FeedRunResult, FeedSchedule } from '../shared/feed';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
@@ -17,11 +17,24 @@ export function FeedResult({ entry, collectedAt }: { entry: FeedEntry; collected
 }
 type FeedPageState = Pick<ReturnType<typeof useFeedPage>, 'cursor' | 'loading' | 'more' | 'moreError'>;
 
-function FeedPageControl({ page, label, retryLabel }: { page: FeedPageState; label: string; retryLabel: string }) {
+function FeedPageControl({ page, label, retryLabel, region }: {
+  page: FeedPageState; label: string; retryLabel: string; region: RefObject<HTMLElement | null>;
+}) {
   const errorId = useId();
+  const retiredWithFocus = useRef(false);
+  const rememberFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => { retiredWithFocus.current = document.activeElement === button; };
+  }, []);
+  useLayoutEffect(() => {
+    if (!page.cursor && retiredWithFocus.current && document.activeElement === document.body) {
+      region.current?.focus({ preventScroll: true });
+    }
+    retiredWithFocus.current = false;
+  }, [page.cursor, region]);
   if (!page.cursor) return null;
   return <div className="feed-page-control">
-    <button type="button" className="button secondary" aria-disabled={page.loading || undefined}
+    <button ref={rememberFocus} type="button" className="button secondary" aria-disabled={page.loading || undefined}
       aria-describedby={page.moreError ? errorId : undefined} onClick={() => { if (!page.loading) page.more(); }}>
       {page.loading ? '正在加载…' : page.moreError ? retryLabel : label}
     </button>
@@ -56,6 +69,7 @@ function FeedResultDrawer({ id, page, execute, revision, error, active, overlay,
   const missing = useRef(new Set<string>());
   const heading = useRef<HTMLHeadingElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
+  const resultsList = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const dialog = drawer.current!;
     const focused = document.activeElement;
@@ -94,10 +108,10 @@ function FeedResultDrawer({ id, page, execute, revision, error, active, overlay,
     onKeyDown={event => { if (!overlay && event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); } }}>
     <header><h2 id={`${id}-heading`} ref={heading} tabIndex={-1}>执行结果</h2><button type="button" className="icon-button" aria-label="关闭执行结果" onClick={onClose}><Icon name="close" size={18} /></button></header>
     {error && <p className="inline-error" role="alert">{error}<button className="text-button" onClick={onRetry}>重试读取列表</button></p>}
-    <nav className="feed-result-list scroll-edge" aria-label="已保存成果" tabIndex={0} onScroll={updateScrollEdge}>
+    <nav ref={resultsList} className="feed-result-list scroll-edge" aria-label="已保存成果" tabIndex={0} onScroll={updateScrollEdge}>
       {!error && !results.length && !selected && !page.loaded && <ReadingPlaceholder label="正在读取结果…" list />}
       {results.filter(result => !missing.current.has(result.entryId)).map(result => <button type="button" key={result.discoveryId} data-result-id={result.entryId} aria-pressed={selected?.discoveryId === result.discoveryId} onClick={() => select(result)}><span title={result.title}>{result.title}</span><time dateTime={result.collectedAt}>{feedTime(result.collectedAt)}</time></button>)}
-      <FeedPageControl page={page} label="加载更多结果" retryLabel="重试加载更多结果" />
+      <FeedPageControl page={page} region={resultsList} label="加载更多结果" retryLabel="重试加载更多结果" />
     </nav>
     {!error && !results.length && !selected && page.loaded && <p className="muted" role="status">暂无已保存的执行结果</p>}
     <div className="feed-result-drawer-content" aria-label="结果正文" tabIndex={0}>
@@ -282,9 +296,10 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     {(c.notion || notionOpen) && <FeedNotion open={notionOpen} collection={c} execute={execute} revision={JSON.stringify(c.notion)} login={detail.notionLogin} disabled={blocked || notionBusy} executing={notionBusy} cache={notionDirectory} onSaved={refreshed} onClose={() => { setNotionOpen(false); requestAnimationFrame(() => notionTrigger.current?.focus({ preventScroll: true })); }} />}
     <div className="feed-collection-body" ref={collectionBody}>
     <section className="feed-conversation" aria-label="与 Codex 对话">
-      <div className="feed-conversation-history" ref={viewport} onScroll={event => { const e = event.currentTarget; following.current = e.scrollHeight - e.scrollTop - e.clientHeight < 48; }}>
+      <div className="feed-conversation-history" ref={viewport} role="region" aria-label="对话记录" tabIndex={-1}
+        onScroll={event => { const e = event.currentTarget; following.current = e.scrollHeight - e.scrollTop - e.clientHeight < 48; }}>
       <div className="feed-transcript">
-    <FeedPageControl page={history} label="加载更早对话" retryLabel="重试加载更早对话" />
+    <FeedPageControl page={history} region={viewport} label="加载更早对话" retryLabel="重试加载更早对话" />
     {detail.activeRun && <p role="status">{feedRunLabel(detail.activeRun)}</p>}
     {queued.some(run => run.status === 'waiting_account') && <p role="status">正在重新连接 Codex；已排队输入会保留。</p>}
     {detail.runtime?.error && <p className="inline-error" role="status">{detail.runtime.error}</p>}

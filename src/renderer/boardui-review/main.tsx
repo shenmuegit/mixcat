@@ -6,6 +6,7 @@ import '../ImageAttachmentPreview.css';
 import './review.css';
 import '../AccountAccessCard.css';
 import '../NodeAvatar.css';
+import '../CopyNoticeStack.css';
 import { reviewEntryAtHash, reviewHref, searchReviewCatalog, type ReviewEntry } from './catalog';
 import { usageCases } from './cases/UsageCases';
 import { settingsCases } from './cases/SettingsCases';
@@ -29,6 +30,12 @@ import { nodeIdentityCase } from './cases/NodeIdentityCase';
 import { conversationTemplateCases } from './cases/ConversationTemplateCases';
 import { issueBoardCases } from './cases/IssueBoardCases';
 import { projectAndImageTemplateCases } from './cases/ProjectAndImageTemplateCases';
+import { copyFeedbackCase } from './cases/CopyFeedbackCase';
+import { colorPickerCase } from './cases/ColorPickerCase';
+import { otpInputCase } from './cases/OtpInputCase';
+import { operationsTemplateCases } from './cases/OperationsTemplateCases';
+import { nodeRosterCases } from './cases/NodeRosterCases';
+import { nodeProfileCases } from './cases/NodeProfileCases';
 import type { ReviewTheme } from './types';
 
 declare const REVIEW_ENTRIES: readonly ReviewEntry[];
@@ -37,7 +44,8 @@ const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, ..
   ...dateCases, ...numberTimeCases, meetingSchedulerCase, activityCalendarCase,
   ...metricCardCases, ...metricTrendCases, ...metricMatrixCases, ...radarQuotaCases, ...flowMetricCases, ...activityMetricCases,
   accountAccessCase, nodeIdentityCase, ...conversationTemplateCases, ...issueBoardCases, ...projectAndImageTemplateCases,
-  runtimeReplayCase, attachmentGalleryCase, dataGridCase]
+  runtimeReplayCase, attachmentGalleryCase, dataGridCase, copyFeedbackCase, colorPickerCase, otpInputCase,
+  ...operationsTemplateCases, ...nodeRosterCases, ...nodeProfileCases]
   .filter(sample => REVIEW_ENTRIES.some(entry => entry.id === sample.entryId && entry.slug === sample.caseId))
   .map(sample => [sample.entryId, sample]));
 const themes = [['dark', '深色'], ['light', '浅色'], ['violet', '紫色']] as const;
