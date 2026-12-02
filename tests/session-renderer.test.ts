@@ -13,7 +13,8 @@ test('node configuration retains selected native parameters and shows independen
   assert.match(html, /value="chosen" selected=""/);
   assert.match(html, /model\/list: unavailable/);
   assert.match(html, /Writing/); assert.match(html, /Test/);
-  assert.equal((html.match(/checked=""/g) ?? []).length, 3);
+  assert.equal((html.match(/role="option" aria-selected="true"/g) ?? []).length, 2);
+  assert.match(html, /aria-label="get_project_context" checked=""/);
   const config = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
   assert.match(config, /value="Writer"/); assert.match(config, /Write freely/);
   assert.doesNotMatch(config, /配置已保存|class="config-actions"/);
