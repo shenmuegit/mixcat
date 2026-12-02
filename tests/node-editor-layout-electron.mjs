@@ -148,10 +148,13 @@ test('node creation keeps its actions visible while roles and capabilities scrol
   assert.equal(await evaluate(`document.querySelector('.node-config ${location} code').textContent`), project.root);
   assert(await evaluate("document.querySelector('.node-config').scrollWidth <= document.querySelector('.node-config').clientWidth"));
   await evaluate("document.querySelector('.node-config input[aria-label=搜索技能]').focus()");
-  const animation = () => evaluate("getComputedStyle(document.querySelector('.node-config .capability-group .capability-list')).animationDuration");
-  await poll(async () => await animation() === '0.16s');
+  const openMotion = () => evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('.node-config .capability-group .capability-list'));
+    return [style.transitionDuration, style.animationName];
+  })()`);
+  assert.deepEqual(await openMotion(), ['0.14s, 0.14s', 'none']);
   await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  assert.equal(await animation(), '0s');
+  assert.deepEqual(await openMotion(), ['0s', 'none']);
   await screenshot('node-config-narrow.png');
 
   await openNodeMenu(app, `.react-flow__node[data-id="${creates[1].node.id}"]`);

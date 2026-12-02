@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
 import type { FeedCapabilities } from '../shared/feed';
 import type { CapabilityCatalog } from '../shared/types';
 import { workflowDefaultReasoningEffort } from '../shared/reasoning';
@@ -25,8 +25,10 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
 }) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
+  const nextFocus = useRef<{ id: string; moveFocus: boolean } | null>(null);
   const resultsId = useId();
   const errorId = useId();
   const selectedIds = new Set(selected.map(idOf));
@@ -41,44 +43,74 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
   }
   const keyword = query.trim().toLowerCase();
   const matches = [...entries.values()].filter(item => `${item.name} ${item.description ?? ''} ${idOf(item)}`.toLowerCase().includes(keyword));
+  const activeIndex = expanded && activeId != null ? matches.findIndex(item => idOf(item) === activeId) : -1;
+  const activeDescendant = activeIndex < 0 ? undefined : `${resultsId}-option-${activeIndex}`;
   const status = catalog ? `可用 ${available.size} 项` : loading ? `正在读取${noun}…` : `${noun}目录暂不可用`;
   const empty = !catalog ? status : keyword ? `没有匹配的${noun}。` : `当前未发现可用${noun}。`;
 
+  useLayoutEffect(() => {
+    const request = nextFocus.current;
+    nextFocus.current = null;
+    if (!activeDescendant || (request && request.id !== activeId)) return;
+    const focused = document.activeElement;
+    if (!request && focused !== search.current && !results.current?.contains(focused)) return;
+    const option = document.getElementById(activeDescendant);
+    if (!option || !results.current?.contains(option)) return;
+    option.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (request?.moveFocus) option.focus({ preventScroll: true });
+  }, [activeDescendant, activeId, selected.length]);
+
   function unavailable(id: string) { return !loading && !available.has(id); }
   function focusSearch() { search.current?.focus({ preventScroll: true }); }
+  function closeResults() { setExpanded(false); setActiveId(null); }
+  function escapeResults(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !expanded || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusSearch();
+    closeResults();
+  }
   function remove(id: string) { onChange(selected.filter(item => idOf(item) !== id)); }
-  function updateSelection(item: T, checked: boolean) {
-    if (checked) onChange([...selected, item]);
-    else remove(idOf(item));
+  function toggleSelection(item: T) {
+    const id = idOf(item);
+    if (!selectedIds.has(id)) onChange([...selected, item]);
+    else {
+      if (!available.has(id)) focusSearch();
+      remove(id);
+    }
   }
   function navigateResults(event: KeyboardEvent) {
     if (event.nativeEvent.isComposing) return;
     const fromSearch = event.target === search.current;
-    if (event.key === 'Escape' && expanded) {
+    const fromOption = event.target instanceof HTMLElement && event.target.getAttribute('role') === 'option';
+    if (event.key === 'Escape' && fromSearch) { escapeResults(event); return; }
+    if ((event.key === 'Enter' && (fromSearch || fromOption)) || (event.key === ' ' && fromOption)) {
       event.preventDefault();
-      event.stopPropagation();
-      focusSearch();
-      setExpanded(false);
-      return;
-    }
-    if (fromSearch && event.key === 'Enter') {
-      event.preventDefault();
-      setExpanded(true);
+      if (activeIndex >= 0) toggleSelection(matches[activeIndex]);
+      else setExpanded(true);
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const choices = Array.from(results.current?.querySelectorAll<HTMLInputElement>('input[type=checkbox]') ?? []);
-    const index = choices.findIndex(input => input === event.target);
-    const next = event.key === 'ArrowDown' ? choices[index + 1] : choices[index < 0 ? choices.length - 1 : index - 1];
-    if (!expanded) {
-      setExpanded(true);
-      requestAnimationFrame(() => next?.focus());
-    } else if (next) next.focus();
-    else if (index === 0 && event.key === 'ArrowUp') focusSearch();
+    const index = fromSearch || fromOption ? activeIndex : -1;
+    const next = event.key === 'ArrowDown' ? index + 1 : index < 0 ? matches.length - 1 : index - 1;
+    setExpanded(true);
+    if (matches[next]) {
+      const id = idOf(matches[next]);
+      nextFocus.current = { id, moveFocus: !fromSearch };
+      setActiveId(id);
+    } else if (fromOption && index === 0 && event.key === 'ArrowUp') {
+      focusSearch();
+      setActiveId(null);
+    }
   }
 
-  return <fieldset className="tools-field capability-group">
+  return <fieldset className="tools-field capability-group"
+    onKeyDown={event => { if (event.target !== search.current) escapeResults(event); }}
+    onBlur={event => {
+      const next = event.relatedTarget;
+      if (next !== search.current && !results.current?.contains(next)) setActiveId(null);
+    }}>
     <legend>{title} <span className="field-note">已选 {selected.length}</span></legend>
     <div className="capability-summary">
       <span role="status">{status}</span>
@@ -90,10 +122,11 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
     </div>
     {catalogError && <p id={errorId} className="capability-refresh-error" role="alert">读取能力失败：{catalogError}</p>}
     <SearchField className="capability-search-box" inputRef={search} label={`搜索${noun}`} clearLabel={`清除${noun}搜索`}
-      value={query} onChange={value => { setQuery(value); setExpanded(true); }} controls={resultsId}
+      value={query} onChange={value => { setQuery(value); setActiveId(null); setExpanded(true); }} controls={resultsId}
+      combobox={{ expanded, activeDescendant }}
       onFocus={() => setExpanded(true)} onKeyDown={navigateResults} placeholder="搜索名称、说明或来源">
       <button type="button" className="capability-disclosure" aria-label={`${expanded ? '收起' : '展开'}${noun}结果`} aria-expanded={expanded} aria-controls={resultsId}
-        onKeyDown={navigateResults} onClick={() => setExpanded(current => !current)}><Icon name="chevronDown" size={16} strokeWidth={2} /></button>
+        onKeyDown={navigateResults} onClick={() => { if (expanded) closeResults(); else setExpanded(true); }}><Icon name="chevronDown" size={16} strokeWidth={2} /></button>
     </SearchField>
     {selected.length > 0 && <div className="capability-chips" role="group" aria-label={`已选${noun}`}>
       {selected.map(item => {
@@ -107,24 +140,23 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
         </RemovableTag>;
       })}
     </div>}
-    <div ref={results} id={resultsId} className="capability-list" role="group" aria-label={`${noun}搜索结果`} hidden={!expanded} inert={!expanded} onKeyDown={navigateResults}>
-      {matches.map(item => {
-        const id = idOf(item);
-        const checked = selectedIds.has(id);
-        return <label key={id} className="tool-choice">
-          <input type="checkbox" checked={checked} onChange={event => updateSelection(item, event.target.checked)} onKeyDown={event => {
-            if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            updateSelection(item, !checked);
-          }} />
-          <span className="capability-choice-copy">
-            <strong>{item.name}</strong>
-            <span className="capability-source" title={id}>{id}</span>
-            {item.description && <small>{item.description}</small>}
-            {unavailable(id) && <small className="capability-unavailable">目录暂不可用 · 已保留</small>}
-          </span>
-        </label>;
-      })}
+    <div ref={results} className="capability-list" hidden={!expanded} inert={!expanded}>
+      <div id={resultsId} role="listbox" aria-label={`${noun}搜索结果`} aria-multiselectable="true" onKeyDown={navigateResults}>
+        {matches.map((item, index) => {
+          const id = idOf(item);
+          return <button type="button" key={id} id={`${resultsId}-option-${index}`} className="tool-choice" role="option"
+            aria-selected={selectedIds.has(id)} data-active={index === activeIndex || undefined} tabIndex={-1}
+            onFocus={() => setActiveId(id)} onMouseDown={event => { if (event.button === 0) event.preventDefault(); }}
+            onClick={() => { focusSearch(); setActiveId(id); toggleSelection(item); }}>
+            <span className="capability-mark" aria-hidden="true" />
+            <span className="capability-choice-copy">
+              <span className="capability-choice-heading"><strong>{item.name}</strong><span className="capability-source" title={id}>{id}</span></span>
+              {item.description && <small>{item.description}</small>}
+              {unavailable(id) && <small className="capability-unavailable">目录暂不可用 · 已保留</small>}
+            </span>
+          </button>;
+        })}
+      </div>
       {!matches.length && <p className="capability-empty" role="status">{empty}</p>}
     </div>
   </fieldset>;
