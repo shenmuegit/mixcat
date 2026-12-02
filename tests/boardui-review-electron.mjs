@@ -300,9 +300,30 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   await poll(() => evaluate(`!!document.querySelector('[data-cell-address=B221]') && !document.querySelector(${JSON.stringify(b3)})`));
   await evaluate(`document.querySelector(${JSON.stringify(grid)}).scrollTop = 0`);
   await poll(async () => await qty() === '27');
+  const a1 = '[data-cell-address="A1"]';
+  const pasteGrid = text => evaluate(`(() => {
+    const transfer = new DataTransfer();
+    transfer.setData('text/plain', ${JSON.stringify(text)});
+    document.querySelector(${JSON.stringify(grid)}).dispatchEvent(new ClipboardEvent('paste', {
+      clipboardData: transfer, bubbles: true, cancelable: true
+    }));
+  })()`);
+  await click(a1);
+  await pasteGrid('粘贴原型\t31\t含 "引号", 逗号\r\n粘贴规范\t7\t复核\r\n');
+  await poll(async () => await qty() === '31' && (await stats()).includes('A1:C2'));
+  assert.match(await stats(), /合计\D*38/);
   await click(buttons, '导出样例');
-  assert.match(await evaluate("document.querySelector('[aria-label=\"CSV 内容\"]').value"), /名称,数量,备注/);
+  const csv = await evaluate("document.querySelector('[aria-label=\"CSV 内容\"]').value");
+  assert.match(csv, /名称,数量,备注/);
+  assert.match(csv, /粘贴原型,31,"含 ""引号"", 逗号"/);
   await click('main button[aria-label="关闭 CSV 预览"]');
+  await click(buttons, '撤销');
+  await poll(async () => await qty() === '27');
+  await click(a1);
+  await pasteGrid('未应用\t99\n未应用\t-1');
+  assert.match(await evaluate("document.querySelector('[data-cell-address=B2] [role=alert]')?.textContent"), /0 至 999,999/);
+  assert.equal(await qty(), '27');
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(a1)}).textContent.trim()`), '交互原型');
 
   await go('#/089/important-alerts-card');
   const reminders = 'main [role=list][aria-label="当前重要提醒"], main ul[aria-label="当前重要提醒"]';

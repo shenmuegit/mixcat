@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Icon } from '../Icon';
 import '../theme.css';
+import '../ImageAttachmentPreview.css';
 import './review.css';
 import { reviewEntryAtHash, reviewHref, searchReviewCatalog, type ReviewEntry } from './catalog';
 import { usageCases } from './cases/UsageCases';

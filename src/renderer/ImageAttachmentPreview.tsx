@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
-import './ImageAttachmentPreview.css';
 
 export interface ImagePreviewItem { id: string; label: string }
 type ImageLoader = (id: string) => Promise<string>;
@@ -52,7 +51,8 @@ export function ImageAttachmentPreview({ images, initialId, loadImage, onClose, 
   function move(offset: -1 | 1) {
     const target = index + offset;
     if (target < 0 || target >= images.length) return;
-    if ((target === 0 && document.activeElement === previous.current) ||
+    if (stage.current?.contains(document.activeElement) ||
+        (target === 0 && document.activeElement === previous.current) ||
         (target === images.length - 1 && document.activeElement === next.current)) {
       stage.current?.focus({ preventScroll: true });
     }

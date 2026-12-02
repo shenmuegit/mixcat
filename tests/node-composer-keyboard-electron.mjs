@@ -11,6 +11,7 @@ const png = 'iVBORw0KGgoAAAANSUhEUgAAAKAAAABkCAIAAACO1KzYAAAA/UlEQVR42u3dMQ2AMBB
 await build({ stdin: { contents: `
 import React,{useState}from'react';import{createRoot}from'react-dom/client';import{Workbench}from'./src/renderer/Workbench.tsx';import{ReferenceEditor}from'./src/renderer/ReferenceEditor.tsx';import{EditorView}from'@codemirror/view';import '@xyflow/react/dist/style.css';import './src/renderer/styles.css';import './src/renderer/theme.css';import './src/renderer/WorkbenchChrome.css';import './src/renderer/SessionPane.css';import './src/renderer/WorkspaceNavigation.css';
 import './src/renderer/ProjectSetup.css';
+import './src/renderer/ImageAttachmentPreview.css';
 const node=(id,x)=>({id,name:'节点 '+id.toUpperCase(),instructions:'键盘消息',tools:[],resultSchema:{},position:{x,y:100},revision:1,threadId:null,status:'idle'});
 const initial={project:{id:'p',name:'消息快捷键',root:${JSON.stringify(fixture)},goal:'Composer keyboard',mode:'codex',status:'idle',updatedAt:''},nodes:[node('a',30),node('b',300)],tasks:[],handoffs:[],activities:[],reviewPolicy:{revision:0,checkpoints:[]},humanReviews:[],requests:[],messages:[],conversation:[]};
 const commands=[];let sendMode='success',searchMode='ready',pendingSend,pendingSearch;
@@ -446,6 +447,12 @@ try {
   await poll(() => evaluate("document.querySelector('dialog[open] [role=alert]')?.textContent.includes('已经移除')"));
   assert.equal(await evaluate("document.querySelector('dialog[open] .image-preview-count').textContent"), '3 / 7');
   await screenshot('attachment-gallery-unavailable.png');
+  await evaluate(`[...document.querySelectorAll('dialog[open] button')].find(button=>button.textContent==='重新选择').focus()`);
+  await keyPress('ArrowRight', 39);
+  await poll(() => evaluate("document.querySelector('dialog[open] img')?.src.endsWith('#media-3')"));
+  assert(await evaluate("document.activeElement.matches('.image-preview-stage')"));
+  await keyPress('ArrowLeft', 37);
+  await poll(() => evaluate("document.querySelector('dialog[open] [role=alert]')?.textContent.includes('已经移除')"));
   await evaluate("window.fixture.fileMode('media-replacement')");
   await click('dialog[open] button', '重新选择');
   await poll(() => evaluate("!!document.querySelector('[data-attachment-id=media-replacement]')"));

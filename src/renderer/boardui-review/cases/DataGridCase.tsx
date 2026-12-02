@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useReducer, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useMemo, useReducer, useRef, useState, type ClipboardEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import type { ReviewCase } from '../types';
 import './data-grid-case.css';
 
@@ -17,9 +17,11 @@ type Row = { name: string; quantity: number; note: string };
 type Cell = { row: number; column: number };
 type Selection = { anchor: Cell; active: Cell };
 type Draft = { cell: Cell; text: string; invalid: boolean };
-type Change = { cell: Cell; before: string | number; after: string | number };
-type History = { rows: Row[]; changes: Change[]; cursor: number };
-type HistoryAction = { type: 'edit'; cell: Cell; value: string | number } | { type: 'undo' | 'redo' };
+type CellValue = string | number;
+type Edit = { cell: Cell; value: CellValue };
+type Change = { cell: Cell; before: CellValue; after: CellValue };
+type History = { rows: Row[]; steps: Change[][]; cursor: number };
+type HistoryAction = { type: 'edit'; edits: Edit[] } | { type: 'undo' | 'redo' };
 
 const firstCell: Cell = { row: 0, column: 0 };
 const sampleRows: readonly Row[] = [
@@ -44,28 +46,64 @@ function address(cell: Cell): string {
   return `${columns[cell.column].letter}${cell.row + 1}`;
 }
 
-function replaceCell(rows: Row[], cell: Cell, value: string | number): Row[] {
-  return rows.with(cell.row, { ...rows[cell.row], [columns[cell.column].key]: value });
+function applyChanges(rows: Row[], changes: Change[], version: 'before' | 'after'): Row[] {
+  const updated = rows.slice();
+  for (const change of changes) {
+    const { row, column } = change.cell;
+    updated[row] = { ...updated[row], [columns[column].key]: change[version] };
+  }
+  return updated;
 }
 
 function applyHistory(history: History, action: HistoryAction): History {
   if (action.type === 'edit') {
-    const before = history.rows[action.cell.row][columns[action.cell.column].key];
-    if (before === action.value) return history;
+    const changes = action.edits.flatMap(({ cell, value }) => {
+      const before = history.rows[cell.row][columns[cell.column].key];
+      return before === value ? [] : [{ cell, before, after: value }];
+    });
+    if (changes.length === 0) return history;
     return {
-      rows: replaceCell(history.rows, action.cell, action.value),
-      changes: [...history.changes.slice(0, history.cursor), { cell: action.cell, before, after: action.value }],
+      rows: applyChanges(history.rows, changes, 'after'),
+      steps: [...history.steps.slice(0, history.cursor), changes],
       cursor: history.cursor + 1,
     };
   }
   const undo = action.type === 'undo';
-  const change = history.changes[undo ? history.cursor - 1 : history.cursor];
-  if (!change) return history;
+  const changes = history.steps[undo ? history.cursor - 1 : history.cursor];
+  if (!changes) return history;
   return {
     ...history,
-    rows: replaceCell(history.rows, change.cell, undo ? change.before : change.after),
+    rows: applyChanges(history.rows, changes, undo ? 'before' : 'after'),
     cursor: history.cursor + (undo ? -1 : 1),
   };
+}
+
+function cellInput(cell: Cell, text: string): CellValue | undefined {
+  if (columns[cell.column].key !== 'quantity') return text;
+  const trimmed = text.trim();
+  const value = Number(trimmed);
+  return /^\d+$/u.test(trimmed) && value <= MAX_QUANTITY ? value : undefined;
+}
+
+function parsePaste(text: string, start: Cell, rowCount: number): { edits: Edit[]; end: Cell } | { invalid: Cell } {
+  const availableRows = rowCount - start.row;
+  const availableColumns = columns.length - start.column;
+  const lines = text.split(/\r\n|\r|\n/u, availableRows + 1);
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  const edits: Edit[] = [];
+  const pastedRows = Math.min(lines.length, availableRows);
+  let lastColumn = start.column;
+  for (let row = 0; row < pastedRows; row++) {
+    const fields = lines[row].split('\t', availableColumns);
+    for (let column = 0; column < fields.length; column++) {
+      const cell = { row: start.row + row, column: start.column + column };
+      const value = cellInput(cell, fields[column]);
+      if (value === undefined) return { invalid: cell };
+      edits.push({ cell, value });
+    }
+    lastColumn = Math.max(lastColumn, start.column + fields.length - 1);
+  }
+  return { edits, end: { row: start.row + pastedRows - 1, column: lastColumn } };
 }
 
 function selectedRange({ anchor, active }: Selection) {
@@ -99,9 +137,10 @@ const arrowOffsets: Partial<Record<string, readonly [row: number, column: number
 };
 
 function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
-  const [history, dispatch] = useReducer(applyHistory, { rows: initialRows, changes: [], cursor: 0 });
+  const [history, dispatch] = useReducer(applyHistory, { rows: initialRows, steps: [], cursor: 0 });
   const [selection, setSelection] = useState<Selection>({ anchor: firstCell, active: firstCell });
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [pasteErrorCell, setPasteErrorCell] = useState<string | null>(null);
   const [rendered, setRendered] = useState({ start: 0, end: 14 });
   const [showCsv, setShowCsv] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
@@ -155,6 +194,7 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
   }
 
   function selectCell(cell: Cell, extend: boolean) {
+    setPasteErrorCell(null);
     setSelection(previous => {
       const anchor = extend ? previous.anchor : cell;
       if (previous.anchor === anchor && previous.active.row === cell.row && previous.active.column === cell.column) {
@@ -202,8 +242,14 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
       return;
     }
     const { active } = selection;
+    if (key === 'escape' && pasteErrorCell) {
+      event.preventDefault();
+      setPasteErrorCell(null);
+      return;
+    }
     if (key === 'enter') {
       event.preventDefault();
+      setPasteErrorCell(null);
       revealCell(active);
       setDraft({ cell: active, text: String(history.rows[active.row][columns[active.column].key]), invalid: false });
       return;
@@ -223,19 +269,32 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
     if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
     event.preventDefault();
     if (event.key === 'Enter') {
-      let value: string | number = edit.text;
-      if (columns[edit.cell.column].key === 'quantity') {
-        value = Number(edit.text.trim());
-        if (!/^\d+$/u.test(edit.text.trim()) || value > MAX_QUANTITY) {
-          revealCell(edit.cell, 206);
-          setDraft({ ...edit, invalid: true });
-          return;
-        }
+      const value = cellInput(edit.cell, edit.text);
+      if (value === undefined) {
+        revealCell(edit.cell, 206);
+        setDraft({ ...edit, invalid: true });
+        return;
       }
-      dispatch({ type: 'edit', cell: edit.cell, value });
+      dispatch({ type: 'edit', edits: [{ cell: edit.cell, value }] });
     }
     setDraft(null);
     viewport.current?.focus({ preventScroll: true });
+  }
+
+  function handleGridPaste(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || draft || !event.clipboardData.types.includes('text/plain')) return;
+    event.preventDefault();
+    const { active } = selection;
+    const paste = parsePaste(event.clipboardData.getData('text/plain'), active, history.rows.length);
+    if ('invalid' in paste) {
+      setPasteErrorCell(address(paste.invalid));
+      revealCell(paste.invalid, 206);
+      return;
+    }
+    setPasteErrorCell(null);
+    dispatch({ type: 'edit', edits: paste.edits });
+    setSelection({ anchor: paste.end, active });
+    revealCell(active);
   }
 
   function closeCsv() {
@@ -263,7 +322,7 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
           <span className="boardui-data-grid__row-count">{integerFormat.format(history.rows.length)} 行</span>
           <div className="boardui-data-grid__actions" role="group" aria-label="网格操作">
             <button type="button" aria-keyshortcuts="Control+Z" disabled={history.cursor === 0} onClick={() => dispatch({ type: 'undo' })}>撤销</button>
-            <button type="button" aria-keyshortcuts="Control+Y Control+Shift+Z" disabled={history.cursor === history.changes.length} onClick={() => dispatch({ type: 'redo' })}>重做</button>
+            <button type="button" aria-keyshortcuts="Control+Y Control+Shift+Z" disabled={history.cursor === history.steps.length} onClick={() => dispatch({ type: 'redo' })}>重做</button>
             <button type="button" ref={exportButton} aria-expanded={showCsv} aria-controls={previewId}
               onClick={() => showCsv ? closeCsv() : setShowCsv(true)}>导出样例</button>
           </div>
@@ -272,7 +331,7 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
           role="grid" aria-label="批量编辑网格" aria-describedby={hintId} aria-multiselectable="true"
           aria-rowcount={history.rows.length + 1} aria-colcount={columns.length + 1}
           aria-activedescendant={draft ? undefined : `${id}-${activeAddress}`} tabIndex={0}
-          onScroll={event => syncVisibleRows(event.currentTarget)} onKeyDown={handleGridKey}
+          onScroll={event => syncVisibleRows(event.currentTarget)} onKeyDown={handleGridKey} onPaste={handleGridPaste}
           onPointerMove={continueDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
         >
           <div className="boardui-data-grid__row boardui-data-grid__header" role="row" aria-rowindex={1} style={{ blockSize: ROW_HEIGHT }}>
@@ -292,22 +351,22 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
                   const label = address(cell);
                   const active = activeAddress === label;
                   const edit = active ? draft : null;
+                  const invalid = edit?.invalid || pasteErrorCell === label;
                   const selected = row >= firstRow && row <= lastRow && index >= firstColumn && index <= lastColumn;
                   return (
                     <div className="boardui-data-grid__cell" key={column.key} id={`${id}-${label}`}
                       role="gridcell" aria-colindex={index + 2} aria-selected={selected}
+                      aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
                       data-cell-address={label} data-active={active} data-numeric={column.key === 'quantity'}
-                      data-invalid={edit?.invalid || undefined} onPointerDown={event => startDrag(event, cell)}>
+                      data-invalid={invalid || undefined} onPointerDown={event => startDrag(event, cell)}>
                       {edit ? (
-                        <>
-                          <input ref={focusEditor} type="text" aria-label={`编辑 ${label} ${column.label}`}
-                            inputMode={column.key === 'quantity' ? 'numeric' : undefined}
-                            aria-invalid={edit.invalid || undefined} aria-describedby={edit.invalid ? errorId : undefined}
-                            value={edit.text} onChange={event => setDraft({ ...edit, text: event.target.value, invalid: false })}
-                            onKeyDown={event => handleEditorKey(event, edit)} onBlur={() => setDraft(null)} />
-                          {edit.invalid && <span id={errorId} className="boardui-data-grid__error" role="alert">{QUANTITY_ERROR}</span>}
-                        </>
+                        <input ref={focusEditor} type="text" aria-label={`编辑 ${label} ${column.label}`}
+                          inputMode={column.key === 'quantity' ? 'numeric' : undefined}
+                          aria-invalid={edit.invalid || undefined} aria-describedby={edit.invalid ? errorId : undefined}
+                          value={edit.text} onChange={event => setDraft({ ...edit, text: event.target.value, invalid: false })}
+                          onKeyDown={event => handleEditorKey(event, edit)} onBlur={() => setDraft(null)} />
                       ) : <span className="boardui-data-grid__value">{history.rows[row][column.key]}</span>}
+                      {invalid && <span id={errorId} className="boardui-data-grid__error" role="alert">{QUANTITY_ERROR}</span>}
                     </div>
                   );
                 })}
@@ -322,7 +381,7 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
           <span>平均 <b>{hasQuantity ? averageFormat.format(sum / (lastRow - firstRow + 1)) : '—'}</b></span>
         </output>
       </div>
-      <p id={hintId} className="boardui-data-grid__hint">拖动或 Shift + 方向键扩选，Enter 编辑或提交，Esc 取消。</p>
+      <p id={hintId} className="boardui-data-grid__hint">拖动或 Shift + 方向键扩选，Enter 编辑或提交，Esc 取消。可从当前单元格粘贴表格文本。</p>
       <section className="boardui-data-grid__csv" id={previewId} aria-labelledby={`${previewId}-title`} hidden={!showCsv}>
         <div className="boardui-data-grid__toolbar">
           <h3 id={`${previewId}-title`}>CSV 预览</h3>
