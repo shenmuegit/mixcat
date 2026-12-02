@@ -1,0 +1,343 @@
+import { useEffect, useId, useMemo, useReducer, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import type { ReviewCase } from '../types';
+import './data-grid-case.css';
+
+const ROW_HEIGHT = 36;
+const ROW_NUMBER_WIDTH = 40;
+const OVERSCAN = 4;
+const MAX_QUANTITY = 999_999;
+const QUANTITY_ERROR = '请输入 0 至 999,999 的整数。';
+const columns = [
+  { key: 'name', letter: 'A', label: '名称' },
+  { key: 'quantity', letter: 'B', label: '数量' },
+  { key: 'note', letter: 'C', label: '备注' },
+] as const;
+
+type Row = { name: string; quantity: number; note: string };
+type Cell = { row: number; column: number };
+type Selection = { anchor: Cell; active: Cell };
+type Draft = { cell: Cell; text: string; invalid: boolean };
+type Change = { cell: Cell; before: string | number; after: string | number };
+type History = { rows: Row[]; changes: Change[]; cursor: number };
+type HistoryAction = { type: 'edit'; cell: Cell; value: string | number } | { type: 'undo' | 'redo' };
+
+const firstCell: Cell = { row: 0, column: 0 };
+const sampleRows: readonly Row[] = [
+  { name: '交互原型', quantity: 12, note: '第一批' },
+  { name: '视觉规范', quantity: 8, note: '待复核' },
+  { name: '验收截图', quantity: 20, note: '桌面端, 移动端' },
+  { name: '回归清单', quantity: 6, note: '已标记“必测”' },
+  { name: '评审记录', quantity: 15, note: '含 "待核对" 标记' },
+  { name: '流程说明', quantity: 4, note: '补齐入口说明' },
+  { name: '素材索引', quantity: 0, note: '待整理' },
+  { name: '交付目录', quantity: 10, note: '已归档' },
+];
+const initialRows: Row[] = Array.from({ length: 1000 }, (_, row) => sampleRows[row] ?? {
+  name: `交付材料 ${String(row + 1).padStart(4, '0')}`,
+  quantity: (row * 7) % 53,
+  note: ['待复核', '已核对', '更新备注', '已归档'][row % 4],
+});
+const integerFormat = new Intl.NumberFormat('zh-CN');
+const averageFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+
+function address(cell: Cell): string {
+  return `${columns[cell.column].letter}${cell.row + 1}`;
+}
+
+function replaceCell(rows: Row[], cell: Cell, value: string | number): Row[] {
+  return rows.with(cell.row, { ...rows[cell.row], [columns[cell.column].key]: value });
+}
+
+function applyHistory(history: History, action: HistoryAction): History {
+  if (action.type === 'edit') {
+    const before = history.rows[action.cell.row][columns[action.cell.column].key];
+    if (before === action.value) return history;
+    return {
+      rows: replaceCell(history.rows, action.cell, action.value),
+      changes: [...history.changes.slice(0, history.cursor), { cell: action.cell, before, after: action.value }],
+      cursor: history.cursor + 1,
+    };
+  }
+  const undo = action.type === 'undo';
+  const change = history.changes[undo ? history.cursor - 1 : history.cursor];
+  if (!change) return history;
+  return {
+    ...history,
+    rows: replaceCell(history.rows, change.cell, undo ? change.before : change.after),
+    cursor: history.cursor + (undo ? -1 : 1),
+  };
+}
+
+function selectedRange({ anchor, active }: Selection) {
+  return {
+    firstRow: Math.min(anchor.row, active.row),
+    lastRow: Math.max(anchor.row, active.row),
+    firstColumn: Math.min(anchor.column, active.column),
+    lastColumn: Math.max(anchor.column, active.column),
+  };
+}
+
+function csvField(value: string | number): string {
+  const text = String(value);
+  return /[",\r\n]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function csvContents(rows: Row[]): string {
+  return [
+    columns.map(column => column.label).join(','),
+    ...rows.map(row => columns.map(column => csvField(row[column.key])).join(',')),
+  ].join('\n');
+}
+
+function focusEditor(input: HTMLInputElement | null) {
+  input?.focus({ preventScroll: true });
+  input?.select();
+}
+
+const arrowOffsets: Partial<Record<string, readonly [row: number, column: number]>> = {
+  ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1],
+};
+
+function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
+  const [history, dispatch] = useReducer(applyHistory, { rows: initialRows, changes: [], cursor: 0 });
+  const [selection, setSelection] = useState<Selection>({ anchor: firstCell, active: firstCell });
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [rendered, setRendered] = useState({ start: 0, end: 14 });
+  const [showCsv, setShowCsv] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const exportButton = useRef<HTMLButtonElement>(null);
+  const csvPreview = useRef<HTMLTextAreaElement>(null);
+  const drag = useRef<number | null>(null);
+  const id = useId();
+  const activeAddress = address(selection.active);
+  const hintId = `${id}-shortcuts`;
+  const errorId = `${id}-quantity-error`;
+  const previewId = `${id}-csv`;
+  const csv = useMemo(() => showCsv ? csvContents(history.rows) : '', [history.rows, showCsv]);
+
+  function syncVisibleRows(element: HTMLDivElement) {
+    const bodyBottom = element.scrollTop + element.clientHeight - ROW_HEIGHT;
+    const start = Math.max(0, Math.floor(element.scrollTop / ROW_HEIGHT) - OVERSCAN);
+    const end = Math.min(initialRows.length, Math.ceil(bodyBottom / ROW_HEIGHT) + OVERSCAN);
+    setRendered(current => current.start === start && current.end === end ? current : { start, end });
+  }
+
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const resize = new ResizeObserver(() => syncVisibleRows(element));
+    resize.observe(element);
+    syncVisibleRows(element);
+    return () => resize.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (showCsv) csvPreview.current?.focus();
+  }, [showCsv]);
+
+  function revealCell(cell: Cell, extraInlineSize = 0) {
+    const element = viewport.current;
+    if (!element) return;
+    const rowTop = cell.row * ROW_HEIGHT;
+    if (rowTop < element.scrollTop) element.scrollTop = rowTop;
+    const rowBottom = rowTop + 2 * ROW_HEIGHT;
+    if (rowBottom > element.scrollTop + element.clientHeight) element.scrollTop = rowBottom - element.clientHeight;
+    syncVisibleRows(element);
+
+    const header = element.querySelector(`[role="columnheader"][aria-colindex="${cell.column + 2}"]`);
+    if (!header) return;
+    const visibleStart = element.getBoundingClientRect().left + element.clientLeft + ROW_NUMBER_WIDTH;
+    const visibleEnd = visibleStart + element.clientWidth - ROW_NUMBER_WIDTH;
+    const bounds = header.getBoundingClientRect();
+    const cellEnd = Math.min(bounds.right + extraInlineSize, bounds.left + visibleEnd - visibleStart);
+    if (bounds.left < visibleStart) element.scrollLeft += bounds.left - visibleStart;
+    else if (cellEnd > visibleEnd) element.scrollLeft += cellEnd - visibleEnd;
+  }
+
+  function selectCell(cell: Cell, extend: boolean) {
+    setSelection(previous => {
+      const anchor = extend ? previous.anchor : cell;
+      if (previous.anchor === anchor && previous.active.row === cell.row && previous.active.column === cell.column) {
+        return previous;
+      }
+      return { anchor, active: cell };
+    });
+  }
+
+  function startDrag(event: PointerEvent<HTMLDivElement>, cell: Cell) {
+    if (event.button !== 0 || event.pointerType === 'touch' || event.target instanceof HTMLInputElement) return;
+    const element = viewport.current;
+    if (!element) return;
+    event.preventDefault();
+    element.focus({ preventScroll: true });
+    element.setPointerCapture(event.pointerId);
+    drag.current = event.pointerId;
+    selectCell(cell, event.shiftKey);
+  }
+
+  function continueDrag(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current !== event.pointerId) return;
+    const element = event.currentTarget;
+    const target = element.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+    const cellAddress = target && element.contains(target)
+      ? target.closest<HTMLElement>('[data-cell-address]')?.dataset.cellAddress
+      : undefined;
+    if (!cellAddress) return;
+    selectCell({
+      row: Number(cellAddress.slice(1)) - 1,
+      column: columns.findIndex(column => column.letter === cellAddress[0]),
+    }, true);
+  }
+
+  function stopDrag(event: PointerEvent<HTMLDivElement>) {
+    if (drag.current === event.pointerId) drag.current = null;
+  }
+
+  function handleGridKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y')) {
+      event.preventDefault();
+      dispatch({ type: key === 'y' || event.shiftKey ? 'redo' : 'undo' });
+      return;
+    }
+    const { active } = selection;
+    if (key === 'enter') {
+      event.preventDefault();
+      revealCell(active);
+      setDraft({ cell: active, text: String(history.rows[active.row][columns[active.column].key]), invalid: false });
+      return;
+    }
+    const offset = arrowOffsets[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    const cell = {
+      row: Math.min(history.rows.length - 1, Math.max(0, active.row + offset[0])),
+      column: Math.min(columns.length - 1, Math.max(0, active.column + offset[1])),
+    };
+    selectCell(cell, event.shiftKey);
+    revealCell(cell);
+  }
+
+  function handleEditorKey(event: KeyboardEvent<HTMLInputElement>, edit: Draft) {
+    if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+    event.preventDefault();
+    if (event.key === 'Enter') {
+      let value: string | number = edit.text;
+      if (columns[edit.cell.column].key === 'quantity') {
+        value = Number(edit.text.trim());
+        if (!/^\d+$/u.test(edit.text.trim()) || value > MAX_QUANTITY) {
+          revealCell(edit.cell, 206);
+          setDraft({ ...edit, invalid: true });
+          return;
+        }
+      }
+      dispatch({ type: 'edit', cell: edit.cell, value });
+    }
+    setDraft(null);
+    viewport.current?.focus({ preventScroll: true });
+  }
+
+  function closeCsv() {
+    setShowCsv(false);
+    exportButton.current?.focus();
+  }
+
+  const { firstRow, lastRow, firstColumn, lastColumn } = selectedRange(selection);
+  const rangeStart = address({ row: firstRow, column: firstColumn });
+  const rangeEnd = address({ row: lastRow, column: lastColumn });
+  const count = (lastRow - firstRow + 1) * (lastColumn - firstColumn + 1);
+  const hasQuantity = firstColumn <= 1 && lastColumn >= 1;
+  const sum = hasQuantity
+    ? history.rows.slice(firstRow, lastRow + 1).reduce((total, row) => total + row.quantity, 0)
+    : 0;
+  const visibleRows = Array.from({ length: rendered.end - rendered.start }, (_, index) => rendered.start + index);
+  // Keep the element referenced by aria-activedescendant mounted when the user scrolls away.
+  if (selection.active.row < rendered.start) visibleRows.unshift(selection.active.row);
+  if (selection.active.row >= rendered.end) visibleRows.push(selection.active.row);
+
+  return (
+    <div className="boardui-data-grid" data-reduced-motion={reducedMotion}>
+      <div className="boardui-data-grid__frame">
+        <div className="boardui-data-grid__toolbar">
+          <span className="boardui-data-grid__row-count">{integerFormat.format(history.rows.length)} 行</span>
+          <div className="boardui-data-grid__actions" role="group" aria-label="网格操作">
+            <button type="button" aria-keyshortcuts="Control+Z" disabled={history.cursor === 0} onClick={() => dispatch({ type: 'undo' })}>撤销</button>
+            <button type="button" aria-keyshortcuts="Control+Y Control+Shift+Z" disabled={history.cursor === history.changes.length} onClick={() => dispatch({ type: 'redo' })}>重做</button>
+            <button type="button" ref={exportButton} aria-expanded={showCsv} aria-controls={previewId}
+              onClick={() => showCsv ? closeCsv() : setShowCsv(true)}>导出样例</button>
+          </div>
+        </div>
+        <div className="boardui-data-grid__scroll" ref={viewport}
+          role="grid" aria-label="批量编辑网格" aria-describedby={hintId} aria-multiselectable="true"
+          aria-rowcount={history.rows.length + 1} aria-colcount={columns.length + 1}
+          aria-activedescendant={draft ? undefined : `${id}-${activeAddress}`} tabIndex={0}
+          onScroll={event => syncVisibleRows(event.currentTarget)} onKeyDown={handleGridKey}
+          onPointerMove={continueDrag} onPointerUp={stopDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}
+        >
+          <div className="boardui-data-grid__row boardui-data-grid__header" role="row" aria-rowindex={1} style={{ blockSize: ROW_HEIGHT }}>
+            <div className="boardui-data-grid__row-number" role="columnheader" aria-label="行号" aria-colindex={1}>#</div>
+            {columns.map((column, index) => (
+              <div key={column.key} className="boardui-data-grid__heading" role="columnheader" aria-colindex={index + 2}
+                data-numeric={column.key === 'quantity'}>{column.label}</div>
+            ))}
+          </div>
+          <div className="boardui-data-grid__rows" role="rowgroup" style={{ blockSize: history.rows.length * ROW_HEIGHT }}>
+            {visibleRows.map(row => (
+              <div className="boardui-data-grid__row boardui-data-grid__body-row" role="row" aria-rowindex={row + 2}
+                key={row} style={{ blockSize: ROW_HEIGHT, insetBlockStart: row * ROW_HEIGHT }}>
+                <div className="boardui-data-grid__row-number" role="rowheader" aria-colindex={1}>{row + 1}</div>
+                {columns.map((column, index) => {
+                  const cell = { row, column: index };
+                  const label = address(cell);
+                  const active = activeAddress === label;
+                  const edit = active ? draft : null;
+                  const selected = row >= firstRow && row <= lastRow && index >= firstColumn && index <= lastColumn;
+                  return (
+                    <div className="boardui-data-grid__cell" key={column.key} id={`${id}-${label}`}
+                      role="gridcell" aria-colindex={index + 2} aria-selected={selected}
+                      data-cell-address={label} data-active={active} data-numeric={column.key === 'quantity'}
+                      data-invalid={edit?.invalid || undefined} onPointerDown={event => startDrag(event, cell)}>
+                      {edit ? (
+                        <>
+                          <input ref={focusEditor} type="text" aria-label={`编辑 ${label} ${column.label}`}
+                            inputMode={column.key === 'quantity' ? 'numeric' : undefined}
+                            aria-invalid={edit.invalid || undefined} aria-describedby={edit.invalid ? errorId : undefined}
+                            value={edit.text} onChange={event => setDraft({ ...edit, text: event.target.value, invalid: false })}
+                            onKeyDown={event => handleEditorKey(event, edit)} onBlur={() => setDraft(null)} />
+                          {edit.invalid && <span id={errorId} className="boardui-data-grid__error" role="alert">{QUANTITY_ERROR}</span>}
+                        </>
+                      ) : <span className="boardui-data-grid__value">{history.rows[row][column.key]}</span>}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+        <output className="boardui-data-grid__stats" role="status" aria-label="选区统计" aria-atomic="true">
+          <strong>{rangeStart === rangeEnd ? rangeStart : `${rangeStart}:${rangeEnd}`}</strong>
+          <span>计数 <b>{integerFormat.format(count)}</b></span>
+          <span>合计 <b>{hasQuantity ? integerFormat.format(sum) : '—'}</b></span>
+          <span>平均 <b>{hasQuantity ? averageFormat.format(sum / (lastRow - firstRow + 1)) : '—'}</b></span>
+        </output>
+      </div>
+      <p id={hintId} className="boardui-data-grid__hint">拖动或 Shift + 方向键扩选，Enter 编辑或提交，Esc 取消。</p>
+      <section className="boardui-data-grid__csv" id={previewId} aria-labelledby={`${previewId}-title`} hidden={!showCsv}>
+        <div className="boardui-data-grid__toolbar">
+          <h3 id={`${previewId}-title`}>CSV 预览</h3>
+          <button type="button" aria-label="关闭 CSV 预览" onClick={closeCsv}>关闭</button>
+        </div>
+        <textarea ref={csvPreview} aria-label="CSV 内容" readOnly value={csv} wrap="off" spellCheck={false}
+          onKeyDown={event => { if (event.key === 'Escape') closeCsv(); }} />
+      </section>
+    </div>
+  );
+}
+
+export const dataGridCase: ReviewCase = {
+  entryId: 84,
+  caseId: 'data-grid',
+  title: '批量编辑网格',
+  render: ({ reducedMotion }) => <DataGrid reducedMotion={reducedMotion} />,
+};

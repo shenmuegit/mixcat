@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, NativeInput, NodeView, PendingNativeRequest, ProjectSnapshot, TaskView } from '../shared/types';
 import { Dialog } from './Dialog';
@@ -17,6 +17,7 @@ import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/nat
 import { ReferenceEditor } from './ReferenceEditor';
 import { referencesIn, type WorkContext } from '../shared/project-items';
 import { attachmentPreviewMime } from '../shared/attachment-preview';
+import { ImageAttachmentPreview, type ImagePreviewItem } from './ImageAttachmentPreview';
 import { useArrivingRecords } from './ConversationProcess';
 import { SessionMessageQueue } from './SessionMessageQueue';
 import type { WorkbenchRequest } from './ProjectManagement';
@@ -47,25 +48,27 @@ function attachmentLabel(input: NativeInput) {
   return String(input.name ?? input.type);
 }
 
+async function readAttachmentMedia(projectId: string, nodeId: string, artifactId: string, thumbnail: boolean) {
+  const preview = window.mixcat.previewAttachment;
+  if (!preview) throw new Error('附件预览暂不可用。');
+  const result = await preview(projectId, nodeId, artifactId, thumbnail);
+  if (!result) throw new Error('此附件没有可用的预览。');
+  return result;
+}
+
+function attachmentPreviewError(error: unknown) {
+  return (error instanceof Error ? error.message : String(error)).replace(/^.*?Error: /, '');
+}
+
 function useAttachmentMedia(projectId: string, nodeId: string, artifactId: string | undefined, thumbnail: boolean) {
   const [media, setMedia] = useState<{ url: string; mime: string } | { error: string } | null>(null);
   useEffect(() => {
     if (!artifactId) return;
     let cancelled = false;
-    const preview = window.mixcat.previewAttachment;
-    if (!preview) {
-      setMedia({ error: '附件预览暂不可用。' });
-      return;
-    }
-    void preview(projectId, nodeId, artifactId, thumbnail).then(result => {
-      if (cancelled) return;
-      if (!result) {
-        setMedia({ error: '此附件没有可用的预览。' });
-        return;
-      }
-      setMedia(result);
+    void readAttachmentMedia(projectId, nodeId, artifactId, thumbnail).then(result => {
+      if (!cancelled) setMedia(result);
     }).catch(error => {
-      if (!cancelled) setMedia({ error: String(error instanceof Error ? error.message : error).replace(/^.*?Error: /, '') });
+      if (!cancelled) setMedia({ error: attachmentPreviewError(error) });
     });
     return () => { cancelled = true; };
   }, [projectId, nodeId, artifactId, thumbnail]);
@@ -297,9 +300,20 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }, [workRequest?.id]);
   const [retry, setRetry] = useState<TaskView | null>(null);
   const [confirmed, setConfirmed] = useState(false);
-  const [attachmentPreview, setAttachmentPreview] = useState<{ projectId: string; nodeId: string; artifactId: string; label: string; trigger: HTMLButtonElement } | null>(null);
+  const [attachmentPreview, setAttachmentPreview] = useState<{ projectId: string; nodeId: string; artifactId: string; label: string; trigger: HTMLButtonElement; images?: ImagePreviewItem[] } | null>(null);
   const activeAttachmentPreview = attachmentPreview?.projectId === project.id && attachmentPreview.nodeId === selected?.id ? attachmentPreview : null;
   useEffect(() => { setAttachmentPreview(null); }, [project.id, selected?.id]);
+  const previewNodeId = selected?.id;
+  const loadPreviewImage = useCallback(async (artifactId: string) => {
+    if (!previewNodeId) throw new Error('附件所在节点已关闭。');
+    try {
+      const result = await readAttachmentMedia(project.id, previewNodeId, artifactId, false);
+      if (!result.mime.startsWith('image/')) throw new Error('此附件没有可用的图片预览。');
+      return result.url;
+    } catch (error) {
+      throw new Error(attachmentPreviewError(error));
+    }
+  }, [project.id, previewNodeId]);
   const nativeConnected = runtime?.mode === 'codex' && runtime.connected;
   const reconciliationNodes = new Set(snapshot.tasks.filter(task => task.status === 'needs_reconciliation' && !task.steering).map(task => task.nodeId));
   const reconciliationReason = selected && reconciliationNodes.has(selected.id) ? '上次执行结果待核对，请先查看会话记录，再决定是否重试。' : undefined;
@@ -505,7 +519,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   function closeAttachmentPreview() {
     const trigger = activeAttachmentPreview?.trigger;
     setAttachmentPreview(null);
-    if (trigger) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); });
+    if (trigger) requestAnimationFrame(() => {
+      if (trigger.isConnected && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+    });
   }
   async function openResource(nodeId: string, resource: { path?: string; url?: string }) {
     const targetNode = snapshot.nodes.find(node => node.id === nodeId) ?? selected;
@@ -541,7 +557,14 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       const artifactId = item.mixcatAttachment?.artifact_id;
       const mime = attachmentPreviewMime(label) ?? undefined;
       const preview = artifactId && mime
-        ? (trigger: HTMLButtonElement) => setAttachmentPreview({ projectId: project.id, nodeId, artifactId, label, trigger })
+        ? (trigger: HTMLButtonElement) => {
+          const images = mime.startsWith('image/') ? draft.attachments.flatMap(attachment => {
+            const imageLabel = attachmentLabel(attachment);
+            const id = attachment.mixcatAttachment?.artifact_id;
+            return id && attachmentPreviewMime(imageLabel)?.startsWith('image/') ? [{ id, label: imageLabel }] : [];
+          }) : undefined;
+          setAttachmentPreview({ projectId: project.id, nodeId, artifactId, label, trigger, images });
+        }
         : undefined;
       const group = preview ? media : files;
       group.push(<AttachmentTile key={artifactId ?? index} projectId={project.id} nodeId={nodeId} item={item} label={label} mime={mime}
@@ -678,11 +701,18 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           </div>
         </form>
       </> : <div className="panel-empty"><h3>{nodeId ? '会话节点已移除' : '添加一个会话节点'}</h3><p>{nodeId ? '可从项目会话历史查看已有记录；请明确选择已有节点继续。' : '在画布空白处右键，选择模型、名称和能力。'}</p></div>}
-    {activeAttachmentPreview && <AttachmentPreviewDialog key={activeAttachmentPreview.artifactId} {...activeAttachmentPreview}
-      onClose={closeAttachmentPreview} onReselect={() => {
-        closeAttachmentPreview();
-        void attach(activeAttachmentPreview);
-      }} />}
+    {activeAttachmentPreview && (activeAttachmentPreview.images
+      ? <ImageAttachmentPreview key={activeAttachmentPreview.artifactId} images={activeAttachmentPreview.images}
+        initialId={activeAttachmentPreview.artifactId} loadImage={loadPreviewImage} onClose={closeAttachmentPreview}
+        onReselect={artifactId => {
+          closeAttachmentPreview();
+          void attach({ artifactId, trigger: activeAttachmentPreview.trigger });
+        }} />
+      : <AttachmentPreviewDialog key={activeAttachmentPreview.artifactId} {...activeAttachmentPreview}
+        onClose={closeAttachmentPreview} onReselect={() => {
+          closeAttachmentPreview();
+          void attach(activeAttachmentPreview);
+        }} />)}
     {reviewsOpen && <Dialog title={`${reviewTitle} ${reviewTotal}`}
       titleContent={<span className="review-inbox-title"><span>{reviewTitle}</span><ReviewCount count={reviewTotal} /></span>}
       onClose={() => setReviewScope(null)}>

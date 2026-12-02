@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from 'react';
 import { Icon } from './Icon';
 
-export function Dialog({ title, titleContent, children, onClose, wide = false, initialFocus, descriptionId, closeLabel = '关闭弹窗', closeDisabled = false, className }: {
+export function Dialog({ title, titleContent, headingActions, children, onClose, onKeyDown, wide = false, initialFocus, descriptionId, closeLabel = '关闭弹窗', closeDisabled = false, className }: {
   title: string; titleContent?: ReactNode; children: ReactNode; onClose: () => void; wide?: boolean;
+  headingActions?: ReactNode; onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   initialFocus?: RefObject<HTMLElement | null>; descriptionId?: string; closeLabel?: string; closeDisabled?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -12,8 +13,8 @@ export function Dialog({ title, titleContent, children, onClose, wide = false, i
     return () => dialog?.close();
   }, [initialFocus]);
   return <dialog className={['modal', wide && 'wide-modal', className].filter(Boolean).join(' ')} ref={ref}
-    onCancel={event => { event.preventDefault(); if (!closeDisabled) onClose(); }} aria-label={title} aria-describedby={descriptionId}>
-    <div className="modal-heading"><h2>{titleContent ?? title}</h2><button type="button" className="icon-button dialog-close" aria-label={closeLabel}
+    onCancel={event => { event.preventDefault(); if (!closeDisabled) onClose(); }} onKeyDown={onKeyDown} aria-label={title} aria-describedby={descriptionId}>
+    <div className="modal-heading"><h2>{titleContent ?? title}</h2>{headingActions}<button type="button" className="icon-button dialog-close" aria-label={closeLabel}
       title={closeLabel} disabled={closeDisabled} onClick={onClose}><Icon name="close" size={16} /></button></div>
     {children}
   </dialog>;
