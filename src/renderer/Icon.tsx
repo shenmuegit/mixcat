@@ -1,3 +1,9 @@
+export function MixcatMark() {
+  return <svg className="pixel-cat" viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M1 1h4v2h6V1h4v11h-2v2H3v-2H1V1Zm3 5v4h2V6H4Zm6 0v4h2V6h-2ZM6 11v2h4v-2H6Z" fill="currentColor" />
+  </svg>;
+}
+
 export function Icon({ name, size = 18, strokeWidth = 1.8 }: { name: 'plus' | 'minus' | 'arrow' | 'back' | 'close' | 'folder' | 'play' | 'nodes' | 'check' | 'feed' | 'note' | 'book' | 'canvas' | 'panel' | 'chevron' | 'chevronDown' | 'bolt' | 'reset' | 'terminal' | 'search' | 'settings' | 'alert' | 'more' | 'sun' | 'moon' | 'sparkles' | 'copy' | 'account'; size?: number; strokeWidth?: number }) {
   const paths = { plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', arrow: 'M5 12h14m-6-6 6 6-6 6', back: 'M19 12H5m6-6-6 6 6 6', close: 'm6 6 12 12M18 6 6 18', folder: 'M3 6h7l2 3h9v11H3V6Z', play: 'm8 5 11 7-11 7V5Z', nodes: 'M3 4h6v6H3zM15 14h6v6h-6zM6 10v7h9M9 7h9v7', check: 'm5 12 4 4L19 6', alert: 'M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1 1-3Z',

@@ -1,3 +1,5 @@
+@import './NodeAvatar.css';
+
 .session-pane {
   min-width: 0;
   background: var(--theme-surface);
@@ -41,28 +43,6 @@
 }
 .session-node-title .node-status-dot::before { transition: background-color 120ms ease-out; }
 .session-node-title .node-status-dot::after { transition: border-color 120ms ease-out; }
-
-.node-avatar {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  background: var(--theme-subtle);
-  color: var(--theme-text);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-}
-.node-avatar[data-accent] { background: var(--theme-accent-bg); color: var(--theme-accent); }
-.node-avatar[data-size="detail"] { width: 32px; height: 32px; font-size: 14px; }
-.node-avatar[data-shape="round"] { border-radius: 50%; }
-.node-avatar[data-shape="rounded"] { border-radius: 23%; }
-.node-avatar[data-shape="cut"] { clip-path: polygon(23% 0, 77% 0, 100% 23%, 100% 77%, 77% 100%, 23% 100%, 0 77%, 0 23%); }
-.node-source { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; line-height: 18px; }
-.node-source-label { min-width: 0; color: var(--theme-text); overflow-wrap: anywhere; }
-.node-source-id { color: var(--theme-muted); font: 12px/18px Consolas, monospace; overflow-wrap: anywhere; }
-.node-source-label .node-source-id { display: block; }
 
 .session-pane .detail-tabs {
   position: relative;

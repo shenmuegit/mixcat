@@ -1,4 +1,4 @@
-import { Icon } from './Icon';
+import { Icon, MixcatMark } from './Icon';
 import { AccountAccessCard } from './AccountAccessCard';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
@@ -44,7 +44,6 @@ function isProjectDirectoryPermissionError(message: string, directory: string) {
   } catch { return false; }
 }
 function Status({ status }: { status: string }) { return <span className={`status status-${status}`}><span className="status-dot" />{STATUS[status] ?? status}</span>; }
-function PixelCat() { return <svg className="pixel-cat" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 1h4v2h6V1h4v11h-2v2H3v-2H1V1Zm3 5v4h2V6H4Zm6 0v4h2V6h-2ZM6 11v2h4v-2H6Z" fill="currentColor" /></svg>; }
 function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute; busy: boolean; onClose: () => void; onCreated: (reply: AppReply) => void }) {
   const [name, setName] = useState('');
   const [root, setRoot] = useState('');
@@ -151,7 +150,7 @@ function ProjectCard({ project, onOpen, onMenu, menuOpen, disabled }: { project:
 }
 
 function Projects({ projects, busy, menuProjectId, onCreate, onOpen, onMenu }: { projects: ProjectSummary[]; busy: boolean; menuProjectId?: string; onCreate: () => void; onOpen: (id: string) => void; onMenu: (event: ProjectMenuEvent, projectId: string) => void }) {
-  return <main className="projects-page project-home"><div className="page-heading"><h1>项目</h1><button className="button secondary" onClick={onCreate} disabled={busy}><Icon name="plus" size={16} />新建项目</button></div>{projects.length ? <div className="project-grid">{projects.map(project => <ProjectCard key={project.id} project={project} onOpen={() => onOpen(project.id)} onMenu={event => onMenu(event, project.id)} menuOpen={menuProjectId === project.id} disabled={busy} />)}</div> : <section className="empty-workspace"><PixelCat /><h2>从一个项目开始</h2><p>选择项目目录，和节点逐步讨论需求。</p><button className="button secondary" onClick={onCreate} disabled={busy}><Icon name="plus" size={16} />新建项目</button></section>}</main>;
+  return <main className="projects-page project-home"><div className="page-heading"><h1>项目</h1><button className="button secondary" onClick={onCreate} disabled={busy}><Icon name="plus" size={16} />新建项目</button></div>{projects.length ? <div className="project-grid">{projects.map(project => <ProjectCard key={project.id} project={project} onOpen={() => onOpen(project.id)} onMenu={event => onMenu(event, project.id)} menuOpen={menuProjectId === project.id} disabled={busy} />)}</div> : <section className="empty-workspace"><MixcatMark /><h2>从一个项目开始</h2><p>选择项目目录，和节点逐步讨论需求。</p><button className="button secondary" onClick={onCreate} disabled={busy}><Icon name="plus" size={16} />新建项目</button></section>}</main>;
 }
 function ProjectActionDialog({ project, action, execute, busy, error, onClose, onDone }: { project: ProjectSummary; action: 'rename' | 'delete'; execute: Execute; busy: boolean; error: string | null; onClose: () => void; onDone: (reply: AppReply) => void }) {
   const [name, setName] = useState(project.name);
@@ -443,8 +442,8 @@ export default function App() {
       || [...document.querySelectorAll('[role=menu], :popover-open')].some(layer => layer.getClientRects().length)) return;
     event.preventDefault();
     closeSidebarOverlay();
-  }}><div className="window-titlebar" aria-hidden="true"><PixelCat /><span>Mixcat</span></div>
-    <nav className="icon-rail" aria-label="工作空间"><PixelCat />
+  }}><div className="window-titlebar" aria-hidden="true"><MixcatMark /><span>Mixcat</span></div>
+    <nav className="icon-rail" aria-label="工作空间"><MixcatMark />
       <button type="button" className={`icon-button rail-section${foregroundSection === 'projects' ? ' is-active' : ''}`} aria-label="项目" title="项目" aria-current={foregroundSection === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
       <button type="button" className={`icon-button rail-section${section === 'feed' ? ' is-active' : ''}`} aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
       <button type="button" className={`icon-button rail-section${section === 'notes' ? ' is-active' : ''}`} aria-label="笔记" title="笔记" aria-current={section === 'notes' ? 'page' : undefined} onClick={() => goSection('notes')}><Icon name="note" size={20} /><span className="visually-hidden">笔记</span></button>

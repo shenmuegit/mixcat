@@ -159,9 +159,6 @@ body{min-width:1100px;font-size:14px}.app-shell{display:grid;grid-template-colum
 .comfy-native-frame .panel-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px;text-align:center}
 .comfy-canvas-footer,.comfy-session-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-top:1px solid var(--theme-line,#e5e5e5);font-size:12px;color:var(--theme-muted,#666);flex:none}
 .comfy-session-actions{border-top:0;border-bottom:1px solid var(--theme-line,#e5e5e5)}
-.comfy-run-list{max-height:260px;overflow:auto}
-.comfy-run-row,.comfy-output{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--theme-line,#eee);overflow-wrap:anywhere}
-.comfy-output>span{min-width:0;flex:1}.comfy-run-detail{margin-top:16px}.comfy-output button{flex:none}
 .template-setup-choice{margin-top:12px;display:grid;gap:6px;font-size:12px}.template-setup-choice select{width:100%}
 .template-setup-target{overflow-wrap:anywhere}.template-setup-status{font-size:13px;line-height:1.6}
 .template-setup-item pre{white-space:pre-wrap;font-size:12px;line-height:1.5}

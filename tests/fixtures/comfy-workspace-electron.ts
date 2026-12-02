@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { createServer as createPortBlocker } from 'node:net';
 import type { GraphView, RunView } from '../../src/shared/comfy.js';
-import { projectDirectory } from '../../src/core/paths.js';
+import { insideProject, projectDirectory } from '../../src/core/paths.js';
 
 const quitPhase = process.argv.includes('--quit'), feedbackPhase = process.argv.includes('--feedback'), mediaPhase = process.argv.includes('--media') || quitPhase || feedbackPhase;
 const fixture = process.argv[2], project = projectDirectory(fixture, 'project'), proof = join(fixture, quitPhase ? 'evidence-quit.json' : feedbackPhase ? 'evidence-feedback.json' : mediaPhase ? 'evidence-media.json' : 'evidence.json');
@@ -135,19 +135,51 @@ void (async () => {
     projectId=(await command({type:'create_project',root:project,name:'Native workspace proof',template:'comfyui'})).snapshot.selected.project.id;
     await click('.sidebar-project-list button,.project-card','Native workspace proof');await ready();
     await guest('window.nativeApp=window.comfyAPI.app.app;nativeApp.loadGraphData({nodes:[],links:[],groups:[],config:{},extra:{},version:0.4},true,false,"Live status proof").then(()=>{const a=LiteGraph.createNode("EmptyImage"),b=LiteGraph.createNode("SaveImage");nativeApp.rootGraph.add(a);nativeApp.rootGraph.add(b);a.connect(0,b,0);a.widgets.find(w=>w.name==="width").value=32;a.widgets.find(w=>w.name==="height").value=32;nativeApp.graph.change();return true;})');
+    await saveNativeWorkflow('Live status proof');
     const originalFetch=globalThis.fetch;let release!:()=>void,inspections=0;const gate=new Promise<void>(done=>release=done);
     const nativeOrigin=new URL(view()!.webContents.getURL()).origin;
     globalThis.fetch=async(input,init)=>{if(String(input).startsWith(nativeOrigin+'/history/')){inspections++;await gate;}return originalFetch(input,init);};
+    let evidence: object;
     try {
       await click('.comfy-workspace .project-controls button','运行工作流');await click('.comfy-workspace .project-controls button','运行记录');
       await until(()=>evaluate('document.querySelector(".comfy-run-row button")?.textContent.includes("原生队列中")'),'queued row without fixture run reads');
       await click('.comfy-run-row button');await until(()=>evaluate('document.querySelector(".comfy-run-detail h3")?.textContent.includes("原生队列中")'),'selected queued detail');
       release();await until(()=>evaluate('document.querySelector(".comfy-run-row button")?.textContent.includes("原生工作流完成")&&document.querySelector(".comfy-run-detail h3")?.textContent.includes("原生工作流完成")&&!!document.querySelector(".comfy-output")'),'automatic terminal row and output',15000);
-      const runId=await evaluate('document.querySelector(".comfy-run-detail>p").textContent'),output=await evaluate('document.querySelector(".comfy-output span").textContent');
-      const relativePath=output.split(' · ')[0],bytes=readFileSync(join(project,relativePath)).length;assert(bytes>20);assert(inspections>0);
-      writeFileSync(join(fixture,'evidence-status.json'),JSON.stringify({passed:true,projectId,runId,relativePath,bytes,inspections,fixtureReadRunCalls:0,rowAndSelectedDetailUpdated:true,officialNativeCpu:true},null,2));
+      const [runId, promptId] = await evaluate('Array.from(document.querySelectorAll(".comfy-run-identifiers code"), item => item.textContent)');
+      const selected = (await comfy({ type: 'runs', selectedRunId: runId })).selectedRun as RunView;
+      assert.equal(selected.id, runId);
+      assert(selected.promptId);
+      assert.equal(promptId, selected.promptId);
+      const { relativePath } = selected.assets[0];
+      assert((await evaluate('document.querySelector(".comfy-output").textContent')).includes(relativePath));
+      const bytes = readFileSync(insideProject(project, join(project, relativePath))).length;
+      assert(bytes > 20);
+      assert(inspections > 0);
+      await screenshot('01-native-run-history.png');
+      await click('.comfy-output button', '打开成果');
+      const preview = await until(
+        () => win.contentView.children.find(child => 'webContents' in child && (child as WebContentsView).webContents.getURL().startsWith('mixcat-preview:') && child.getVisible()) as WebContentsView | undefined,
+        'authorized image preview from the native run record',
+      );
+      const dimensions = await until(
+        () => preview.webContents.executeJavaScript('(()=>{const image=document.querySelector("img");return image?.naturalWidth && [image.naturalWidth,image.naturalHeight];})()'),
+        'decoded native image',
+      );
+      assert.deepEqual(dimensions, [32, 32]);
+      const previewCapture = await until(async () => {
+        try { return await preview.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true }); }
+        catch { return null; }
+      }, 'native image preview capture', 3000).catch(() => null);
+      if (previewCapture) writeFileSync(join(fixture, '02-native-result-preview.png'), previewCapture.toPNG());
+      evidence = {
+        passed: true, projectId, runId, promptId, relativePath, bytes, inspections, fixtureReadRunCalls: 0,
+        rowAndSelectedDetailUpdated: true, officialNativeCpu: true, authorizedPreview: dimensions, previewCaptured: !!previewCapture,
+      };
     } finally {release();globalThis.fetch=originalFetch;}
-    await click('dialog [aria-label="关闭弹窗"]');await saveNativeWorkflow('Live status proof');await click('.comfy-canvas-footer button','安全关闭画布');await until(()=>evaluate('document.querySelector(".comfy-workspace .project-statusbar")?.textContent.includes("已安全关闭")'),'status proof safe close');vendor.close();app.quit();return;
+    await saveNativeWorkflow('Live status proof');
+    await click('.comfy-canvas-footer button','安全关闭画布');await until(()=>evaluate('document.querySelector(".comfy-workspace .project-statusbar")?.textContent.includes("已安全关闭")'),'status proof safe close');
+    writeFileSync(join(fixture, 'evidence-status.json'), JSON.stringify(evidence, null, 2));
+    vendor.close();app.quit();return;
   }
   if (process.argv.includes('--interactive') || process.argv.includes('--keyboard')) {
     projectId = (await command({ type: 'create_project', root: project, name: 'Native workspace proof', template: 'comfyui' })).snapshot.selected.project.id;

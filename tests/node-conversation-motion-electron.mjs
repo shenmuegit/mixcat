@@ -67,6 +67,11 @@ test('the desktop fades the whole message region only on a foreground node chang
   await click('.project-card', projectName);
   await selectNode(nodes[0].id);
   await poll(() => drawerWidth().then(width => width === 420));
+  const tabs = await evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('.session-pane .detail-tabs'));
+    return { display: style.display, columns: style.gridTemplateColumns.split(' ').length };
+  })()`);
+  assert.deepEqual(tabs, { display: 'grid', columns: 3 });
   await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
   await evaluate("window.dispatchEvent(new Event('focus'))");
   await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });

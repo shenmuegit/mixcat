@@ -32,7 +32,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-block-end: 1px solid var(--theme-line);
   background: var(--theme-sidebar);
 }
-.review-title-line strong { font-size: 15px; font-weight: 650; }
+.review-title-line strong { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; }
+.review-title-line .pixel-cat { width: 20px; height: 20px; flex: none; shape-rendering: crispEdges; }
 .review-title-line > span { font-size: 12px; color: var(--theme-muted); }
 .review-toolbar-controls { flex-wrap: wrap; gap: 8px 16px; }
 .review-toolbar-controls label { gap: 8px; color: var(--theme-muted); font-size: 12px; }

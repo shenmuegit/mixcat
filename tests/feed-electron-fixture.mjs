@@ -7,7 +7,7 @@ import { CommandDispatcher } from '../src/core/commands.ts';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openRendererFixture } from './human-review-electron-fixture.mjs';
 export async function openFeedFixture(t, options = {}) {
-  const { chooseDirectory = null, openExternal, prepare, onCommand, subscribeApp = false, ...engineOptions } = options;
+  const { chooseDirectory = null, openExternal, prepare, onCommand, subscribeApp = false, comfyWorkspace, ...engineOptions } = options;
   const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'feed'), 'races-'));
   process.env.MIXCAT_HOST_CODEX_HOME ??= join(fixture, 'host');
   const models = { data: [{ model: 'fixture-model', displayName: 'Fixture', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }] }], nextCursor: null };
@@ -41,6 +41,10 @@ export async function openFeedFixture(t, options = {}) {
       try {
         const envelope = JSON.parse(body), command = envelope.command; let reply, rejection;
         if (typeof envelope.openExternal === 'string') { await openExternal?.(envelope.openExternal); openedUrls.push(envelope.openExternal); response.end('{}'); return; }
+        if (comfyWorkspace && envelope.comfyWorkspace) {
+          response.end(JSON.stringify(await comfyWorkspace(envelope.comfyWorkspace)));
+          return;
+        }
         onCommand?.(command);
         if (hold?.before && hold.match(command)) { const gate = hold; hold = null; gate.entered(command); await gate.promise; }
         if (rejectBefore?.match(command)) { const { error } = rejectBefore; rejectBefore = null; throw Error(error); }
@@ -64,6 +68,7 @@ export async function openFeedFixture(t, options = {}) {
     contextBridge.exposeInMainWorld('mixcat', {
       command: envelope => ipcRenderer.invoke('command', envelope),
       openExternal: url => ipcRenderer.invoke('command', { openExternal: url }),
+      ${comfyWorkspace ? "comfyWorkspace: request => ipcRenderer.invoke('command', { comfyWorkspace: request })," : ''}
       subscribe: callback => ${subscribeApp} ? subscribe('snapshot', callback) : () => {},
       subscribeFeed: callback => subscribe('feed', callback),
       setFeedUnsaved: async () => {}, setUnsaved: async () => {},
