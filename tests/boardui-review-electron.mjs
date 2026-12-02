@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openRendererFixture } from './human-review-electron-fixture.mjs';
 
@@ -60,6 +62,14 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   await poll(() => evaluate("document.querySelectorAll('.review-catalogue a').length === 128"));
   await window.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   assert.equal(await evaluate('document.title'), 'Mixcat 设计评审');
+  const { default: electron } = await import('electron');
+  const childEnvironment = { ...process.env, APPDATA: join(windowFiles, 'appdata'), LOCALAPPDATA: join(windowFiles, 'localappdata'),
+    TEMP: join(windowFiles, 'tmp'), TMP: join(windowFiles, 'tmp') };
+  delete childEnvironment.ELECTRON_RUN_AS_NODE;
+  const duplicate = await promisify(execFile)(electron, [join(windowFiles, 'review-entry.cjs')], {
+    cwd: windowFiles, windowsHide: true, timeout: 8000, env: childEnvironment,
+  });
+  assert.doesNotMatch(duplicate.stdout, /设计评审已就绪/);
   assert.equal(await evaluate('JSON.stringify([typeof window.mixcat, typeof window.require, typeof window.process])'), '["undefined","undefined","undefined"]');
   assert.equal(await evaluate("location.origin"), 'mixcat-review://local');
   assert.equal(await evaluate(`window.open(${JSON.stringify(loopback)})`), null);

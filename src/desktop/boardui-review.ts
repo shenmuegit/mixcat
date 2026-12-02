@@ -25,8 +25,20 @@ const files = [
 ] as const;
 protocol.registerSchemesAsPrivileged([{ scheme: 'mixcat-review', privileges: { standard: true, secure: true } }]);
 
-app.on('window-all-closed', () => app.quit());
-void app.whenReady().then(async () => {
+function startReview() {
+  app.on('window-all-closed', () => app.quit());
+  app.on('second-instance', () => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (win?.isMinimized()) win.restore();
+    win?.focus();
+  });
+  void app.whenReady().then(openReview).catch(error => {
+    console.error(error instanceof Error ? error.message : '无法打开 Mixcat 设计评审。');
+    app.exit(1);
+  });
+}
+
+async function openReview() {
   const assets = new Map(files.map(([name, type]) => [`${origin}/${name}`, { type, bytes: readFileSync(join(__dirname, name)) }]));
   const reviewSession = session.defaultSession;
   reviewSession.setPermissionCheckHandler(() => false);
@@ -51,7 +63,7 @@ void app.whenReady().then(async () => {
   await win.loadURL(`${origin}/index.html`);
   win.show();
   console.log('Mixcat 设计评审已就绪');
-}).catch(error => {
-  console.error(error instanceof Error ? error.message : '无法打开 Mixcat 设计评审。');
-  app.exit(1);
-});
+}
+
+if (app.requestSingleInstanceLock()) startReview();
+else app.quit();
