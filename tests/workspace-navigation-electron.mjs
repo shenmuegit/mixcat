@@ -202,6 +202,22 @@ test('standard project entry points keep document and issue navigation, read ret
   })()`);
   await f.fill('input[aria-label=搜索工作项]', '同名资料');
   await f.poll(() => f.evaluate('document.querySelector(".issue-table-scroll").getAttribute("aria-busy") === "false" && !!document.querySelector("[aria-label=清除关键词筛选]")'));
+  await f.evaluate(`(() => {
+    const select = document.querySelector('select[aria-label="筛选 Issue 状态"]');
+    select.value = 'open';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  assert.deepEqual(await f.evaluate(`[...document.querySelectorAll('.issue-table tr[data-issue-row]')].map(row => ({
+    id: row.dataset.issueRow, context: row.querySelector('.todo-context')?.textContent ?? '',
+  }))`), [{ id: grandparent.id, context: '上级' }, { id: parent.id, context: '上级' }, { id: issue.id, context: '' }]);
+  await f.click(`[data-issue-id="${issue.id}"]`);
+  await f.poll(() => f.evaluate('document.querySelector("[aria-label=工作项标题]")?.value === "同名资料"'));
+  await f.click('button[aria-label="清除状态筛选"]');
+  assert(await f.evaluate(`document.querySelector('[data-issue-row="${issue.id}"]').classList.contains('is-selected') &&
+    document.querySelector('${ownerFilter}').value === ${JSON.stringify(owner)} &&
+    document.querySelector('input[aria-label=搜索工作项]').value === '同名资料'`), 'removing status keeps selected ID, owner and search');
+  await f.screenshot('issue-filtered-ancestors.png');
+  await f.click('button[aria-label="关闭 Issue 详情"]');
   await f.click('button[aria-label="清除 Issue 搜索"]');
   assert(await f.evaluate(`document.querySelector('${ownerFilter}').value === ${JSON.stringify(owner)} &&
     document.activeElement?.matches('input[aria-label=搜索工作项]') && document.activeElement.value === ''`), 'clearing Issue search retains the owner and restores focus');
@@ -210,14 +226,14 @@ test('standard project entry points keep document and issue navigation, read ret
   await f.rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 720, deviceScaleFactor: 1.25, mobile: false });
   try {
     const issueRow = `[data-issue-row="${issue.id}"]`;
-    await f.poll(() => f.evaluate(`!!document.querySelector('${issueRow}') && innerWidth === 880`));
+    await f.poll(() => f.evaluate(`!!document.querySelector('${issueRow}') && innerWidth === 880 && !!document.querySelector('.app-shell-compact')`));
     const positions = await f.evaluate(`(() => {
       const table = document.querySelector('.issue-table-scroll');
       const row = document.querySelector('${issueRow}');
       const left = row.cells[0].getBoundingClientRect().left;
       table.scrollLeft = table.scrollWidth;
       const bounds = table.getBoundingClientRect();
-      const updated = row.querySelector('time').getBoundingClientRect();
+      const updated = row.lastElementChild.querySelector('time').getBoundingClientRect();
       const rowHeight = row.getBoundingClientRect().height;
       return { overflow: table.scrollLeft > 0, titleStays: Math.abs(left - row.cells[0].getBoundingClientRect().left) < 2,
         dateVisible: updated.right <= bounds.right && updated.left > row.cells[0].getBoundingClientRect().right,

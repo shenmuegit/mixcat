@@ -1,0 +1,277 @@
+.review-activity-calendar {
+  container-type: inline-size;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.review-activity-toolbar,
+.review-activity-meta,
+.review-activity-controls,
+.review-activity-navigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.review-activity-toolbar,
+.review-activity-meta { justify-content: space-between; }
+.review-activity-toolbar h2 { margin: 0; font-size: 20px; font-weight: 650; line-height: 28px; }
+.review-activity-navigation { gap: 4px; }
+.review-activity-controls .review-button { height: 32px; }
+.review-activity-navigation button[aria-label],
+.review-activity-dialog button[aria-label="关闭详情"] {
+  display: inline-grid;
+  width: 32px;
+  padding: 0;
+  place-items: center;
+}
+.review-activity-navigation button[aria-label="上月"] svg { transform: rotate(180deg); }
+.review-activity-navigation button:disabled { color: var(--theme-faint); }
+
+.review-activity-meta {
+  margin: 8px 0 12px;
+  color: var(--theme-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.review-activity-meta > span > span { color: var(--theme-text); }
+.review-activity-meta ul,
+.review-activity-meta li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.review-activity-meta ul { flex-wrap: wrap; column-gap: 12px; }
+
+.review-activity-calendar [data-activity-status="planned"] {
+  --activity-tone: var(--theme-accent);
+  --activity-fill: var(--theme-accent-bg);
+}
+.review-activity-calendar [data-activity-status="completed"] {
+  --activity-tone: var(--theme-success);
+  --activity-fill: var(--theme-success-bg);
+}
+.review-activity-calendar [data-activity-status="failed"] {
+  --activity-tone: var(--theme-danger);
+  --activity-fill: var(--theme-danger-bg);
+}
+.review-activity-marker {
+  display: inline-grid;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  place-items: center;
+  color: var(--activity-tone);
+}
+.review-activity-marker:is([data-activity-status="planned"], [data-activity-status="completed"])::before {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  content: '';
+}
+.review-activity-marker[data-activity-status="completed"]::before { background: currentColor; }
+
+.review-activity-month {
+  position: relative;
+  overflow: clip;
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-overlay-radius);
+}
+.review-activity-grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+.review-activity-grid th {
+  height: 32px;
+  padding: 0;
+  border-block-end: 1px solid var(--theme-line);
+  background: var(--theme-sidebar);
+  color: var(--theme-muted);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.review-activity-grid td {
+  height: 76px;
+  padding: 4px;
+  vertical-align: top;
+  border-block-start: 1px solid var(--theme-line);
+  background: var(--theme-surface);
+}
+.review-activity-grid td + td { border-inline-start: 1px solid var(--theme-line); }
+.review-activity-grid td[data-outside-month="true"] { background: var(--theme-sidebar); }
+.review-activity-grid td[aria-selected="true"] {
+  background: color-mix(in srgb, var(--theme-accent-bg) 44%, var(--theme-surface));
+}
+.review-activity-calendar button:focus-visible { outline-offset: -2px; }
+.review-activity-calendar .review-activity-controls .review-button:focus-visible { outline-offset: 2px; }
+.review-activity-day {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--theme-field-radius);
+  background: transparent;
+  color: var(--theme-text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+[data-outside-month="true"] > .review-activity-day { color: var(--theme-muted); }
+.review-activity-day[aria-current="date"] { border-color: var(--theme-accent); color: var(--theme-accent); }
+.review-activity-grid [aria-selected="true"] > .review-activity-day {
+  background: var(--theme-accent-bg);
+  color: var(--theme-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.review-activity-day:hover { background: var(--theme-hover); }
+.review-activity-chips { display: grid; gap: 2px; margin-block-start: 2px; }
+.review-activity-chip,
+.review-activity-more {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 24px;
+  min-width: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--theme-field-radius);
+  text-align: start;
+}
+.review-activity-chip { background: var(--activity-fill); color: var(--activity-tone); }
+.review-activity-chip:hover { background: color-mix(in srgb, var(--activity-fill) 60%, var(--theme-hover)); }
+.review-activity-chip > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-activity-more { background: transparent; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
+.review-activity-more:hover { background: var(--theme-hover); color: var(--theme-text); }
+.review-activity-narrow-marks, .review-activity-day-panel { display: none; }
+
+.review-activity-month[data-changing="true"] > .review-activity-grid {
+  animation: review-activity-month-in 160ms ease-out both;
+}
+.review-activity-previous {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: review-activity-month-out 160ms ease-out both;
+}
+@keyframes review-activity-month-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes review-activity-month-out { from { opacity: 1; } to { opacity: 0; } }
+
+.review-activity-day-panel { margin-block-start: 16px; }
+.review-activity-day-panel h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 24px;
+}
+.review-activity-list { margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--theme-line); }
+.review-activity-list li { border-block-end: 1px solid var(--theme-line); }
+.review-activity-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--theme-text);
+  text-align: start;
+}
+.review-activity-list button:hover { background: var(--theme-subtle); }
+.review-activity-list button > time,
+.review-activity-list-status { flex: none; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
+.review-activity-list button > time { font-variant-numeric: tabular-nums; }
+.review-activity-list button > svg { flex: none; color: var(--theme-muted); }
+.review-activity-list-name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.review-activity-list-status { color: var(--activity-tone); }
+.review-activity-empty { margin: 0; padding: 10px 0; color: var(--theme-muted); }
+
+.review-activity-dialog {
+  width: min(416px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--theme-line);
+  border-radius: var(--theme-overlay-radius);
+  background: var(--theme-sidebar);
+  color: var(--theme-text);
+  font-size: 14px;
+  line-height: 22px;
+}
+.review-activity-dialog::backdrop { background: var(--theme-backdrop); }
+.review-activity-dialog-content { padding: 16px; animation: review-activity-detail-in 150ms ease-out both; }
+@keyframes review-activity-detail-in { from { opacity: 0.55; } to { opacity: 1; } }
+.review-activity-dialog :is(header, footer) { display: flex; align-items: center; gap: 8px; }
+.review-activity-dialog header { justify-content: space-between; }
+.review-activity-dialog header button { flex: none; }
+.review-activity-dialog h2 { margin: 0; font-size: 18px; font-weight: 650; line-height: 24px; }
+.review-activity-dialog footer { justify-content: flex-end; margin-block-start: 16px; }
+.review-activity-dialog footer button { display: inline-flex; align-items: center; gap: 6px; }
+.review-activity-dialog-zone,
+.review-activity-facts small { color: var(--theme-muted); font-size: 12px; line-height: 18px; }
+.review-activity-dialog-zone { margin: 0 0 12px; }
+.review-activity-detail-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 12px;
+  color: var(--activity-tone);
+}
+.review-activity-facts .review-activity-detail-status { margin: 0; }
+.review-activity-facts { margin: 8px 0 0; }
+.review-activity-facts > div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 4px;
+  padding: 8px 0;
+  border-block-start: 1px solid var(--theme-line);
+}
+.review-activity-facts dt { color: var(--theme-muted); }
+.review-activity-facts dd { margin: 0; overflow-wrap: anywhere; }
+.review-activity-facts time, .review-activity-facts small { font-variant-numeric: tabular-nums; }
+.review-activity-facts small { display: block; }
+.review-activity-failure {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  margin-block-start: 8px;
+  padding: 8px;
+  border-radius: var(--theme-field-radius);
+  background: var(--theme-danger-bg);
+  color: var(--theme-danger);
+}
+.review-activity-failure svg { flex: none; margin-block-start: 3px; }
+.review-activity-failure p { margin: 2px 0 0; }
+
+@container (width < 560px) {
+  .review-activity-toolbar h2 { flex-basis: 100%; }
+  .review-activity-meta { justify-content: flex-start; }
+  .review-activity-grid td { height: 37px; padding: 1px; text-align: center; }
+  .review-activity-chips { display: none; }
+  .review-activity-narrow-marks { display: flex; justify-content: center; align-items: center; gap: 2px; }
+  .review-activity-narrow-marks .review-activity-marker,
+  .review-activity-narrow-marks svg { width: 9px; height: 9px; }
+  .review-activity-narrow-marks .review-activity-marker::before { width: 6px; height: 6px; }
+  .review-activity-day-panel { display: block; }
+}
+
+:root[data-reduced-motion="true"] .review-activity-month[data-changing="true"] > .review-activity-grid,
+:root[data-reduced-motion="true"] :is(.review-activity-previous, .review-activity-dialog-content) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .review-activity-month[data-changing="true"] > .review-activity-grid,
+  :is(.review-activity-previous, .review-activity-dialog-content) { animation: none; }
+}

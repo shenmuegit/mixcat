@@ -1,31 +1,9 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { projectDirectory } from '../src/core/paths.ts';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
-
-const root = resolve('.');
-const reviewRoot = projectDirectory(root, '.runtime', 'boardui-review');
-const published = join(reviewRoot, 'app');
+import { openBoarduiReviewFixture } from './boardui-review-electron-fixture.mjs';
 
 test('local execution results can be filtered by calendar date in the desktop review', async t => {
-  const appPath = join(published, readFileSync(join(published, 'current'), 'utf8'));
-  const fixture = mkdtempSync(join(reviewRoot, 'dates-electron-'));
-  const app = projectDirectory(fixture, 'app');
-  for (const name of ['main.cjs', 'index.html', 'renderer.js', 'renderer.css']) {
-    copyFileSync(join(appPath, name), join(app, name === 'main.cjs' ? 'review-entry.cjs' : name));
-  }
-  copyFileSync(join(root, 'tests/fixtures/boardui-review-audit.cjs'), join(app, 'main.cjs'));
-  const window = await openRendererFixture(root, app);
-  t.after(async () => {
-    await window.close();
-    console.log(JSON.stringify({ fixture }));
-    assert.deepEqual(JSON.parse(readFileSync(join(fixture, 'observed-calls.json'), 'utf8')), {
-      watching: true, ipc: 0, externalReads: 0, externalWrites: 0, nativeProcesses: 0,
-    });
-  });
-
+  const window = await openBoarduiReviewFixture(t, 'dates');
   const { evaluate, rpc, click, poll, screenshot } = window;
   const day = date => `main [role=grid] button[aria-label="${date}"]`;
   const dayFocus = date => poll(() => evaluate(`document.activeElement?.matches(${JSON.stringify(day(date))})`));

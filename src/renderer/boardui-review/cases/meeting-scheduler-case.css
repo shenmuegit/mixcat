@@ -1,0 +1,164 @@
+.review-meeting-scheduler { container: review-meeting-scheduler / inline-size; }
+
+.review-schedule-popover {
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block, flip-inline;
+  align-self: start;
+  justify-self: start;
+  inset: auto;
+  inline-size: min(760px, 100cqi);
+  max-block-size: min(calc(100dvh - 16px), calc(100% - 8px));
+  margin: 6px 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 12px;
+  background: var(--theme-sidebar);
+  color: var(--theme-text);
+}
+
+.review-schedule-popover:popover-open {
+  display: flex;
+  flex-direction: column;
+  animation: review-date-reveal 160ms ease-out;
+}
+
+.review-schedule-popover form {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.review-schedule-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 16px;
+  padding: 16px;
+}
+
+.review-schedule-columns h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 650;
+}
+
+.review-schedule-controls {
+  display: grid;
+  gap: 6px;
+  margin-block-end: 8px;
+  color: var(--theme-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.review-schedule-zone, .review-schedule-clock-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-schedule-zone select { flex: 1; min-inline-size: 0; }
+.review-schedule-clock-toggle { inline-size: fit-content; min-block-size: 24px; cursor: pointer; }
+.review-schedule-clock-toggle input { margin: 0; accent-color: var(--theme-accent-solid); }
+
+.review-schedule-slots {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-schedule-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  inline-size: 100%;
+  block-size: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--theme-border-strong);
+  border-radius: 7px;
+  background: var(--theme-surface);
+  color: var(--theme-text);
+  text-align: start;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.review-schedule-slot:disabled { border-color: var(--theme-line); background: transparent; color: var(--theme-muted); }
+.review-schedule-slot:not(:disabled, [aria-pressed="true"]):hover { background: var(--theme-subtle); }
+.review-schedule-slot[aria-pressed="true"] {
+  border-color: var(--theme-accent);
+  background: var(--theme-accent-bg);
+  color: var(--theme-accent);
+}
+.review-schedule-slot:focus-visible { outline-offset: -2px; }
+.review-schedule-slot svg { flex: none; }
+
+.review-schedule-time {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-schedule-time small, .review-schedule-unavailable, .review-schedule-summary-zone {
+  color: var(--theme-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.review-schedule-slot[aria-pressed="true"] small { color: inherit; }
+.review-schedule-slot small, .review-schedule-unavailable { white-space: nowrap; }
+
+.review-schedule-summary {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--theme-subtle);
+}
+
+.review-schedule-summary .review-schedule-time { flex-wrap: wrap; }
+.review-schedule-summary .review-schedule-time-date { flex-basis: 100%; }
+.review-schedule-summary .review-schedule-time-clock { font-weight: 650; }
+.review-schedule-summary-zone { margin: 8px 0 0; overflow-wrap: anywhere; }
+.review-schedule-empty { margin: 0; color: var(--theme-muted); }
+
+.review-schedule-footer {
+  display: flex;
+  justify-content: end;
+  flex: none;
+  gap: 6px;
+  padding: 8px 16px;
+  border-block-start: 1px solid var(--theme-line);
+}
+
+.review-schedule-footer button:disabled { background: var(--theme-subtle); color: var(--theme-faint); }
+.review-schedule-confirmation { margin: 10px 0 0; color: var(--theme-muted); font-size: 13px; }
+.review-schedule-confirmation .review-schedule-time { flex-wrap: wrap; color: var(--theme-text); }
+
+@container review-meeting-scheduler (min-width: 672px) {
+  .review-schedule-columns { grid-template-columns: minmax(220px, 1.25fr) minmax(212px, 1.1fr) minmax(140px, .8fr); }
+}
+
+@media (max-height: 640px) {
+  .review-schedule-popover {
+    position-area: none;
+    align-self: center;
+    justify-self: center;
+    inset: 0;
+    margin: auto;
+  }
+}
+
+:root[data-reduced-motion="true"] .review-schedule-popover { animation: none; }
+:root[data-reduced-motion="true"] .review-schedule-slot { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .review-schedule-popover { animation: none; }
+  .review-schedule-slot { transition: none; }
+}

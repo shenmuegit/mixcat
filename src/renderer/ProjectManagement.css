@@ -70,7 +70,8 @@
 .issue-workspace{--issue-gutter:clamp(12px,2cqi,24px)}
 .issue-workspace .management-filters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(160px, 1fr) minmax(220px, 324px) auto;
+  align-items: center;
   position: static;
   flex-shrink: 0;
   padding: 12px var(--issue-gutter);
@@ -82,17 +83,10 @@
 .issue-search{min-width:0;max-width:400px}
 .todo-table button.tree-toggle{border:0;background:transparent;color:var(--theme-muted);transition:background-color 120ms,color 120ms}
 .todo-table button.tree-toggle:hover:not(:disabled){background:var(--theme-hover);color:var(--theme-text)}
-.issue-filter-bar {
-  display: flex;
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .issue-filter-controls {
   display: grid;
   grid-template-columns: minmax(0, 128px) minmax(0, 1fr);
-  width: min(100%, 324px);
+  width: 100%;
   gap: 8px;
 }
 .issue-select-control{position:relative;display:block;min-width:0}
@@ -118,7 +112,7 @@
 .issue-workspace .management-actions .button{min-height:32px;padding:0 12px;border-radius:8px;font-size:14px;line-height:20px}
 .issue-workspace .management-actions .button.primary{font-weight:600}
 .issue-filter-chips,.issue-search-feedback{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
-.issue-filter-chips{flex-basis:100%}
+.issue-filter-chips{grid-column:1/-1}
 .issue-filter-chips .removable-tag{max-width:min(100%,280px)}
 .issue-filter-chips .removable-tag-text > span{flex:none}
 .issue-filter-chips strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--theme-text);font-weight:600}
@@ -154,17 +148,25 @@
 .table-workspace .management-detail:focus{outline:none}.table-workspace .item-title:focus-visible,.table-workspace .item-table-scroll:focus-visible{outline:2px solid var(--theme-accent,#739ee7);outline-offset:-2px}
 @container items (max-width:900px){.table-workspace.with-item-detail .management-body{grid-template-columns:minmax(0,1fr)}.table-workspace.with-item-detail .management-list{display:none}.table-workspace .management-detail{border-left:0}}
 @container issue-list (max-width:1050px){
+  .issue-workspace .management-filters{grid-template-columns:minmax(0,324px) max-content;justify-content:start}
+  .issue-search{grid-column:1/-1}
   .issue-table{--issue-title-inset:min(0px,calc(100cqi - 2 * var(--issue-gutter) - var(--issue-title-width) - 180px))}
   .issue-table :is(th:first-child, tbody tr:not(.issue-empty-row) td:first-child){position:sticky;inset-inline-start:var(--issue-title-inset)}
   .issue-table th:first-child{z-index:3}
   .issue-table tbody tr:not(.issue-empty-row) td:first-child{z-index:1;background-color:inherit;border-inline-end:1px solid var(--theme-line)}
-  .issue-title{flex-direction:column;align-items:flex-start;gap:2px;padding-block:4px;min-width:0}
-  .issue-title strong{white-space:normal;overflow-wrap:anywhere}
+  .issue-title{flex-wrap:wrap;column-gap:8px;row-gap:0;min-width:0}
+  .issue-title strong{max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
   .issue-title-meta{flex-wrap:wrap;max-width:100%;white-space:normal}
+}
+@container issue-list (max-width:720px){
   .issue-title-updated{display:inline}
 }
+@container issue-list (max-width:520px){
+  .issue-workspace .management-filters{grid-template-columns:minmax(0,1fr)}
+  .issue-workspace .management-actions{justify-self:end}
+}
 @container issue-list (max-width:390px){
-  .issue-filter-controls{grid-template-columns:minmax(0,1fr);width:100%}
+  .issue-filter-controls{grid-template-columns:minmax(0,1fr)}
 }
 @media (prefers-reduced-motion:reduce){
   .issue-workspace :is(.issue-select-control select,.tree-toggle,.item-table tr){transition:none}
