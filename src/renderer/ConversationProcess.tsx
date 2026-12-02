@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { fields, planStepKey, type PlanStep, type PlanStepReceipt, type PlanStepStatus } from '../shared/native-records';
 import type { ConversationEntry } from '../shared/types';
 import { Icon } from './Icon';
+import { toggleDisclosureWithSpace } from './workspace-disclosure';
 
 export { readPlanSteps, recordError } from '../shared/native-records';
 
@@ -105,21 +106,26 @@ export function useArrivingRecords(ids: string[], scope: string | undefined, liv
   return new Set(live && old && old.scope === scope ? ids.filter(id => !old.ids.has(id)) : []);
 }
 
-export function ExecutionRecordGroup({ count, state, title, children }: { count: number; state?: 'active' | 'failed'; title?: string; children: ReactNode }) {
+export function ExecutionRecordGroup({ count, state, title, historical = false, children }: {
+  count: number; state?: 'active' | 'failed'; title?: string; historical?: boolean; children: ReactNode;
+}) {
   const [open, setOpen] = useState(true);
   const disclosure = useRef<HTMLDetailsElement>(null);
   const single = count === 1;
+  const historyDisclosure = historical && !single;
   // Only initialise the native disclosure when its single-row mode changes.
   // This lets navigation reveal it without a later render resetting the DOM's open state.
   useLayoutEffect(() => { if (disclosure.current) disclosure.current.open = single || open; }, [single]);
-  return <details ref={disclosure} className="execution-log" data-single={single ? '' : undefined}
+  return <details ref={disclosure} className={historyDisclosure ? 'execution-log workspace-disclosure' : 'execution-log'} data-single={single ? '' : undefined}
     onToggle={event => { if (!single && event.target === event.currentTarget) setOpen(event.currentTarget.open); }}>
-    <summary hidden={single} aria-label={single ? undefined : open ? '收起执行记录' : '展开执行记录'}>
+    <summary hidden={single} aria-label={single ? undefined : open ? '收起执行记录' : '展开执行记录'}
+      onKeyDown={historyDisclosure ? toggleDisclosureWithSpace : undefined}>
       {!single && <>
-        <Icon name="chevron" size={14} /><strong>执行记录</strong>
+        {!historyDisclosure && <Icon name="chevron" size={14} />}<strong>执行记录</strong>
         {title && <span className="execution-log-title" title={title}>{title}</span>}
         <span>{count} 条</span>
         {state && <span className="execution-log-status" data-state={state}>{state === 'active' ? '运行中' : '含失败记录'}</span>}
+        {historyDisclosure && <Icon name="chevron" size={14} />}
       </>}
     </summary>
     <div className="execution-log-rows">{children}</div>

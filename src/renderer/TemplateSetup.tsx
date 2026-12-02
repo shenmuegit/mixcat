@@ -4,6 +4,7 @@ import type { TemplateCapabilityId, TemplateCapabilityItem, TemplateSetupDecisio
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
 import type { Execute } from './execute-command';
+import { toggleDisclosureWithSpace } from './workspace-disclosure';
 
 const labels = { missing: '待安装', existing: '已有相关能力', installing: '正在安装', installed: '已安装并确认', skipped: '已跳过', failed: '未完成', unknown: '结果待核实', needs_auth: '需要授权' };
 const stateIcons: Partial<Record<TemplateCapabilityItem['state'], ComponentProps<typeof Icon>['name']>> = {
@@ -125,7 +126,7 @@ export function TemplateSetup({ projectId, projectRoot, autoReuseOnCreate = fals
       <div id={stepsId} className="progress-steps-body" hidden={!stepsExpanded}>
         {remaining.length > 0 && <ul className="progress-step-list">{remaining.map(renderItem)}</ul>}
         {satisfied.length > 0 && <details className="workspace-disclosure template-satisfied">
-          <summary><span>已满足（{satisfied.length}）</span><Icon name="chevron" size={14} /></summary>
+          <summary onKeyDown={toggleDisclosureWithSpace}><span>已满足（{satisfied.length}）</span><Icon name="chevron" size={14} /></summary>
           <ul className="progress-step-list">{satisfied.map(renderItem)}</ul>
         </details>}
       </div>

@@ -42,6 +42,7 @@ if (startup === '--build') {
         'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css',
         'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css',
         'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css', 'src/renderer/ConversationProcess.tsx',
+        'src/renderer/workspace-disclosure.ts', 'src/shared/native-records.ts',
         'src/renderer/CopyNoticeStack.tsx', 'src/renderer/CopyNoticeStack.css',
         'src/renderer/ReviewCount.tsx', 'src/renderer/ReviewCount.css'].includes(input)),
     ...desktopImports.filter(name => !['electron', 'node:fs', 'node:path'].includes(name)), ...rendererImports];
