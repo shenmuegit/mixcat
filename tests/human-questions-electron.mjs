@@ -19,10 +19,13 @@ initial.conversation = ['design', 'product'].map((nodeId, seq) => ({
   id: 'message-' + nodeId, seq, nodeId, taskId: null, threadId: null, turnId: null, itemId: null,
   direction: 'input', source: { kind: 'system' }, text: '请继续处理交付。', content: null, createdAt: question.createdAt,
 }));
-const commands=[],dirty=[];let nativeAttempts=0,answerAttempts=0,releaseNative,unavailable;
-window.mixcat={inspect:async id=>({id,status:'failed',error:'Fixture answer save failed'}),panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},chooseAttachments:async()=>[]};
+const commands=[],dirty=[],unknownAnswers=new Set();let nativeAttempts=0,releaseNative,unavailable,holdAnswer=true,releaseAnswer;
+window.mixcat={inspect:async id=>({id,status:unknownAnswers.has(id)?'running':'failed',error:'Fixture answer save failed'}),panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},chooseAttachments:async()=>[]};
 function Fixture(){const[snapshot,setSnapshot]=useState(initial),[error,setError]=useState(null);window.fixture={inspect:()=>({snapshot,commands,dirty}),free:(opinion=false)=>setSnapshot(s=>({...s,humanReviews:[...s.humanReviews,{...question,kind:opinion?'review':'question',id:opinion?'opinion-review':'free-question',checkpointId:opinion?'opinion-review':'free-question',title:opinion?'核对交付意见':question.title,content:'请补充需要的功能。'}]})),multi:(mixed=false)=>setSnapshot(s=>({...s,requests:[...s.requests,{key:'multi-native',id:4,projectId:'p',nodeId:'design',method:'item/tool/requestUserInput',params:{questions:[{id:'format',question:'交付形式？',options:[{label:'桌面'},{label:'网页'}]},{id:'theme',question:'配色？',options:mixed?null:[{label:'浅色'},{label:'深色'}]}]}}]})),history:()=>setSnapshot(s=>({...s,humanReviews:[...s.humanReviews,...Array.from({length:8},(_,i)=>({...question,id:'history-'+i,checkpointId:'history-'+i,status:'approved',content:'已回答的历史问题。'.repeat(30),decision:{comment:'保留历史回答',createdAt:''}}))]})),ask:()=>setSnapshot(s=>({...s,requests:[...s.requests,{key:'new-native',id:3,projectId:'p',nodeId:'design',method:'item/tool/requestUserInput',params:{questions:[{id:'latest',question:'新提问：是否继续？',options:[{label:'继续',description:'继续处理本任务'},{label:'补充要求',description:'先说明具体要求'}]}]}}]}))};
 window.fixture.releaseNative=()=>releaseNative?.();
+window.fixture.holdAnswer=()=>{holdAnswer=true;};
+window.fixture.answerWaiting=()=>!!releaseAnswer;
+window.fixture.releaseAnswer=outcome=>releaseAnswer?.(outcome);
 window.fixture.expire=key=>setSnapshot(s=>({...s,requests:s.requests.filter(request=>request.key!==key)}));
 window.fixture.unavailable=key=>{unavailable=key;};
 window.fixture.inbox=(extra=0)=>setSnapshot(s=>({...s,
@@ -37,13 +40,26 @@ async function execute(command,id,options){commands.push({command,id});setError(
    if(++nativeAttempts===1){await new Promise(done=>{releaseNative=done});if(options?.handleFailure==='caller')throw Error('Fixture native response failed');setError('Fixture native response failed');return null;}
    setSnapshot(s=>({...s,requests:s.requests.filter(r=>r.key!==command.requestKey)}));
  }
-if(command.type==='decide_review'){if(++answerAttempts===1){setError('Fixture answer save failed');return null;}setSnapshot(s=>({...s,humanReviews:s.humanReviews.map(r=>r.id===command.reviewId?{...r,status:'approved',decision:{commandId:id,reviewId:r.id,version:r.version,bundleHash:r.bundleHash,decision:'approved',comment:command.comment,createdAt:new Date().toISOString(),continuationTaskId:'continue'}}:r)}));}
+if(command.type==='decide_review'){
+  if(holdAnswer){
+    holdAnswer=false;
+    const outcome=await new Promise(done=>{releaseAnswer=done});
+    releaseAnswer=undefined;
+    if(outcome==='failed'){unknownAnswers.delete(id);setError('Fixture answer save failed');return null;}
+    if(outcome==='unknown'){unknownAnswers.add(id);return null;}
+  }
+  setSnapshot(s=>({...s,humanReviews:s.humanReviews.map(r=>r.id===command.reviewId?{...r,status:'approved',decision:{commandId:id,reviewId:r.id,version:r.version,bundleHash:r.bundleHash,decision:'approved',comment:command.comment,createdAt:new Date().toISOString(),continuationTaskId:'continue'}}:r)}));
+}
 return{snapshot:{projects:[],selected:snapshot,runtime:null}};}
 return <Workbench snapshot={snapshot} runtime={null} execute={execute} busy={false} error={error} onError={setError} onDirty={value=>dirty.push(value)}/>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);`, resolveDir: root, loader: 'tsx' }, outfile: path('renderer.js'), bundle: true, format: 'iife', platform: 'browser', logLevel: 'silent' });
 writeFileSync(path('index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root" style="height:100vh;display:flex"></div><script src="renderer.js"></script>');
 writeFileSync(path('main.cjs'), `const{app,BrowserWindow}=require('electron');for(const name of ['userData','sessionData','logs','crashDumps','temp'])app.setPath(name,require('node:path').join(${JSON.stringify(fixture)},name));app.commandLine.appendSwitch('disk-cache-dir',${JSON.stringify(path('cache'))});app.whenReady().then(()=>{const win=new BrowserWindow({width:1500,height:1100,show:false,webPreferences:{backgroundThrottling:false}});win.webContents.once('did-finish-load',()=>win.showInactive());win.loadFile(${JSON.stringify(path('index.html'))});});app.on('window-all-closed',()=>app.quit());`);
 const driver = await openRendererFixture(root, fixture), { click, fill, evaluate, poll, screenshot, rpc } = driver;
+async function pressAnswerKey(key, windowsVirtualKeyCode) {
+  await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode, ...(key === 'Enter' ? { text: '\r' } : {}) });
+  await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode });
+}
 const marker = id => `.react-flow__node[data-id="${id}"] .node-review-marker`;
 const openReview = id => click(marker(id));
 const markedNodes = () => evaluate("[...document.querySelectorAll('.node-review-marker')].map(button=>button.closest('.react-flow__node').dataset.id).sort()");
@@ -141,19 +157,50 @@ try {
   })()`));
   await evaluate("[...document.querySelectorAll('dialog .review-card button.question-option')].find(e=>e.textContent.includes('B. 界面设计稿')).focus()");
   assert(await evaluate("document.activeElement?.textContent.includes('B. 界面设计稿')"));
-  await rpc('Input.dispatchKeyEvent', { type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r' });
-  await rpc('Input.dispatchKeyEvent', { type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13 });
+  await pressAnswerKey('Enter', 13);
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  assert(await evaluate(`(() => {
+    const option = document.activeElement;
+    const status = option.querySelector('.review-action-status');
+    const bounds = status?.getBoundingClientRect();
+    return option.matches('dialog .question-option[aria-disabled="true"][aria-pressed="true"]') && option.textContent.includes('B. 界面设计稿')
+      && status?.textContent.includes('正在确认结果') && bounds
+      && status.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+  })()`), 'the submitted choice remains focused and locked while awaiting its result');
+  await pressAnswerKey('Enter', 13);
+  assert.equal((await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='decide_review').length, 1);
+  await screenshot('098-answer-sending.png');
+  await evaluate("window.fixture.releaseAnswer('failed')");
   await poll(() => evaluate("document.querySelector('dialog .review-failure')?.textContent.includes('Fixture answer save failed')"));
   assert.equal((await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='decide_review').length, 1);
   assert(!await evaluate("!!document.querySelector('dialog textarea')"));
-  await poll(() => evaluate("document.activeElement?.matches('dialog .review-card .question-option') && document.activeElement.textContent.includes('B. 界面设计稿')"));
-  await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
-  await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await poll(() => evaluate("document.activeElement?.matches('dialog .review-card .question-option:not([aria-disabled=true])') && document.activeElement.textContent.includes('B. 界面设计稿')"));
+  await screenshot('098-answer-retry.png');
+  await evaluate('window.fixture.holdAnswer()');
+  await pressAnswerKey('Enter', 13);
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  await evaluate("window.fixture.releaseAnswer('unknown')");
+  await poll(() => evaluate("!!document.querySelector('dialog .review-retry-action')"));
+  await pressAnswerKey('Enter', 13);
+  assert.equal((await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='decide_review').length, 2);
+  await pressAnswerKey('Tab', 9);
+  assert(await evaluate("document.activeElement.matches('dialog .review-retry-action')"));
+  await evaluate('window.fixture.holdAnswer()');
+  await pressAnswerKey('Enter', 13);
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  assert(await evaluate("document.activeElement.matches('dialog .review-retry-action[aria-disabled=true]')"), 'retry keeps the same control while checking the receipt');
+  await pressAnswerKey('Enter', 13);
+  assert.equal((await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='decide_review').length, 3);
+  await evaluate("window.fixture.releaseAnswer('success')");
   await poll(() => evaluate("document.querySelector('dialog .review-inbox-empty')?.textContent.includes('没有待处理')"));
   assert(await evaluate("!document.querySelector('dialog [data-review-id=saved-question]')"));
   const state=await evaluate('window.fixture.inspect()');
   assert.equal(state.snapshot.humanReviews[0].decision.comment,'B. 界面设计稿');
-  assert(state.commands.filter(c=>c.command.type==='decide_review').every(c=>c.id&&c.command.version===1&&c.command.bundleHash==='hash'&&c.command.comment==='B. 界面设计稿'));
+  const decisions = state.commands.filter(c=>c.command.type==='decide_review');
+  assert.equal(decisions.length, 3);
+  assert.notEqual(decisions[0].id, decisions[1].id);
+  assert.equal(decisions[1].id, decisions[2].id, 'an uncertain answer uses the original receipt on explicit retry');
+  assert(decisions.every(c=>c.id&&c.command.version===1&&c.command.bundleHash==='hash'&&c.command.comment==='B. 界面设计稿'));
   assert.equal(state.snapshot.requests[0].key,'approval');
   await poll(async () => (await markedNodes()).length === 0);
   await click('dialog button[aria-label="关闭弹窗"]');
@@ -167,7 +214,36 @@ try {
   await click('dialog button[aria-label="关闭弹窗"]');
   assert.equal(await evaluate("document.querySelector('.question-answer textarea').value"),'  加法和减法\n保留原始回答  ');
   await openReview('design');
+  await evaluate('window.fixture.holdAnswer()');
   await click('dialog .question-answer .primary','提交回答');
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  assert(await evaluate("document.activeElement.matches('dialog .question-answer .primary[aria-disabled=true]') && document.querySelector('dialog .question-answer textarea').readOnly"));
+  await evaluate("window.fixture.releaseAnswer('failed')");
+  await poll(() => evaluate("document.querySelector('dialog .review-failure')?.textContent.includes('Fixture answer save failed')"));
+  assert(await evaluate("document.activeElement.matches('dialog .question-answer .primary:not([aria-disabled=true])')"), 'failed free text keeps focus on its original submit button');
+  await evaluate('window.fixture.holdAnswer()');
+  await pressAnswerKey('Enter', 13);
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  await click('dialog .review-inbox-filters button','全部');
+  await evaluate("window.fixture.releaseAnswer('failed')");
+  await poll(() => evaluate("document.querySelector('dialog .review-failure')?.textContent.includes('Fixture answer save failed')"));
+  assert(await evaluate("document.activeElement.matches('dialog .review-inbox-filters [aria-pressed=true]')"), 'a failed reply preserves the focus the user moved to');
+  assert.equal(await evaluate("document.querySelector('dialog .question-answer textarea').value"),'  加法和减法\n保留原始回答  ');
+  await evaluate('window.fixture.holdAnswer()');
+  await click('dialog .question-answer .primary','提交回答');
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  await evaluate("window.fixture.releaseAnswer('unknown')");
+  await poll(() => evaluate("!!document.querySelector('dialog .review-retry-action')"));
+  await pressAnswerKey('Tab', 9);
+  assert(await evaluate("document.activeElement.matches('dialog .review-retry-action')"));
+  await evaluate('window.fixture.holdAnswer()');
+  await pressAnswerKey('Enter', 13);
+  await poll(() => evaluate('window.fixture.answerWaiting()'));
+  await evaluate("window.fixture.releaseAnswer('failed')");
+  await poll(() => evaluate("document.querySelector('dialog .review-failure')?.textContent.includes('Fixture answer save failed')"));
+  assert(await evaluate("document.activeElement.matches('dialog .question-answer .primary:not([aria-disabled=true])')"),
+    'a confirmed failed retry restores focus to the original free-answer submit button');
+  await pressAnswerKey('Enter', 13);
   await poll(()=>evaluate("window.fixture.inspect().snapshot.humanReviews.find(q=>q.id==='free-question').status==='approved'"));
   assert.equal((await evaluate('window.fixture.inspect()')).snapshot.humanReviews.find(q=>q.id==='free-question').decision.comment,'  加法和减法\n保留原始回答  ');
   await click('dialog button[aria-label="关闭弹窗"]');

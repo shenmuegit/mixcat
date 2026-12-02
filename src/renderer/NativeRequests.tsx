@@ -3,11 +3,21 @@ import type { NativeServerRequest } from '../shared/types';
 import { classifyNativeRequest, nativeApprovalDecisions } from '../shared/native-requests';
 import { Icon } from './Icon';
 
-export function QuestionOptions({ options, answer, onSelect }: { options: { label: string; description?: string }[]; answer?: string; onSelect: (answer: string) => void }) {
+export function QuestionOptions({ options, answer, disabled = false, selectedStatus, onSelect }: {
+  options: { label: string; description?: string }[]; answer?: string; disabled?: boolean; selectedStatus?: string; onSelect: (answer: string) => void;
+}) {
   if (!options.length) return null;
-  return <div className="question-options" role="group" aria-label="可选回答">{options.map(option => <button type="button" className="question-option" key={option.label} aria-pressed={answer === undefined ? undefined : answer === option.label} onClick={() => onSelect(option.label)}><span><strong>{option.label}</strong>{option.description && <span className="field-note">{option.description}</span>}</span>
-    {answer === option.label && <Icon name="check" size={16} />}
-  </button>)}</div>;
+  return <div className="question-options" role="group" aria-label="可选回答">{options.map(option => (
+    <button type="button" className="question-option" key={option.label}
+      aria-pressed={answer === undefined ? undefined : answer === option.label}
+      aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined}
+      onClick={() => { if (!disabled) onSelect(option.label); }}>
+      <span><strong>{option.label}</strong>{option.description && <span className="field-note">{option.description}</span>}
+        {answer === option.label && selectedStatus && <span className="field-note review-action-status" aria-hidden="true">{selectedStatus}</span>}
+      </span>
+      {answer === option.label && <Icon name="check" size={16} />}
+    </button>
+  ))}{selectedStatus && <span className="visually-hidden" role="status">{selectedStatus}</span>}</div>;
 }
 
 export type NativeQuestionFeedback = { state: 'sending' } | { state: 'failed' | 'unavailable'; message: string };
