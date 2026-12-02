@@ -510,12 +510,25 @@ test('project document titles align with the outline while the path remains navi
 
 test('settings separates appearance and account at desktop and scaled viewport sizes', async t => {
   const f = await openFeedFixture(t);
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await f.click('.icon-rail button[aria-label=设置]');
   const nav = '[aria-label="设置分区"]';
+  const layout = () => f.evaluate(`(() => {
+    const navigation=document.querySelector('${nav}'), section=document.querySelector('.settings-layout > section:not([hidden])');
+    return { navWidth:navigation.getBoundingClientRect().width, navHeight:[...navigation.querySelectorAll('button')].map(button=>button.getBoundingClientRect().height),
+      width:section.getBoundingClientRect().width, title:getComputedStyle(section.querySelector('h2')).fontSize,
+      motion:getComputedStyle(section).animationDuration, direction:getComputedStyle(navigation).flexDirection,
+      sideRule:getComputedStyle(navigation).borderInlineEndWidth, bottomRule:getComputedStyle(navigation).borderBlockEndWidth,
+      overflows:document.querySelector('.settings-page').scrollWidth>document.querySelector('.settings-page').clientWidth };
+  })()`);
   await f.poll(() => f.evaluate(`!!document.querySelector('${nav} button[aria-current=page]')`));
   assert.equal(await f.evaluate(`document.querySelector('${nav} button[aria-current=page]').textContent`), '外观');
+  assert.deepEqual(await layout(), { navWidth: 160, navHeight: [32, 32], width: 650, title: '18px', motion: '0.14s',
+    direction: 'column', sideRule: '1px', bottomRule: '0px', overflows: false });
   await f.click(`${nav} button`, 'Codex 账号');
   assert(await f.evaluate('!document.querySelector(".account-settings").hidden && document.querySelector(".appearance-settings").hidden'));
+  assert.equal((await layout()).title, '18px');
+  assert.equal((await layout()).motion, '0.14s');
   await f.screenshot('settings-account.png');
   await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
   await f.poll(() => f.evaluate(`innerWidth===1100 && getComputedStyle(document.querySelector('${nav}')).flexDirection==="row"`));
@@ -523,7 +536,14 @@ test('settings separates appearance and account at desktop and scaled viewport s
   await f.poll(() => f.evaluate('innerWidth===880'));
   await f.click(`${nav} button`, '外观');
   await f.poll(() => f.evaluate(`(() => { const nav = document.querySelector('${nav}').getBoundingClientRect(); const panel = document.querySelector('.appearance-settings').getBoundingClientRect(); return panel.height > 0 && nav.bottom <= panel.top && panel.right <= innerWidth; })()`));
+  assert.deepEqual(await layout(), { navWidth: 650, navHeight: [32, 32], width: 650, title: '18px', motion: '0.14s',
+    direction: 'row', sideRule: '0px', bottomRule: '1px', overflows: false });
   await f.screenshot('settings-compact.png');
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await f.click(`${nav} button`, 'Codex 账号');
+  assert.equal((await layout()).motion, '0s');
+  await f.pressKey('Escape', 'Escape', 27);
+  assert(await f.evaluate('!document.querySelector(".account-settings").hidden'));
 });
 
 test('notes sidebar uses the same heading and plus while preserving root creation and saved content', async t => {

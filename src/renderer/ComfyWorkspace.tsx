@@ -26,6 +26,7 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
   const loadedCursors = useRef<string[]>([]), refreshCursor = useRef(0);
   const refreshingRuns = useRef(false);
   const runSelection = useRef<string | undefined>(undefined), runsOpener = useRef<HTMLButtonElement>(null);
+  const providersOpener = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (props.workRequest) { setFeedback(props.workRequest); setAssistantOpen(true); } }, [props.workRequest?.id]);
   const hidden = obscured || overlay || sessionOverlay || providersOpen || runsOpen || versionsOpen || preparation === 'closed';
   const command = async (value: WorkspaceInput) => {
@@ -100,6 +101,10 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
     setRunsOpen(false);
     requestAnimationFrame(() => runsOpener.current?.focus({ preventScroll: true }));
   }
+  function closeProviders() {
+    setProvidersOpen(false);
+    requestAnimationFrame(() => providersOpener.current?.focus({ preventScroll: true }));
+  }
   async function output(run: RunView, assetId: string, open: boolean) {
     const result = await command({ type: 'feedback', runId: run.id, assetId }) as ComfyFeedback;
     if (!alive.current) return;
@@ -109,7 +114,7 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
   }
   return <main className="workbench session-workbench comfy-workspace">
     <header className="project-header"><div className="project-statusbar"><strong>ComfyUI</strong><span role="status">{preparation === 'ready' ? '原生画布已就绪' : preparation === 'preparing' ? '正在准备官方运行环境…' : preparation === 'closed' ? '画布已安全关闭' : '准备未完成'}</span></div><div className="project-controls">
-      <button className="button secondary compact" onClick={() => setProvidersOpen(true)}>供应商</button>
+      <button ref={providersOpener} className="button secondary compact" aria-haspopup="dialog" onClick={() => setProvidersOpen(true)}>供应商</button>
       <button ref={runsOpener} className="button secondary compact" aria-haspopup="dialog"
         onClick={() => { setRunsOpen(true); void act('runs', () => refreshRuns()); }}>运行记录 {page.runs.length}</button>
       <button className="button secondary compact" onClick={() => { setVersionsOpen(true); void act('versions', async () => { const result = await command({ type: 'versions' }) as ComfyVersions; if (alive.current) { setVersions(result); setVersion(result.recovery[0]?.beforeVersionId ?? result.versions[0] ?? ''); setRecoveryRequestId(result.recovery[0]?.requestId ?? ''); } }); }}>版本恢复</button>
@@ -122,7 +127,7 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
       <div className="comfy-native-frame" ref={frame} tabIndex={-1}>{preparation !== 'ready' && <div className="panel-empty"><h3>{preparation === 'preparing' ? '正在准备官方 ComfyUI' : preparation === 'closed' ? '画布已关闭' : 'ComfyUI 准备未完成'}</h3><p>首次启动需要准备官方 CPU 运行环境。准备完成后才可运行工作流。</p>{preparation !== 'preparing' && <button className="button secondary" disabled={!!pending} onClick={() => void act('retry', async () => { await command({ type: 'retry' }); setPreparation('preparing'); setGeneration(null); setAttempt(value => value + 1); })}>重新打开画布</button>}</div>}</div>
       <div className="comfy-canvas-footer"><span>完整官方画布 · 使用项目供应商连接</span><button className="text-button" disabled={!!pending || preparation === 'closed'} onClick={() => void act('close', async () => { await command({ type: 'close' }); if (alive.current) setPreparation('closed'); })}>安全关闭画布</button></div>
     </section><aside id="node-details-drawer" className="detail-panel session-detail" hidden={!assistantOpen} aria-label="ComfyUI 助手"><div className="comfy-session-actions"><button className="text-button" onClick={() => pane.current?.history()}>项目会话历史</button><button className="text-button" onClick={() => pane.current?.reviews()}>待人工核对</button><button className="text-button" onClick={() => void props.execute({ type: 'stop', projectId })}>停止助手本轮</button></div><SessionPane {...props} ref={pane} nodeId={nodeId} visible={assistantOpen} onClose={() => { setAssistantOpen(false); frame.current?.focus(); }} onOpen={() => setAssistantOpen(true)} obscured={obscured || providersOpen || runsOpen || versionsOpen} onObscured={setSessionOverlay} workRequest={feedback ?? props.workRequest} /></aside></div>
-    {providersOpen && <ComfyProviderSettings projectId={projectId} onClose={() => setProvidersOpen(false)} />}
+    {providersOpen && <ComfyProviderSettings projectId={projectId} onClose={closeProviders} />}
     {runsOpen && <ComfyRunHistory page={page} selected={selectedRun} error={error} loading={pending === 'runs'} busy={!!pending}
       onClose={closeRuns} onMore={cursor => void act('more', () => refreshRuns(cursor))}
       onSelect={runId => void act('inspect', () => inspect(runId))}

@@ -10,7 +10,6 @@
   background: var(--theme-sidebar);
   box-shadow: none;
   color: var(--theme-text);
-  animation: none;
 }
 
 .account-access { --account-action-fill: var(--theme-text); }
