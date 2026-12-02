@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { FeedCollectionSummary } from '../shared/feed';
 import { feedTime, feedRunLabel, scheduleLabel } from './FeedCollection';
 import { useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
 import type { FeedExecute } from './FeedWorkspace';
 import { Icon } from './Icon';
 import { Dialog } from './Dialog';
-import { FeedExecutionComparisonCard } from './FeedExecutionComparison';
 export { FeedNewCollection } from './FeedNewCollection';
 function FeedEditCollection({ item, execute, memory, onClose, onDone, disabled }: { item: FeedCollectionSummary; execute: FeedExecute; memory?: FeedFormMemory; onClose(): void; onDone(): void; disabled: boolean }) {
   const initial = { name: item.name, instruction: item.instruction, base: { name: item.name, instruction: item.instruction, revision: item.revision } };
@@ -52,7 +51,7 @@ function FeedDeleteCollection({ item, execute, memory, onClose, onDone, onRefres
     <div className="modal-actions"><button ref={cancel} type="button" className="button secondary" disabled={form.busy} onClick={onClose}>取消</button><button className="button primary danger-button" disabled={disabled || blocked || form.busy}>{form.busy ? '删除中…' : form.value.pending ? '重试删除' : '永久删除'}</button></div>
   </form></Dialog>;
 }
-export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, memory, disabled = false, active = true, compact = false, selectedId, onDeleted }: { execute: FeedExecute; revision: string; onOpen(id: string, button: HTMLButtonElement): void; onNew(button: HTMLButtonElement): void; onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; compact?: boolean; selectedId?: string; onDeleted?(id: string): void }) {
+export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, memory, disabled = false, active = true, compact = false, selectedId, onDeleted, beforeCollections }: { execute: FeedExecute; revision: string; onOpen(id: string, button: HTMLButtonElement): void; onNew(button: HTMLButtonElement): void; onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; compact?: boolean; selectedId?: string; onDeleted?(id: string): void; beforeCollections?: ReactNode }) {
   const [refresh, setRefresh] = useState(0), [menu, setMenu] = useState<{ item: FeedCollectionSummary; x: number; y: number } | null>(null), [deleting, setDeleting] = useState<FeedCollectionSummary | null>(null), [editing, setEditing] = useState<FeedCollectionSummary | null>(null);
   const list = useRef<HTMLElement>(null), menuRef = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement | null>(null);
   const page = useFeedPage<FeedCollectionSummary>({ type: 'list_feed_collections' }, 'collectionPage', execute, `${revision}:${refresh}`, onError);
@@ -83,7 +82,7 @@ export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, 
   function closeDialog() { setDeleting(null); setEditing(null); requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true })); }
   return <section ref={list} className={`feed-collection-list${compact ? ' sidebar-feed-list' : ''}`} aria-label={compact ? '信息流列表' : '采集任务'} tabIndex={-1}>
     {compact && <header><h2>信息流</h2><button type="button" className="icon-button" aria-label="新建信息流" title="新建信息流" disabled={disabled} onClick={event => onNew(event.currentTarget)}><Icon name="plus" size={16} /></button></header>}
-    {compact && <FeedExecutionComparisonCard execute={execute} revision={revision} />}
+    {beforeCollections}
     {page.items.length ? <div className={compact ? 'workspace-list' : 'project-grid'}>{page.items.map(item => <button className={compact ? `sidebar-feed-item${selectedId === item.id ? ' active' : ''}` : 'project-card feed-card'} type="button" key={item.id} aria-label={item.name} aria-current={compact && selectedId === item.id ? 'page' : undefined} aria-haspopup="menu" onClick={event => onOpen(item.id, event.currentTarget)} onContextMenu={event => openMenu(event, item)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openMenu(event, item); }}>
       {compact ? <><Icon name="nodes" size={14} /><span className="sidebar-item-copy"><span>{item.name}</span><small>{item.requestCount || item.attentionCount ? '需要你处理' : item.queueHeld ? '队列待继续' : item.activeRun ? feedRunLabel(item.activeRun) : scheduleLabel(item.schedule)}</small></span></> : <>
       <div className="project-card-top"><span className="project-icon"><Icon name="nodes" size={22} /></span><span className="feed-card-status">{item.requestCount || item.attentionCount ? '需要你处理' : item.queueHeld ? '队列待继续' : item.activeRun ? feedRunLabel(item.activeRun) : scheduleLabel(item.schedule)}</span></div>

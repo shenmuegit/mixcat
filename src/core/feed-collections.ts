@@ -6,7 +6,7 @@ import { decodeString } from 'micromark-util-decode-string';
 import type { FeedAdmission, FeedCollection, FeedCollectionCommand, FeedConversationEntry, FeedInput, FeedPage, FeedRun, FeedRunInput, FeedTrigger } from '../shared/feed.js';
 import { FeedStore, feedCollectionDataPath } from './feed-store.js';
 import { FeedService } from './feed.js';
-import { feedScheduleSchema, feedTimeZoneSchema } from './feed-scheduler.js';
+import { feedScheduleSchema } from './feed-scheduler.js';
 import { ensureProjectDirectory } from './paths.js';
 import { requireProjectDirectoryWritable } from './project-deletion.js';
 
@@ -21,7 +21,6 @@ const changesSchema = z.strictObject({ name: z.string().trim().min(1).max(512).o
 const pageFields = { collectionId: feedId, runId: feedId.optional(), cursor: z.string().max(4096).optional(), limit: z.number().int().min(1).max(200).optional() };
 export const collectionCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('list_feed_collections'), cursor: z.string().max(4096).optional(), limit: z.number().int().min(1).max(200).optional() }),
-  z.strictObject({ type: z.literal('get_feed_execution_comparison'), timeZone: feedTimeZoneSchema }),
   z.strictObject({ type: z.literal('set_feed_schedule'), collectionId: feedId, expectedRevision: z.number().int().positive(), requestId: feedId, schedule: feedScheduleSchema }),
   z.strictObject({ type: z.enum(['pause_feed_schedule', 'resume_feed_schedule']), collectionId: feedId, expectedRevision: z.number().int().positive(), requestId: feedId }),
   z.strictObject({ type: z.literal('create_feed_collection'), requestId: feedId, name: z.string().trim().min(1).max(512), directory: z.string().min(1).max(32768).optional(), instruction: text, sourcePreferences: sourcePreferences.optional(), input: inputSchema, trigger: z.enum(['collect', 'research', 'message']).optional(), capabilities: feedCapabilities.optional() }),
@@ -43,7 +42,7 @@ export const collectionCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('feed_capabilities'), collectionId: feedId.optional(), modelsOnly: z.boolean().optional() }),
   z.strictObject({ type: z.literal('respond_feed_native'), collectionId: feedId, requestKey: z.string().min(1), result: z.unknown() }),
 ]);
-export const collectionCommandTypes = ['list_feed_collections', 'get_feed_execution_comparison', 'set_feed_schedule', 'pause_feed_schedule', 'resume_feed_schedule', 'create_feed_collection', 'get_feed_collection', 'edit_feed_collection', 'run_feed_collection', 'send_feed_message', 'stop_feed_run', 'cancel_feed_run', 'reconcile_feed_run', 'steer_feed_run', 'continue_feed_queue', 'delete_feed_collection', 'read_feed_history', 'list_feed_runs', 'list_feed_results', 'list_feed_failures', 'load_feed_native_history', 'feed_capabilities', 'respond_feed_native', 'connect_feed_notion', 'read_feed_notion', 'search_feed_notion', 'list_feed_notion_pages', 'list_feed_notion_children', 'create_feed_notion_page', 'set_feed_notion_target'];
+export const collectionCommandTypes = ['list_feed_collections', 'set_feed_schedule', 'pause_feed_schedule', 'resume_feed_schedule', 'create_feed_collection', 'get_feed_collection', 'edit_feed_collection', 'run_feed_collection', 'send_feed_message', 'stop_feed_run', 'cancel_feed_run', 'reconcile_feed_run', 'steer_feed_run', 'continue_feed_queue', 'delete_feed_collection', 'read_feed_history', 'list_feed_runs', 'list_feed_results', 'list_feed_failures', 'load_feed_native_history', 'feed_capabilities', 'respond_feed_native', 'connect_feed_notion', 'read_feed_notion', 'search_feed_notion', 'list_feed_notion_pages', 'list_feed_notion_children', 'create_feed_notion_page', 'set_feed_notion_target'];
 export const activeFeedRun = (run: FeedRun) => ['starting', 'running', 'stopping', 'needs_reconciliation'].includes(run.status);
 export const feedNow = () => new Date().toISOString();
 

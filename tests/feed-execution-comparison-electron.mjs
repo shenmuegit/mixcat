@@ -18,13 +18,15 @@ function seed(root) {
     collection.queueHeld = true;
     collections.save(collection);
     const template = collections.run(initial.runId);
-    function run(id, startedAt, trigger) {
-      collections.saveRun({ ...template, id, startedAt, trigger, status: 'completed', dispatchState: 'acknowledged',
-        threadId: 'native-thread', turnId: `native-${id}`, goalChecked: true });
+    function run(id, startedAt, trigger, times = {}) {
+      collections.saveRun({ ...template, id, startedAt, nativeStartedAt: startedAt, trigger, status: 'completed', dispatchState: 'acknowledged',
+        threadId: 'native-thread', turnId: `native-${id}`, goalChecked: true, ...times });
     }
     run('previous', '2026-03-04T18:20:00Z', 'schedule');
     run('current-first', '2026-03-09T04:01:00Z', 'collect');
     run('current-rerun', '2026-03-09T15:30:00Z', 'collect');
+    run('bounded-only', '2026-03-09T16:00:00Z', 'collect', { nativeStartedAt: undefined, completedAt: '2026-03-09T16:30:00Z' });
+    run('ambiguous-day', '2026-03-09T03:58:00Z', 'collect', { nativeStartedAt: undefined, completedAt: '2026-03-09T04:02:00Z' });
     run('excluded-chat', '2026-03-10T14:00:00Z', 'message');
   } finally {
     store.close();
@@ -42,10 +44,10 @@ test('the compiled feed drawer keeps weekly readouts, details and retry in sync'
   const content = selector => f.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent`);
   await f.poll(async () => (await content(card))?.includes('America/New_York'));
   const comparison = await content(card);
-  assert.match(comparison, /本周\s*2 次.*03\/09.*03\/15/);
+  assert.match(comparison, /本周\s*3 次.*03\/09.*03\/15/);
   assert.match(comparison, /上周\s*1 次.*03\/02.*03\/08/);
-  assert.match(comparison, /保留.*采集/);
-  assert.match(await f.evaluate(`document.querySelector('${monday}').ariaLabel`), /本周.*2 次.*上周.*无记录/);
+  assert.match(comparison, /现有采集.*另有 1 次执行日期未确认/);
+  assert.match(await f.evaluate(`document.querySelector('${monday}').ariaLabel`), /本周.*3 次.*上周.*无记录/);
   assert.match(await f.evaluate(`document.querySelector('${tuesday}').ariaLabel`), /本周.*0 次.*上周.*0 次/);
   assert.match(await f.evaluate(`document.querySelector('${card} .feed-execution-day:nth-child(3)').ariaLabel`), /本周.*未来.*上周.*1 次/);
   assert.equal(await f.evaluate(`getComputedStyle(document.querySelector('${card} .feed-execution-data')).animationDuration`), '0.18s');
@@ -74,7 +76,7 @@ test('the compiled feed drawer keeps weekly readouts, details and retry in sync'
   const dialog = 'dialog[aria-label="采集执行明细"]';
   await f.poll(() => f.evaluate(`document.querySelector('${dialog}')?.open`));
   const detail = await content(dialog);
-  assert.match(detail, /本周.*03\/09.*2 次.*技术动态.*11:30:00.*技术动态.*00:01:00/);
+  assert.match(detail, /本周.*03\/09.*3 次.*技术动态.*启动时间未确认.*技术动态.*11:30:00.*技术动态.*00:01:00/);
   assert.match(detail, /上周.*03\/02.*无记录/);
   assert.doesNotMatch(detail, /内部采集提示/);
   await f.screenshot('feed-detail.png');
@@ -83,11 +85,21 @@ test('the compiled feed drawer keeps weekly readouts, details and retry in sync'
   await key('ArrowRight', 39);
   assert.equal(await f.evaluate(`document.activeElement === document.querySelector('${tuesday}')`), true);
 
+  const commandCount = type => commands.filter(command => command === type).length;
+  const comparisonReads = commandCount('get_feed_execution_comparison'), collectionReads = commandCount('list_feed_collections');
+  const currentSnapshot = f.engine.feed.snapshot();
+  f.emitFeed(currentSnapshot);
+  await f.poll(() => commandCount('list_feed_collections') > collectionReads);
+  assert.equal(commandCount('get_feed_execution_comparison'), comparisonReads);
+
   f.rejectNext(command => command.type === 'get_feed_execution_comparison', '受控读取失败');
+  const collectionId = currentSnapshot.collections[0].id;
+  const collection = (await f.engine.command({ type: 'get_feed_collection', collectionId })).feed.collection.collection;
+  await f.engine.command({ type: 'edit_feed_collection', collectionId, expectedRevision: collection.revision,
+    requestId: 'fixture-refresh', changes: { instruction: '更新采集说明' } });
   const persisted = f.engine.feed.snapshot();
-  f.emitFeed(persisted);
   await f.poll(async () => (await content(`${card} [role=alert]`))?.includes('受控读取失败'));
-  assert.match(await content(card), /本周\s*2 次/);
+  assert.match(await content(card), /本周\s*3 次/);
   await f.click(`${card} button`, '重试');
   await f.poll(() => f.evaluate(`!document.querySelector('${card} [role=alert]')`));
   assert.deepEqual(f.engine.feed.snapshot(), persisted);
@@ -111,6 +123,17 @@ test('the compiled feed drawer keeps weekly readouts, details and retry in sync'
   await f.poll(async () => (await content('.feed-collection h2')) === '技术动态');
   await f.click('.icon-rail button[aria-label="项目"]');
   assert.equal(await f.evaluate(`document.querySelector('${card}') === null`), true);
+  f.rejectNext(command => command.type === 'get_feed_execution_comparison', '切回时读取失败');
+  await f.click('.icon-rail button[aria-label="信息流"]');
+  assert.equal(await f.evaluate("document.querySelector('#workspace-sidebar-content').inert"), false);
+  await f.poll(async () => (await content(`${card} [role=alert]`))?.includes('切回时读取失败'));
+  assert.match(await content(card), /本周\s*3 次/);
+  await f.click(`${card} button`, '重试');
+  await f.poll(() => f.evaluate(`!document.querySelector('${card} [role=alert]')`));
+  f.rejectNext(command => command.type === 'get_feed_execution_comparison', '新数据源读取失败');
+  f.emitFeed({ ...persisted, generation: persisted.generation + 1 });
+  await f.poll(async () => (await content(`${card} [role=alert]`))?.includes('新数据源读取失败'));
+  assert.doesNotMatch(await content(card), /本周|上次读取/);
   assert.ok(commands.includes('get_feed_execution_comparison'));
   assert.ok(!commands.some(command => ['run_feed_collection', 'send_feed_message', 'reconcile_feed_run'].includes(command)));
 });

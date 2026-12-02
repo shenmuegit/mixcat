@@ -482,6 +482,7 @@ export class WorkflowEngine {
   }
   private async executeCommand(command: AppCommand, admissionEpoch = 0, actionId?: string): Promise<AppReply> {
     if (!command || typeof command !== 'object' || this.closed) throw new Error('应用后台不可用。');
+    if (command.type === 'get_feed_execution_comparison') return { snapshot: this.snapshot(), feedExecutionComparison: this.feed.readExecutionComparison(command) };
     if (isFeedCommand(command)) return { snapshot: this.snapshot(), feed: await this.feed.command(command) };
     if (command.type === 'get_notes' || command.type === 'update_note') {
       const store = this.notes ??= new NotesStore(this.options.workbenchRoot);

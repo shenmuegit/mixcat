@@ -1,14 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { FeedExecutionComparison, FeedExecutionDay, FeedExecutionRun, FeedExecutionWeek } from '../shared/feed';
+import type { FeedExecutionComparison, FeedExecutionDay, FeedExecutionRun, FeedExecutionWeek, FeedSnapshot } from '../shared/feed';
 import { Dialog } from './Dialog';
 import { feedRunLabel } from './FeedCollection';
-import type { FeedExecute } from './FeedWorkspace';
 import './FeedExecutionComparison.css';
 
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const weekNames = ['本周', '上周'] as const;
 const triggerNames: Record<FeedExecutionRun['trigger'], string> = {
-  collect: '手动采集', schedule: '定时采集', catchup: '补跑采集', research: '研究采集',
+  collect: '手动采集', schedule: '定时采集', catchup: '补跑采集', research: '研究采集', message: '对话中采集',
 };
 
 const dateText = (date: string) => date.replaceAll('-', '/');
@@ -30,15 +29,19 @@ function localCalendar() {
   return { day: formatter.format(new Date()), timeZone: formatter.resolvedOptions().timeZone };
 }
 
-export function FeedExecutionComparisonCard({ execute, revision }: { execute: FeedExecute; revision: string }) {
-  const id = useId();
+async function readComparison(timeZone: string) {
+  const reply = await window.mixcat.command({ id: crypto.randomUUID(), command: { type: 'get_feed_execution_comparison', timeZone } });
+  if (!reply.feedExecutionComparison) throw new Error('执行统计未返回结果。');
+  return reply.feedExecutionComparison;
+}
+
+export function useFeedExecutionComparison(snapshot: FeedSnapshot | null, active: boolean) {
   const [calendar, setCalendar] = useState(localCalendar);
-  const [comparison, setComparison] = useState<FeedExecutionComparison>();
+  const [lastResult, setLastResult] = useState<FeedExecutionComparison>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
-  const read = useRef(execute);
-  read.current = execute;
+  const generation = snapshot?.generation, revision = snapshot?.revision, storageError = snapshot?.storageError;
 
   useEffect(() => {
     function updateCalendar() {
@@ -51,24 +54,30 @@ export function FeedExecutionComparisonCard({ execute, revision }: { execute: Fe
   }, []);
 
   useEffect(() => {
+    if (!active) return;
     let current = true;
     setLoading(true);
-    void read.current({ type: 'get_feed_execution_comparison', timeZone: calendar.timeZone }).then(reply => {
-      if (!reply.executionComparison) throw new Error('执行统计未返回结果。');
-      if (current) { setComparison(reply.executionComparison); setError(''); }
+    void readComparison(calendar.timeZone).then(reply => {
+      if (current) { setLastResult(reply); setError(''); }
     }).catch(caught => {
       if (current) setError(caught instanceof Error ? caught.message : String(caught));
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [calendar.day, calendar.timeZone, revision, retry]);
+  }, [active, calendar.day, calendar.timeZone, generation, revision, storageError, retry]);
 
+  const comparison = generation === undefined || lastResult?.generation === generation ? lastResult : undefined;
+  return { comparison, loading, error, onRetry: () => setRetry(value => value + 1) };
+}
+
+export function FeedExecutionComparisonCard({ comparison, loading, error, onRetry }: ReturnType<typeof useFeedExecutionComparison>) {
+  const id = useId();
   return <section className="feed-execution-comparison" aria-labelledby={id}>
     <h3 id={id}>采集执行对比</h3>
     {comparison && (comparison.collectionCount ? <ExecutionChart comparison={comparison} /> : <p className="feed-execution-caption">暂无采集记录</p>)}
     {!comparison && loading && !error && <p className="feed-execution-caption" role="status">正在读取执行统计…</p>}
     {error && <div className="feed-execution-error">
       <p role="alert">执行统计读取失败。{error}{comparison && ' 当前显示上次读取的统计。'}</p>
-      <button type="button" className="feed-execution-action" disabled={loading} onClick={() => setRetry(value => value + 1)}>{loading ? '正在重试…' : '重试'}</button>
+      <button type="button" className="feed-execution-action" disabled={loading} onClick={onRetry}>{loading ? '正在重试…' : '重试'}</button>
     </div>}
   </section>;
 }
@@ -108,12 +117,13 @@ function ExecutionChart({ comparison }: { comparison: FeedExecutionComparison })
   }
 
   return <div className="feed-execution-data">
-    <p className="feed-execution-caption">保留采集 · 已确认执行</p>
+    <p className="feed-execution-caption">现有采集 · 已确认执行</p>
     <div className="feed-execution-periods">{weeks.map((week, index) => <div key={weekNames[index]} className="feed-execution-period">
       <span aria-hidden="true" className="feed-execution-swatch" data-series={index} />
       <span>{weekNames[index]}</span><strong>{week.total === null ? '无记录' : countText(week.total)}</strong>
       <span className="feed-execution-dates">{periodText(week)}</span>
     </div>)}</div>
+    {comparison.unknownStartCount > 0 && <p className="feed-execution-caption">另有 {countText(comparison.unknownStartCount)}执行日期未确认</p>}
     <div className="feed-execution-axis"><span>{timeZone}</span><span>次</span></div>
     <div className="feed-execution-plot" role="group" aria-label="采集执行次数，使用左右方向键选择日期" onMouseLeave={() => setHovered(null)}>
       {current.days.map((day, index) => <button type="button" key={index} className="feed-execution-day" data-highlighted={highlighted === index}
@@ -143,14 +153,16 @@ function ExecutionDetails({ comparison, index, onClose }: { comparison: FeedExec
   const { weeks, timeZone } = comparison;
   const time = new Intl.DateTimeFormat('zh-CN', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   return <Dialog title="采集执行明细" closeLabel="关闭采集执行明细" onClose={onClose} descriptionId={descriptionId} className="feed-execution-details">
-    <p id={descriptionId} className="feed-execution-caption">周{weekdays[index]} · {timeZone} · 保留采集的已确认执行</p>
+    <p id={descriptionId} className="feed-execution-caption">周{weekdays[index]} · {timeZone} · 现有采集</p>
     <div className="feed-execution-detail-weeks">{weeks.map((week, series) => {
       const day = week.days[index];
       return <section key={weekNames[series]}>
         <h3>{weekNames[series]} <time dateTime={day.date}>{dateText(day.date)}</time></h3>
         <p>{dayText(day)}</p>
         {!!day.runs.length && <ul>{day.runs.map(run => <li key={run.id}>
-          <strong>{run.collectionName}</strong><time dateTime={run.startedAt}>{time.format(new Date(run.startedAt))}</time>
+          <strong>{run.collectionName}</strong>{run.startedAt
+            ? <time dateTime={run.startedAt}>{time.format(new Date(run.startedAt))}</time>
+            : <small>启动时间未确认</small>}
           <span>{triggerNames[run.trigger]} · {feedRunLabel(run)}</span>
         </li>)}</ul>}
       </section>;

@@ -182,6 +182,7 @@ dialog.feed-execution-details { width: min(640px, calc(100vw - 32px)); }
 
 .feed-execution-detail-weeks li strong { font-weight: 600; }
 .feed-execution-detail-weeks li time { font-variant-numeric: tabular-nums; }
+.feed-execution-detail-weeks li small { color: var(--theme-muted); font-size: 12px; }
 .feed-execution-detail-weeks li span { grid-column: 1 / -1; color: var(--theme-muted); font-size: 12px; }
 
 @media (prefers-reduced-motion: reduce) {
