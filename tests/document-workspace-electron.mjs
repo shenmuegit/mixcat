@@ -51,7 +51,6 @@ try {
   const clean = () => poll(() => evaluate("!document.querySelector('.item-detail-heading')?.textContent.includes('未保存')&&!document.querySelector('.item-detail-heading')?.textContent.includes('保存中')"));
   console.log('Document workspace: initial live preview / CRLF');
   await click('.project-card'); await poll(() => evaluate("document.querySelector('.project-controls .button')?.getBoundingClientRect().height>0"));
-  const workflowControlHeight = await evaluate("document.querySelector('.project-controls .button').getBoundingClientRect().height");
   await choose('文档');
   await poll(() => evaluate(`!!document.querySelector('.document-file[data-document-path="${alignedPath}"]')`));
   assert.equal(await evaluate(`!!document.querySelector('.document-file[data-document-path="${alignedPath}"] small')`), false);
@@ -64,19 +63,12 @@ try {
   assert(Math.abs(dividerBounds.top - dividerBounds.toolbarBottom) < 1 && Math.abs(dividerBounds.bottom - dividerBounds.listBottom) < 1, 'tree divider starts below the toolbar even before a document is selected');
   const documentLayout = () => evaluate("(()=>{const pane=document.querySelector('.management-detail'),buttons=[...pane.querySelectorAll('.item-detail-heading button')];return {empty:!!pane.querySelector('.management-placeholder'),left:document.querySelector('[aria-label=调整文件树宽度]').getBoundingClientRect().top,right:document.querySelector('[aria-label=调整大纲宽度]').getBoundingClientRect().top,outline:document.querySelector('.document-sidebar').getBoundingClientRect().top,visibleActions:buttons.filter(e=>getComputedStyle(e).visibility==='visible').length,disabledActions:buttons.every(e=>e.disabled),thumb:!!document.querySelector('[aria-label=滚动文档正文]')};})()");
   const emptyWide = await documentLayout();
-  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-  await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-  const emptyNarrow = await documentLayout();
-  await evaluate("document.querySelector('.management-body').style.maxHeight='200px'");
-  await evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
-  assert.equal(await evaluate("(()=>{const pane=document.querySelector('.management-detail');return pane.scrollHeight>pane.clientHeight;})()"), true, 'the compressed empty pane actually overflows');
-  assert.equal((await documentLayout()).thumb, false, 'an overflowing empty placeholder still has no document scroll thumb');
-  await evaluate("document.querySelector('.management-body').style.maxHeight=''");
-  await rpc('Emulation.clearDeviceMetricsOverride');
   await click('.document-file', '实时预览验收');
   await poll(() => evaluate("!!document.querySelector('.document-reading .project-markdown')"));
   const selectedWide = await documentLayout();
   assert(['left','right','outline'].every(name => Math.abs(emptyWide[name] - selectedWide[name]) < 1), `empty/selected layout: ${JSON.stringify({emptyWide,selectedWide})}`);
+  await mode('收起大纲'); await mode('展开大纲');
+  await choose('工作流'); await choose('文档');
   for (const path of ['docs/未命名.md', 'docs/未命名 2.md']) {
     await click('.management-actions button', '新建文档');
     await poll(() => evaluate(`!!document.querySelector('.document-file.is-selected[data-document-path="${path}"]') && !!document.querySelector('.document-editing')`));
@@ -116,9 +108,21 @@ try {
   await choose('工作流'); await choose('文档');
   await poll(async () => Math.abs((await documentLayout()).right - emptyWide.right) < 1);
   const emptyAgain = await documentLayout();
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  const emptyNarrow = await documentLayout();
+  await evaluate("document.querySelector('.management-body').style.maxHeight='200px'");
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  assert.equal(await evaluate("(()=>{const pane=document.querySelector('.management-detail');return pane.scrollHeight>pane.clientHeight;})()"), true, 'the compressed empty pane actually overflows');
+  assert.equal((await documentLayout()).thumb, false, 'an overflowing empty placeholder still has no document scroll thumb');
+  await evaluate("document.querySelector('.management-body').style.maxHeight=''");
   for (const empty of [emptyWide, emptyNarrow, emptyAgain]) assert(empty.empty && empty.visibleActions === 0 && empty.disabledActions && !empty.thumb);
   await click('.document-file', '实时预览验收');
   await poll(() => evaluate("!!document.querySelector('.document-reading .project-markdown')"));
+  const selectedNarrow = await documentLayout();
+  assert(['left', 'right', 'outline'].every(name => Math.abs(emptyNarrow[name] - selectedNarrow[name]) < 1), `narrow empty/selected layout: ${JSON.stringify({emptyNarrow, selectedNarrow})}`);
+  await rpc('Emulation.clearDeviceMetricsOverride');
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   checks.push('empty and selected divider alignment, direct empty files, title-driven rename and permanent deletion from the context menu');
   const paneAlignment = () => evaluate("(()=>{const pane=document.querySelector('.management-detail'),toolbar=pane.querySelector('.item-detail-heading'),outline=document.querySelector('.document-sidebar'),line=document.querySelector('[aria-label=调整大纲宽度]');return {searchBorder:getComputedStyle(document.querySelector('.document-workspace .management-filters')).borderBottomWidth,toolbarBorder:getComputedStyle(toolbar).borderBottomWidth,outlineTop:outline.getBoundingClientRect().top,toolbarBottom:toolbar.getBoundingClientRect().bottom,lineTop:line.getBoundingClientRect().top,outlineTitle:outline.querySelector('h2').getBoundingClientRect().top,contentTitle:pane.querySelector('.document-title').getBoundingClientRect().top};})()");
   const aligned = await paneAlignment();
@@ -145,35 +149,57 @@ try {
   assert.equal((await get()).item.revision, alignedRevision, 'clean mode switches do not create revisions');
   checks.push('default path, minimal toolbar, safe block rendering, cross-block definitions, duplicate heading IDs and clean CRLF roundtrip');
   const documentToolbar = async () => {
-    const layout = await evaluate("(()=>{const list=document.querySelector('.management-list'),bar=list.querySelector('.management-filters'),r=bar.getBoundingClientRect(),nav=document.querySelector('.project-view-nav'),controls=[bar.querySelector('input'),...bar.querySelectorAll('.management-actions button')],boxes=controls.map(e=>e.getBoundingClientRect());return {heading:!!document.querySelector('.management-heading'),labels:controls.slice(1).map(e=>e.textContent),atNavigation:Math.abs(r.top-nav.getBoundingClientRect().bottom)<1,fits:boxes.every(b=>b.width>0&&b.left>=r.left&&b.right<=r.right&&b.top>=r.top&&b.bottom<=r.bottom),overlap:boxes.some((a,i)=>boxes.slice(i+1).some(b=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)),sameLine:boxes.slice(1).every(b=>Math.abs(b.top+b.height/2-boxes[0].top-boxes[0].height/2)<1),equalHeight:boxes.every(b=>Math.abs(b.height-boxes[0].height)<1),backgrounds:[bar,list,document.querySelector('.document-sidebar'),nav].map(e=>getComputedStyle(e).backgroundColor),topBorder:getComputedStyle(nav).borderBottomWidth,activeUnderline:getComputedStyle(nav.querySelector('[aria-current=page]')).borderBottomWidth,horizontalOverflow:list.scrollWidth>list.clientWidth,tree:list.getBoundingClientRect().width,min:Number(document.querySelector('[aria-label=调整文件树宽度]').getAttribute('aria-valuemin')),inputWidth:boxes[0].width,inputMin:parseFloat(getComputedStyle(controls[0]).minWidth)};})()");
+    const layout = await evaluate(`(() => {
+      const list = document.querySelector('.management-list');
+      const bar = list.querySelector('.management-filters');
+      const bounds = bar.getBoundingClientRect();
+      const nav = document.querySelector('.project-view-nav');
+      const search = bar.querySelector('.document-tree-search');
+      const actions = [...bar.querySelectorAll('.management-actions button')];
+      const boxes = [search, ...actions].map(control => control.getBoundingClientRect());
+      return {
+        heading: !!document.querySelector('.management-heading'),
+        labels: actions.map(control => control.textContent),
+        atNavigation: Math.abs(bounds.top - nav.getBoundingClientRect().bottom) < 1,
+        fits: boxes.every(box => box.width > 0 && box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom),
+        overlap: boxes.some((box, index) => boxes.slice(index + 1).some(next => box.left < next.right && next.left < box.right && box.top < next.bottom && next.top < box.bottom)),
+        sameLine: boxes.slice(1).every(box => Math.abs(box.top - boxes[0].top) < 1),
+        heights: boxes.map(box => box.height),
+        backgrounds: [bar, list, document.querySelector('.document-sidebar'), nav].map(element => getComputedStyle(element).backgroundColor),
+        topBorder: getComputedStyle(nav).borderBottomWidth,
+        activeUnderline: getComputedStyle(nav.querySelector('[aria-current=page]')).borderBottomWidth,
+        horizontalOverflow: list.scrollWidth > list.clientWidth,
+        tree: list.getBoundingClientRect().width,
+        min: Number(document.querySelector('[aria-label=调整文件树宽度]').getAttribute('aria-valuemin')),
+        inputWidth: boxes[0].width,
+        inputMin: parseFloat(getComputedStyle(search).minWidth),
+      };
+    })()`);
     const { tree, min, inputWidth, inputMin, ...geometry } = layout;
     const surface = await evaluate("(()=>{const sample=document.createElement('div');sample.style.backgroundColor='var(--theme-surface)';document.body.append(sample);const color=getComputedStyle(sample).backgroundColor;sample.remove();return color;})()");
-    assert.deepEqual(geometry, { heading: false, labels: ['新建文档'], atNavigation: true, fits: true, overlap: false, sameLine: true, equalHeight: true, backgrounds: Array(4).fill(surface), topBorder: '0px', activeUnderline: '0px', horizontalOverflow: false });
-    const heights = await evaluate("[document.querySelector('.management-filters>input'),...document.querySelectorAll('.management-actions button')].map(e=>e.getBoundingClientRect().height)");
-    assert(heights.every(height => Math.abs(height-workflowControlHeight)<0.1), `document controls must match workflow ${workflowControlHeight}: ${JSON.stringify(heights)}`);
+    assert.deepEqual(geometry, { heading: false, labels: ['新建文档'], atNavigation: true, fits: true, overlap: false, sameLine: true, heights: [36, 36], backgrounds: Array(4).fill(surface), topBorder: '0px', activeUnderline: '0px', horizontalOverflow: false });
     return layout;
   };
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1460, height: 960, deviceScaleFactor: 1, mobile: false });
+  await poll(() => evaluate('innerWidth === 1460'));
   await click('[aria-label="调整文件树宽度"]'); await key('End');
   assert.equal((await documentToolbar()).sameLine, true, 'wide pane places actions to the right of search on one line');
   await screenshot('toolbar-wide.png');
   await click('[aria-label="调整文件树宽度"]'); await key('Home');
   const lowerBound = await documentToolbar();
   assert.equal(lowerBound.tree, lowerBound.min, 'Home reaches the advertised toolbar minimum');
-  assert(lowerBound.min >= 160 && lowerBound.inputWidth >= lowerBound.inputMin - 1, 'search remains usable at the lower bound');
+  assert(lowerBound.inputWidth >= 160 && lowerBound.inputWidth >= lowerBound.inputMin, 'search remains at least 160px wide at the lower bound');
   await drag('调整文件树宽度', -120); await key('ArrowLeft');
   assert.equal((await documentToolbar()).tree, lowerBound.tree, 'pointer and keyboard cannot shrink below the one-line toolbar minimum');
   const truncated = await evaluate(`(()=>{const folder=document.querySelector('[data-document-path="docs/very-long-directory-name-for-responsive-toolbar-layout"] .document-folder-name'),file=document.querySelector('.document-file[data-document-path="${longPath}"]');return [folder,...file.querySelectorAll('.document-file-title,small')].every(e=>e.scrollWidth>e.clientWidth&&getComputedStyle(e).textOverflow==='ellipsis');})()`);
   assert(truncated, 'long folder, document and file names adapt to the minimum pane width');
   await screenshot('toolbar-narrow.png');
-  await drag('调整文件树宽度', 240 - lowerBound.tree);
+  const defaultTree = Math.max(240, lowerBound.min);
+  if (defaultTree > lowerBound.tree) await drag('调整文件树宽度', defaultTree - lowerBound.tree);
   assert.equal((await documentToolbar()).sameLine, true, 'default pane keeps the create action to the right of search');
-  await fill('input[aria-label="搜索工作项"]', '目录适配验收');
-  await poll(() => evaluate("document.querySelectorAll('.document-file').length===1&&document.querySelector('.document-file').textContent.includes('目录适配验收')"));
-  await fill('input[aria-label="搜索工作项"]', ''); await poll(() => evaluate("document.querySelectorAll('.document-file').length===2"));
-  checks.push('equal-height single-line document controls, measured lower drag/keyboard bound, white panes, no top divider and functional search');
   console.log('Document workspace: split handles');
-  const bounds = () => evaluate("(()=>{const b=document.querySelector('.management-body'),t=document.querySelector('.management-list'),d=document.querySelector('.management-detail'),o=document.querySelector('.document-sidebar');return {tree:t.getBoundingClientRect().width,content:d.getBoundingClientRect().width,outline:o?.getBoundingClientRect().width,handles:[...b.querySelectorAll('[role=separator]')].map(e=>Number(e.getAttribute('aria-valuenow')))};})()");
-  assert.deepEqual((await bounds()).handles, [240, 230]);
+  const bounds = () => evaluate("(()=>{const b=document.querySelector('.management-body'),t=document.querySelector('.management-list'),d=document.querySelector('.management-detail'),o=document.querySelector('.document-sidebar');return {tree:t.getBoundingClientRect().width,content:d.getBoundingClientRect().width,outline:o?.getBoundingClientRect().width,fits:b.scrollWidth<=b.clientWidth,handles:[...b.querySelectorAll('[role=separator]')].map(e=>Number(e.getAttribute('aria-valuenow')))};})()");
+  assert.deepEqual((await bounds()).handles, [defaultTree, 230]);
   async function drag(label, delta) {
     const point = await evaluate(`(()=>{const r=document.querySelector('[aria-label="${label}"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+80};})()`);
     await rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
@@ -181,7 +207,7 @@ try {
     await rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x + delta, y: point.y, button: 'left', buttons: 1 });
     await rpc('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x + delta, y: point.y, button: 'left', clickCount: 1 });
   }
-  await drag('调整文件树宽度', 60); await poll(async () => (await bounds()).tree === 300);
+  await drag('调整文件树宽度', 300 - defaultTree); await poll(async () => (await bounds()).tree === 300);
   await drag('调整大纲宽度', -40); await poll(async () => (await bounds()).outline === 270);
   await click('[aria-label="调整文件树宽度"]'); await key('ArrowLeft');
   assert.equal((await bounds()).tree, 284);
@@ -194,13 +220,28 @@ try {
   assert.deepEqual((await bounds()).handles, [284, 360], 'hidden workspaces retain positive pane widths');
   await mode('收起大纲'); assert.equal((await bounds()).outline, undefined); await mode('展开大纲');
   assert.deepEqual((await bounds()).handles, [284, 360]);
-  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-  await poll(async () => (await bounds()).content >= 280 && (await bounds()).tree < 284);
-  const narrow = await bounds(); assert(narrow.tree >= 160 && narrow.outline >= 160 && narrow.content >= 280);
-  const selectedNarrow = await documentLayout();
-  assert(['left','right','outline'].every(name => Math.abs(emptyNarrow[name] - selectedNarrow[name]) < 1), `narrow empty/selected layout: ${JSON.stringify({emptyNarrow,selectedNarrow})}`);
+  await fill('input[aria-label="搜索工作项"]', '目录适配验收');
+  await poll(() => evaluate("document.querySelectorAll('.document-file').length===1&&document.querySelector('.document-file').textContent.includes('目录适配验收')"));
+  await click('button[aria-label="清除文档搜索"]');
+  await poll(() => evaluate("document.querySelectorAll('.document-file').length === 2 && document.activeElement.matches('.document-tree-search input')"));
+  checks.push('36px single-line document controls, measured lower drag/keyboard bound, themed panes, no top divider and search clear focus');
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
+  await poll(() => evaluate('innerWidth === 1100'));
+  await poll(async () => (await bounds()).fits);
+  const narrow = await bounds(); assert(narrow.tree >= lowerBound.min && narrow.outline >= 160 && narrow.content >= 280);
+  const narrowedAlignment = await paneAlignment();
+  assert(Math.abs(narrowedAlignment.lineTop - narrowedAlignment.toolbarBottom) < 1 && Math.abs(narrowedAlignment.outlineTop - narrowedAlignment.toolbarBottom) < 1);
   await documentToolbar();
-  await screenshot('split-narrow.png'); await rpc('Emulation.clearDeviceMetricsOverride');
+  await screenshot('split-narrow.png');
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+  await poll(() => evaluate('innerWidth === 880 && devicePixelRatio === 1.25'));
+  await poll(async () => { const layout = await bounds(); return layout.fits && (layout.tree < 284 || layout.outline < 360); });
+  await click('[aria-label="调整文件树宽度"]'); await key('Home');
+  const scaled = await documentToolbar();
+  assert.equal(scaled.tree, scaled.min);
+  const scaledBounds = await bounds(); assert(scaledBounds.outline >= 160 && scaledBounds.content >= 280);
+  await screenshot('split-scaled.png');
+  await rpc('Emulation.clearDeviceMetricsOverride');
   checks.push('pointer drag, keyboard sizes/limits, hidden view and outline retention, viewport clamp and minimum content');
   console.log('Document workspace: shared tree divider and scrollbar');
   assert.equal(await evaluate("!!document.querySelector('[role=scrollbar][aria-label=滚动文档目录]')"), false, 'short trees do not show a scroll thumb');
@@ -355,14 +396,14 @@ try {
   await poll(async () => Math.abs((await contentScroll()).now - (await contentScroll()).scroll) < 1);
   await mode('编辑'); await evaluate("document.querySelector('.management-detail').scrollTop=0"); await clean();
   writeFileSync(join(fixture, alignedPath), '外部新版本');
-  await fillBody('保留的冲突草稿');
+  await fillBody('保留的冲突输入');
   await poll(() => evaluate("(()=>{const pane=document.querySelector('.management-detail'),bar=document.querySelector('[aria-label=滚动文档正文]'),range=pane.scrollHeight-pane.clientHeight;return !!bar===(range>0)&&(!bar||Math.abs(Number(bar.getAttribute('aria-valuemax'))-range)<1)})()"));
-  await poll(() => evaluate("document.querySelector('.management-detail .inline-error')?.textContent.includes('保存未完成')"));
-  assert.equal(await evaluate("document.querySelector('.document-editing .cm-content').textContent"), '保留的冲突草稿');
+  await poll(() => evaluate("document.querySelector('.draft-conflict[role=alert]')?.textContent.includes('文档已被外部修改，保存发生冲突。')"));
+  assert.equal(await evaluate("document.querySelector('.document-editing .cm-content').textContent"), '保留的冲突输入');
   assert.equal(await evaluate("!!document.querySelector('.document-editing')"), true);
   assert.equal(readFileSync(join(fixture, alignedPath), 'utf8'), '外部新版本');
   await screenshot('conflict-keeps-editing.png');
-  checks.push('mode scroll restoration, distant outline navigation and failed autosave retains conflict draft in editing');
+  checks.push('mode scroll restoration, distant outline navigation and in-window input preserved when document save conflicts');
   console.log('Document workspace: loaded file size and input limit');
   const large = (await update({ operation: 'create', kind: 'document', title: '文件长度边界', body: 'x'.repeat(100) })).projectItem;
   await refreshDocuments(); await click('.document-file', '文件长度边界'); await mode('编辑');

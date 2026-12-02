@@ -15,24 +15,31 @@ export function useDocumentSplit(active: boolean, sidebar: boolean) {
     const tree = Math.max(treeMinimum, Math.min(460, next.tree, budget - (sidebar ? outline : 0)));
     return { tree, outline };
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = bodyRef.current, toolbar = toolbarRef.current;
     const field = toolbar?.querySelector<HTMLElement>('.document-tree-search'), pane = toolbar?.parentElement;
-    if (!active || !element || !toolbar || !field || !pane) return;
-    const observer = new ResizeObserver(() => {
+    const actions = toolbar?.querySelector<HTMLElement>('.management-actions');
+    if (!active || !element || !toolbar || !field || !pane || !actions) return;
+    const measure = () => {
       const width = element.getBoundingClientRect().width;
       if (width <= 0) return;
       const style = getComputedStyle(toolbar);
-      const treeMinimum = Math.max(minimum, Math.ceil(parseFloat(getComputedStyle(field).minWidth)
-        + parseFloat(style.paddingInlineStart) + parseFloat(style.paddingInlineEnd) + pane.offsetWidth - pane.clientWidth));
+      const searchMinimum = parseFloat(getComputedStyle(field).minWidth);
+      const toolbarInsets = parseFloat(style.paddingInlineStart) + parseFloat(style.paddingInlineEnd)
+        + parseFloat(style.borderInlineStartWidth) + parseFloat(style.borderInlineEndWidth);
+      const treeMinimum = Math.max(minimum, Math.ceil(searchMinimum + actions.getBoundingClientRect().width
+        + parseFloat(style.columnGap) + toolbarInsets + pane.offsetWidth - pane.clientWidth));
       setMinTree(treeMinimum); setAvailable(width);
       setWidths(current => {
         const next = clamp(current, width, treeMinimum);
         return next.tree === current.tree && next.outline === current.outline ? current : next;
       });
-    });
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     observer.observe(toolbar);
+    observer.observe(actions);
+    measure();
     return () => observer.disconnect();
   }, [active, sidebar]);
   const maxTree = Math.max(minTree, Math.min(460, available ? available - contentMinimum - handleWidth * (sidebar ? 2 : 1) - (sidebar ? widths.outline : 0) : 460));

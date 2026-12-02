@@ -281,13 +281,14 @@ test('standard project entry points keep document and issue navigation, read ret
     const button = field.querySelector('button');
     const actions = document.querySelector('.document-workspace .management-actions');
     const frame = field.getBoundingClientRect();
+    const actionBounds = actions.getBoundingClientRect();
     return { width: frame.width, editableWidth: input.getBoundingClientRect().width,
       clearInset: frame.right - button.getBoundingClientRect().right,
-      actionGap: actions.getBoundingClientRect().top - frame.bottom,
+      actionGap: actionBounds.left - frame.right, rowOffset: Math.abs(actionBounds.top - frame.top),
       toolbarWrap: getComputedStyle(field.parentElement).flexWrap };
   })()`);
   assert(searchBounds.width >= 159 && searchBounds.editableWidth >= 60 && searchBounds.clearInset >= -1 &&
-    searchBounds.actionGap >= -1, JSON.stringify(searchBounds));
+    searchBounds.actionGap >= 0 && searchBounds.rowOffset < 1 && searchBounds.toolbarWrap === 'nowrap', JSON.stringify(searchBounds));
   f.rejectCommitted(command => command.type === 'search_project_items' && command.query.kind === 'document' && command.query.text === query);
   await f.rpc('Input.insertText', { text: query });
   await f.poll(() => f.evaluate('document.querySelector(".document-search-feedback")?.textContent.includes("文档搜索失败")'));
