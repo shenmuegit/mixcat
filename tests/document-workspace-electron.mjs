@@ -299,10 +299,10 @@ try {
   await key('z', 'KeyZ', 2); assert.notEqual(await text(), '中文起点输入法');
   await key('y', 'KeyY', 2); assert.equal(await text(), '中文起点输入法');
   await fillBody('@T-1');
-  await poll(() => evaluate("!!document.querySelector('.cm-tooltip-autocomplete li')"));
+  await poll(() => evaluate("!!document.querySelector('.reference-results:popover-open [role=option]')"));
   await key('Escape');
   await fillBody('@T-22');
-  await poll(() => evaluate("document.querySelector('.cm-tooltip-autocomplete li')?.textContent.includes('候选 21')"));
+  await poll(() => evaluate("document.querySelector('.reference-results:popover-open [role=option]')?.textContent.includes('候选 21')"));
   await key('Enter'); await poll(() => evaluate("document.querySelector('.document-editing .project-reference-token')?.textContent.includes('@T-22')"));
   await key('s', 'KeyS', 2); await clean();
   assert.equal(await evaluate("!!document.querySelector('.document-editing')"), true, 'Ctrl+S keeps editing');

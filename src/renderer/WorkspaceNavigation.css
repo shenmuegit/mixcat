@@ -153,7 +153,7 @@ body:has(.app-shell-settings) { min-width: 0; }
   box-shadow: 0 6px 18px #0002;
 }
 
-.reference-results > button {
+.reference-options > button {
   display: flex;
   width: 100%;
   min-height: 32px;
@@ -169,14 +169,21 @@ body:has(.app-shell-settings) { min-width: 0; }
   color: var(--theme-text);
 }
 
-.reference-results > button[aria-selected=true],
-.reference-results > button:hover { background: var(--theme-accent-bg); }
+.reference-options > button:hover { background: var(--theme-hover); }
+.reference-options > button[aria-selected=true] {
+  background: var(--theme-accent-bg);
+  outline: 1px solid var(--theme-accent);
+  outline-offset: -1px;
+}
 .reference-option-title { display: grid; flex: 1; min-width: 0; }
 .reference-results :is(strong, .reference-path) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reference-results strong { font-weight: 500; }
-.reference-results > button > svg { flex: none; color: var(--theme-accent); }
+.reference-options > button > svg { flex: none; color: var(--theme-accent); }
 .reference-results small, .reference-results p { font-size: 12px; color: var(--theme-muted); }
+.reference-option-meta { flex: none; white-space: nowrap; }
 .reference-results p { margin: 8px; }
+.reference-retry { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.reference-retry > button { flex: none; min-height: 32px; margin-inline-end: 6px; }
 
 .workspace-disclosure > summary {
   display: flex;

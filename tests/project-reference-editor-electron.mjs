@@ -28,7 +28,7 @@ test('inline project references keep their identity through editing, copying and
   };
   const text = value => rpc('Input.insertText', { text: value });
   const chips = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(`${selector} .project-reference-token`)}), element => element.dataset.referenceId)`);
-  const options = '.reference-results[role=listbox] [role=option]';
+  const options = '.reference-results:popover-open [role=option]';
   const search = () => poll(() => evaluate(`document.querySelectorAll(${JSON.stringify(options)}).length === 2`));
   const contents = async item => (await engine.command({ type: 'get_project_item', projectId: project.id, itemId: item.id })).projectItem.item;
   const copy = () => evaluate(`(() => {
@@ -113,18 +113,121 @@ test('inline project references keep their identity through editing, copying and
   await click('.project-view-nav button', '文档');
   await click('.document-file', editor.title);
   await click('.item-detail-heading button', '编辑');
-  await fill('[aria-label="工作项正文"][contenteditable=true]', '- 核对 @验收资料');
+  const documentEditor = '.document-editing [aria-label="工作项正文"][contenteditable=true]';
+  const matchesQuery = query => command => command.type === 'search_project_items' && command.query.text === query;
+  const searchInDocument = () => poll(() => evaluate(`(() => {
+    const paths = [...document.querySelectorAll('.document-live-editor .reference-results:popover-open .reference-path')].map(path => path.textContent);
+    return paths.includes(${JSON.stringify(first.path)}) && paths.includes(${JSON.stringify(second.path)}) && !paths.includes(${JSON.stringify(editor.path)});
+  })()`));
+  const multiline = '第一行\n核对 @验收资料';
+  await fill(documentEditor, multiline); await searchInDocument();
+  await key('ArrowUp', 38, 8);
+  assert(await evaluate('!window.getSelection().isCollapsed'), 'Shift+Arrow extends the document selection');
+  await fill(documentEditor, multiline); await searchInDocument();
+  await key('ArrowUp', 38, 1);
+  await poll(async () => (await contents(editor)).body === '核对 @验收资料\n第一行');
+  await fill(documentEditor, multiline); await searchInDocument();
+  await key('Enter', 13, 2);
+  await poll(async () => (await contents(editor)).body === multiline + '\n');
+  assert.deepEqual(await chips(documentEditor), []);
+
+  const scrollContent = Array.from({ length: 25 }, (_, index) => `第 ${index + 1} 段正文`).join('\n\n');
+  await fill(documentEditor, `${scrollContent}\n\n核对 @验收资料`);
+  await searchInDocument();
+  const edge = await evaluate(`(() => {
+    const panel = document.querySelector('.document-live-editor .reference-results:popover-open');
+    const caret = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    return { above: panel.hasAttribute('data-above'), panelBottom: panel.getBoundingClientRect().bottom, caretTop: caret.top, viewport: innerHeight };
+  })()`);
+  assert(edge.above && edge.panelBottom <= edge.caretTop, `the reference panel flips above the caret near the bottom: ${JSON.stringify(edge)}`);
+  const hoverPoint = await evaluate(`(() => {
+    const row = document.querySelector('.reference-results:popover-open [aria-selected=false]').getBoundingClientRect();
+    return { x: row.left + row.width / 2, y: row.top + row.height / 2 };
+  })()`);
+  await rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverPoint });
+  await poll(() => evaluate(`(() => {
+    const selected = document.querySelector('.reference-results:popover-open [aria-selected=true]');
+    const hovered = document.querySelector('.reference-results:popover-open [aria-selected=false]:hover');
+    return selected && hovered && getComputedStyle(selected).outlineStyle === 'solid'
+      && getComputedStyle(selected).backgroundColor !== getComputedStyle(hovered).backgroundColor;
+  })()`));
+  await screenshot('document-reference-near-bottom.png');
+  await key('Escape', 27);
+  await fill(documentEditor, '@交接记录');
+  await poll(() => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(options)})).some(option => option.querySelector('.reference-path')?.textContent === ${JSON.stringify(editor.path)})`)).catch(async error => {
+    await screenshot('document-self-candidate-debug.png');
+    const render = await evaluate(`(() => {
+      const input = document.querySelector(${JSON.stringify(documentEditor)});
+      const selection = window.getSelection();
+      const caret = selection.rangeCount && selection.getRangeAt(0).getBoundingClientRect().toJSON();
+      return { text: input?.textContent, active: document.activeElement === input, offset: selection.focusOffset,
+        caret, hits: caret && document.elementsFromPoint(caret.left, (caret.top + caret.bottom) / 2).slice(0, 4).map(node => node.className),
+        list: [...document.querySelectorAll('.reference-results')].map(panel => ({ open: panel.matches(':popover-open'), text: panel.textContent })) };
+    })()`);
+    const result = await engine.command({ type: 'search_project_items', projectId: project.id, query: { text: '交接记录' } });
+    assert.fail(`${error.message}: ${JSON.stringify({ render, source: result.projectItems.items.map(({ id,title,path }) => ({ id,title,path })) })}`);
+  });
+  await key('Escape', 27);
+
+  const delayed = app.hold(matchesQuery('验收资料'));
+  await fill(documentEditor, '- 核对 @验收资料');
+  await delayed.arrived;
+  await fill(documentEditor, '- 核对 @查不到的资料');
+  await poll(() => evaluate("document.querySelector('.reference-results:popover-open [role=status]')?.textContent === '没有匹配的工作项'"));
+  await poll(async () => (await contents(editor)).body.includes('@查不到的资料'));
+  const bodyMatch = await engine.command({ type: 'search_project_items', projectId: project.id, query: { text: '查不到的资料' } });
+  assert.deepEqual(bodyMatch.projectItems.items.map(item => item.id), [editor.id]);
+  delayed.release();
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(options)}).length`), 0);
+  await key('Escape', 27);
+  assert(await evaluate(`document.activeElement.matches(${JSON.stringify(documentEditor)}) && !document.querySelector('.reference-results:popover-open')`));
+  assert.equal(await evaluate(editorText(documentEditor)), '- 核对 @查不到的资料');
+
+  app.rejectNext(matchesQuery('验收资料'), '受控目录错误');
+  await fill(documentEditor, '- 核对 @验收资料');
+  await poll(() => evaluate("document.querySelector('.reference-results:popover-open .reference-retry [role=status]')?.textContent.includes('暂时无法读取引用。')"));
+  await screenshot('document-reference-search-error.png');
+  await key('Enter', 13);
+  await searchInDocument();
+  assert(await evaluate("!!document.querySelector('.document-live-editor .reference-results:popover-open [role=option]')"), 'project documents use the shared reference picker');
+  assert(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(options)})).find(option => option.textContent.includes(${JSON.stringify(issue.title)}))?.querySelector('.reference-option-meta').textContent.startsWith('Issue')`));
   const optionIndex = await poll(() => evaluate(`(() => {
-    const index = Array.from(document.querySelectorAll('.cm-tooltip-autocomplete li')).findIndex(option => option.textContent.includes(${JSON.stringify(second.path)}) && !!option.querySelector('svg'));
+    const index = Array.from(document.querySelectorAll(${JSON.stringify(options)})).findIndex(option => option.textContent.includes(${JSON.stringify(second.path)}) && !!option.querySelector('svg'));
     return index < 0 ? null : { index };
   })()`));
   await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',code:'Enter',isComposing:true,bubbles:true,cancelable:true}))");
   assert.deepEqual(await chips('[aria-label="工作项正文"]'), []);
-  assert(await evaluate("document.activeElement.textContent.includes('@验收资料') && !!document.querySelector('.cm-tooltip-autocomplete li')"));
+  assert(await evaluate("document.activeElement.textContent.includes('@验收资料') && !!document.querySelector('.reference-results:popover-open [role=option]')"));
   for (let index = 0; index < optionIndex.index; index++) await key('ArrowDown', 40);
+  assert(await evaluate(`(() => {
+    const input = document.querySelector(${JSON.stringify(documentEditor)});
+    const list = document.getElementById(input.getAttribute('aria-controls'));
+    const active = document.getElementById(input.getAttribute('aria-activedescendant'));
+    const panel = list.closest('.reference-results');
+    const bounds = panel.getBoundingClientRect();
+    return document.activeElement === input && input.getAttribute('role') === 'textbox' && input.getAttribute('aria-multiline') === 'true'
+      && list.contains(active) && active.textContent.includes(${JSON.stringify(second.path)})
+      && bounds.width === 288 && bounds.height <= 240 && bounds.left >= 0 && bounds.right <= innerWidth
+      && bounds.top >= 0 && bounds.bottom <= innerHeight && getComputedStyle(panel).animationName === 'none';
+  })()`));
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.reference-results:popover-open')).animationDuration"), '0.14s');
+  await evaluate("Promise.all(document.querySelector('.reference-results:popover-open').getAnimations().map(animation => animation.finished.catch(() => {})))");
+  await screenshot('document-reference-candidates.png');
   await key('Enter', 13);
   await poll(async () => (await chips('[aria-label="工作项正文"]'))[0] === second.id);
+  await text('@验收资料'); await searchInDocument();
+  await click(options, first.path);
+  await poll(async () => (await contents(editor)).body.includes(itemLink(project.id, first)));
+  assert.deepEqual(await chips(documentEditor), [second.id, first.id]);
+  await screenshot('document-reference-chips.png');
+  await key('Backspace', 8);
+  assert.deepEqual(await chips(documentEditor), [second.id]);
+  await key('a', 65, 2);
+  assert.equal((await copy()).trim(), '- 核对 ' + itemLink(project.id, second));
   await poll(async () => (await contents(editor)).body.includes(itemLink(project.id, second)));
+  await poll(async () => !(await contents(editor)).body.includes(itemLink(project.id, first)));
   await click('.document-editing [aria-label="工作项标题"]');
   await poll(() => evaluate(`!!document.querySelector('.document-editing .project-reference-token[data-reference-id="${second.id}"] svg[width="16"]')`));
 

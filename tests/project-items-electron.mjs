@@ -142,7 +142,7 @@ try {
   const mention = async (selector, query) => {
     await fill(selector, query);
     const wanted = query.slice(query.lastIndexOf('@') + 1);
-    await poll(() => evaluate(`(document.querySelector(${JSON.stringify(selector)}).closest('.reference-editor')?.querySelector('.reference-results [role=option]')??document.querySelector('.cm-tooltip-autocomplete [role=option]'))?.textContent.includes(${JSON.stringify(wanted)})`));
+    await poll(() => evaluate(`document.querySelector('.reference-results:popover-open [role=option]')?.textContent.includes(${JSON.stringify(wanted)})`));
     await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selector + ' .project-reference-token')})`));

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -11,6 +11,8 @@ import { livePreview, mountLivePreview, previewHeadingPrefix, previewReferencePr
 import { SharedMarkdown, type MarkdownSourceHooks } from './SharedMarkdown';
 import { projectReferenceCopy, projectReferenceIconElement } from './ProjectReferenceToken';
 import type { ItemKind } from '../shared/project-items';
+import type { Execute } from './execute-command';
+import { useProjectReferencePicker } from './useProjectReferencePicker';
 
 export interface MarkdownCompletion { label: string; detail?: string; apply: string; type?: ItemKind; }
 export interface MarkdownDocumentProps extends MarkdownSourceHooks {
@@ -20,6 +22,8 @@ export interface MarkdownDocumentProps extends MarkdownSourceHooks {
   disabled?: boolean;
   headingPrefix?: string;
   referenceProjectId?: string;
+  referenceDocumentId?: string;
+  referenceExecute?: Execute;
   bodyLabel?: string;
   maxLength?: number;
   onContentChange(content: string): void;
@@ -46,7 +50,11 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
   const host = useRef<HTMLDivElement>(null), view = useRef<EditorView | null>(null);
   const newline = useRef(content.match(/\r\n?|\n/)?.[0] ?? '\n');
   const emitted = useRef<string | null>(null), alive = useRef(false), restoreFocus = useRef(false);
-  const mode = useRef(new Compartment()), headings = useRef(new Compartment());
+  const mode = useRef(new Compartment()), headings = useRef(new Compartment()), accessibility = useRef(new Compartment());
+  const picker = useProjectReferencePicker({ projectId: input.referenceProjectId, documentId: input.referenceDocumentId, execute: input.referenceExecute,
+    view, value: content, disabled: !editing || disabled });
+  const attributes = useMemo(() => EditorView.contentAttributes.of({ role: 'textbox', 'aria-label': input.bodyLabel ?? '工作项正文',
+    'aria-multiline': 'true', spellcheck: 'true', ...picker.attributes }), [input.bodyLabel, picker.attributes]);
   const [pasteError, setPasteError] = useState('');
   const [editorMounted, setEditorMounted] = useState(editing);
   const [readMounted, setReadMounted] = useState(!editing);
@@ -92,7 +100,13 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
     }
     const editor = new EditorView({ parent: host.current, state: EditorState.create({ doc: props.current.content.replace(/\r\n?/g, '\n'), extensions: [
       markdown({ base: markdownLanguage }), history(), EditorView.lineWrapping,
+      // Use the same toolbar clearance for caret scrolling as for focused controls.
+      EditorView.scrollMargins.of(view => ({ top: Number.parseFloat(getComputedStyle(view.contentDOM).scrollMarginTop) || 0 })),
       keymap.of([...defaultKeymap, ...historyKeymap]),
+      Prec.highest(EditorView.domEventHandlers({ keydown(event, editor) {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+        return picker.keydown.current(event, editor);
+      } })),
       Prec.highest(keymap.of([...completionKeymap, { key: 'Enter', run: editor => {
         const before = editor.state, selection = before.selection.main;
         const emptyListAtEnd = before.selection.ranges.length === 1 && selection.empty && selection.head === before.doc.length && /^\s*(?:[-+*]|\d+[.)])\s*$/.test(before.doc.lineAt(selection.head).text);
@@ -109,10 +123,11 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
       mode.current.of(readOnly()), headings.current.of(previewHeadingPrefix.of(props.current.editing ? props.current.headingPrefix ?? '' : '')),
       livePreview, mountLivePreview(mount.current), previewReferenceProject.of(props.current.referenceProjectId ?? ''),
       props.current.referenceProjectId ? projectReferenceCopy(props.current.referenceProjectId) : [],
-      EditorView.contentAttributes.of({ 'aria-label': props.current.bodyLabel ?? '工作项正文', role: 'textbox', 'aria-multiline': 'true', spellcheck: 'true' }),
+      accessibility.current.of(attributes),
       // Existing large files can still be loaded, shortened and undone.
       EditorState.changeFilter.of(transaction => !transaction.isUserEvent('input') || sourceLength(transaction.newDoc) <= Math.max(props.current.maxLength ?? 131072, sourceLength(transaction.startState.doc))),
       EditorView.updateListener.of(update => {
+        picker.observe(update);
         if (!update.docChanged || !update.transactions.some(transaction => transaction.docChanged && !transaction.annotation(controlledDocumentLoad))) return;
         const value = update.state.doc.sliceString(0, update.state.doc.length, newline.current);
         emitted.current = value; setPasteError(''); props.current.onContentChange(value);
@@ -178,6 +193,7 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
     view.current = editor;
     return () => { alive.current = false; if (pendingMedia) props.current.onPendingMediaChange?.(false); view.current = null; editor.dom.removeEventListener('keydown', composingEnter, true); editor.destroy(); mounted.current.clear(); };
   }, [editorMounted]);
+  useEffect(() => { view.current?.dispatch({ effects: accessibility.current.reconfigure(attributes) }); }, [attributes, editorMounted]);
   useEffect(() => {
     const editor = view.current; if (!editor) return;
     if (disabled && editor.hasFocus) restoreFocus.current = true;
@@ -200,6 +216,7 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
   return <div className={`document-live-editor markdown-editor${editing ? ' is-editing' : ''}`}>
     {(readMounted || !editing) && <div className="markdown-mode-body" hidden={editing}><ReadingMarkdown editing={editing} content={content} headingPrefix={headingPrefix} {...hooks} /></div>}
     {editorMounted && <div className="markdown-mode-body" hidden={!editing}><div ref={host} />{[...previews].map(([element, source]) => createPortal(<SharedMarkdown content={source + referenceContext} headingPrefix={editing ? headingPrefix : undefined} headingOffset={headingStarts.filter(from => from < Number(element.dataset.previewFrom)).length} {...hooks} />, element, element.dataset.previewFrom))}</div>}
+    {picker.panel}
     {pasteError && <p className="markdown-paste-error inline-error" role="alert">{pasteError}</p>}
   </div>;
 }
