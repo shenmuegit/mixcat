@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { FeedSchedule } from '../shared/feed.js';
 
-const recurring = { enabled: z.boolean(), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), timeZone: z.string().min(1).max(200).refine(zone => { try { if (/^[+-]/.test(zone)) return false; new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; } }, 'IANA 时区无效。') };
+export const feedTimeZoneSchema = z.string().min(1).max(200).refine(zone => { try { if (/^[+-]/.test(zone)) return false; new Intl.DateTimeFormat('en', { timeZone: zone }); return true; } catch { return false; } }, 'IANA 时区无效。');
+const recurring = { enabled: z.boolean(), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), timeZone: feedTimeZoneSchema };
 export const feedScheduleSchema = z.discriminatedUnion('frequency', [z.strictObject({ frequency: z.literal('manual') }), z.strictObject({ frequency: z.literal('daily'), ...recurring }), z.strictObject({ frequency: z.literal('weekly'), ...recurring, weekday: z.number().int().min(0).max(6) })]);
 const formatters = new Map<string, Intl.DateTimeFormat>();
 const occurrences = new Map<string, number | null>();

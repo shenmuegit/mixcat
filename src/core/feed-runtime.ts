@@ -13,6 +13,7 @@ import { SharedAccount } from './account.js';
 import { FeedStore, feedCollectionDataPath } from './feed-store.js';
 import { FeedService, entryCommandSchema } from './feed.js';
 import { FeedCollections, activeFeedRun, collectionCommandSchema, collectionCommandTypes, feedId, feedNow } from './feed-collections.js';
+import { readFeedExecutionComparison } from './feed-execution-comparison.js';
 import { createNativeRuntime, type NativeRuntimeHandle } from './native-runtime.js';
 import { contentText } from './history.js';
 import { ensureProjectDirectory, insideProject, projectDirectory } from './paths.js';
@@ -192,6 +193,10 @@ export class FeedEngine {
     command = (collectionCommandTypes.includes(command.type) ? collectionCommandSchema : entryCommandSchema).parse(command) as FeedCommand;
     const result: FeedCommandResult = { snapshot: this.snapshot() }; if (command.type === 'feed_snapshot') return result;
     const { service, collections } = this.ready();
+    if (command.type === 'get_feed_execution_comparison') {
+      const snapshot = { ...result.snapshot, runsNeedingAttention: result.snapshot.runsNeedingAttention.map(({ id }) => ({ id })) };
+      return { snapshot, executionComparison: readFeedExecutionComparison(service.store, this.clock(), command.timeZone) };
+    }
     try { switch (command.type) {
       case 'search_feed_entries': result.entries = service.query(command.query); break;
       case 'get_feed_entry': result.entry = service.getEntry(command.entryId, command.discoveryCursor); break;
@@ -763,7 +768,7 @@ export class FeedEngine {
         return;
       }
       if (!['starting', 'running', 'stopping'].includes(this.collections!.run(run.id).status)) return;
-      this.bindTurn(runtime, turnResponse.turn?.id);
+      this.bindTurn(runtime, turnResponse.turn);
       if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime);
       runtime.attempt!.turnStarting = false;
       const buffered = runtime.attempt!.events.splice(0); for (const event of buffered) this.nativeEvent(runtime, event);
@@ -776,11 +781,14 @@ export class FeedEngine {
       if (runtime && !runtime.handle.status.connected) { runtime.closed = true; void runtime.close().catch(() => {}); }
     } finally { this.changed(); }
   }
-  private bindTurn(runtime: CollectionRuntime, turnId: unknown) {
+  private bindTurn(runtime: CollectionRuntime, turn: { id?: unknown; startedAt?: unknown } | undefined) {
+    const turnId = turn?.id;
     if (typeof turnId !== 'string' || !turnId) throw new Error('原生启动结果缺少轮次，需要核对。');
     const run = this.collections!.run(runtime.attempt!.runId); if (!run.threadId || (run.turnId && run.turnId !== turnId)) { this.uncertain(runtime, '原生轮次关联冲突。'); throw new Error('原生轮次关联冲突。'); }
     if (!['starting', 'running', 'stopping'].includes(run.status)) return;
     runtime.attempt!.turnId = turnId;
+    const nativeStart = typeof turn.startedAt === 'number' && turn.startedAt > 0 ? new Date(turn.startedAt * 1000) : null;
+    run.nativeStartedAt ??= nativeStart && Number.isFinite(nativeStart.getTime()) ? nativeStart.toISOString() : feedNow();
     if (run.status === 'starting') run.status = 'running'; run.turnId = turnId; run.dispatchState = 'acknowledged'; this.collections!.saveRun(run);
     const input = this.collections!.historyGet(`input:${run.id}`)!; input.threadId = run.threadId; input.turnId = turnId; this.collections!.historySave(input);
     for (const [key, request] of runtime.requests) if (!this.requestOwned(runtime, request)) { runtime.handle.client.reject?.(request.id, { code: -32602, message: 'Request belongs to another native turn.' }); runtime.requests.delete(key); }
@@ -823,7 +831,7 @@ export class FeedEngine {
       const turnId = p.turnId ?? p.turn?.id;
       const prior = turnId !== run.turnId && this.collections!.runs(run.collectionId).find(other => other.id !== run.id && other.threadId === p.threadId && other.turnId === turnId && ['completed', 'failed', 'stopped'].includes(other.status));
       if (prior) { this.recordRunEvent(prior, event); this.changed(); return; }
-      if (event.method === 'turn/started' && runtime.attempt.turnStarting) { this.bindTurn(runtime, p.turn?.id); if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime); }
+      if (event.method === 'turn/started' && runtime.attempt.turnStarting) { this.bindTurn(runtime, p.turn); if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime); }
       const current = this.collections!.run(run.id);
       if (!current.turnId) { if (runtime.attempt.turnStarting) { if (runtime.attempt.events.length >= 1000) throw new Error('早到原生事件超过上限。'); runtime.attempt.events.push(event); } return; }
       if (turnId !== current.turnId) return;

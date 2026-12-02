@@ -28,7 +28,7 @@ export type FeedEntryMutation =
   | (EntryEdit & { operation: 'delete' })
   | { operation: 'saveAnswer'; collectionId: string; conversationEntryId: string; title: string; requestId: string };
 export interface FeedSnapshot { generation: number; revision: number; unreadCount: number; collections: { id: string; name: string }[]; runsNeedingAttention: { id: string }[]; storageError: string | null; cleanupError?: string; }
-export interface FeedCommandResult { notion?: FeedNotionStatus; collectionPage?: FeedPage<FeedCollectionSummary>; snapshot: FeedSnapshot; entry?: FeedEntry; entries?: FeedPage<FeedEntrySummary>; receipt?: FeedReceipt; collection?: FeedCollectionDetail; admission?: FeedAdmission; run?: FeedRun; history?: FeedPage<FeedConversationEntry>; runs?: FeedPage<FeedRun>; results?: FeedPage<FeedRunResult>; failures?: FeedPage<FeedSourceFailure>; nativeHistory?: { nextCursor: string | null }; capabilities?: import('./types.js').CapabilityCatalog; }
+export interface FeedCommandResult { notion?: FeedNotionStatus; collectionPage?: FeedPage<FeedCollectionSummary>; snapshot: FeedSnapshot; entry?: FeedEntry; entries?: FeedPage<FeedEntrySummary>; receipt?: FeedReceipt; collection?: FeedCollectionDetail; admission?: FeedAdmission; run?: FeedRun; history?: FeedPage<FeedConversationEntry>; runs?: FeedPage<FeedRun>; results?: FeedPage<FeedRunResult>; failures?: FeedPage<FeedSourceFailure>; nativeHistory?: { nextCursor: string | null }; capabilities?: import('./types.js').CapabilityCatalog; executionComparison?: FeedExecutionComparison; }
 export type FeedCommand =
   | { type: 'feed_snapshot' }
   | { type: 'search_feed_entries'; query: FeedQuery }
@@ -48,7 +48,32 @@ export type FeedTrigger = 'collect' | 'message' | 'schedule' | 'catchup' | 'rese
 export interface FeedCoverageWindow { start: string; end: string; }
 export interface FeedRunInput { trigger: FeedTrigger; text: string; entryIds?: string[]; coverageWindow?: FeedCoverageWindow; scheduleRevision?: number; }
 export type FeedRunStatus = 'queued' | 'waiting_account' | 'starting' | 'running' | 'stopping' | 'stopped' | 'completed' | 'failed' | 'needs_reconciliation' | 'cancelled' | 'steered';
-export interface FeedRun { goalChecked?: boolean; goalBaselineRequestId?: string | null; id: string; collectionId: string; trigger: FeedTrigger; status: FeedRunStatus; coverageWindow?: FeedCoverageWindow; scheduleRevision?: number; dispatchState?: 'not_sent' | 'unknown' | 'acknowledged'; inputSnapshot: { text: string; materials: FeedMaterial[]; capabilities?: FeedCapabilities }; instructionSnapshot: string | null; sourcePreferencesSnapshot: string | null; instructionRevision: number | null; capabilitiesSnapshot: FeedCapabilities | null; threadId: string | null; turnId: string | null; createdAt: string; startedAt: string | null; completedAt: string | null; error: string | null; counts: { new: number; duplicate: number; suppressed: number; failed: number }; outcome: 'success' | 'partial' | 'zero' | 'failed' | null; }
+export interface FeedRun { goalChecked?: boolean; goalBaselineRequestId?: string | null; id: string; collectionId: string; trigger: FeedTrigger; status: FeedRunStatus; coverageWindow?: FeedCoverageWindow; scheduleRevision?: number; dispatchState?: 'not_sent' | 'unknown' | 'acknowledged'; inputSnapshot: { text: string; materials: FeedMaterial[]; capabilities?: FeedCapabilities }; instructionSnapshot: string | null; sourcePreferencesSnapshot: string | null; instructionRevision: number | null; capabilitiesSnapshot: FeedCapabilities | null; threadId: string | null; turnId: string | null; createdAt: string; startedAt: string | null; nativeStartedAt?: string; completedAt: string | null; error: string | null; counts: { new: number; duplicate: number; suppressed: number; failed: number }; outcome: 'success' | 'partial' | 'zero' | 'failed' | null; }
+export interface FeedExecutionRun {
+  id: string;
+  collectionName: string;
+  startedAt: string;
+  trigger: Exclude<FeedTrigger, 'message'>;
+  status: FeedRunStatus;
+}
+export interface FeedExecutionDay {
+  date: string;
+  state: 'known' | 'missing' | 'future';
+  count: number | null;
+  runs: FeedExecutionRun[];
+}
+export interface FeedExecutionWeek {
+  start: string;
+  end: string;
+  total: number | null;
+  days: FeedExecutionDay[];
+}
+export interface FeedExecutionComparison {
+  timeZone: string;
+  today: string;
+  collectionCount: number;
+  weeks: [current: FeedExecutionWeek, previous: FeedExecutionWeek];
+}
 export interface FeedAdmission { accepted: true; requestId: string; collectionId: string; runId: string; }
 export interface FeedConversationEntry { id: string; seq: number; collectionId: string; runId: string | null; threadId: string | null; turnId: string | null; itemId: string | null; source: 'user' | 'assistant' | 'system' | 'unknown'; nativeRole?: 'user' | 'assistant' | 'tool'; text: string; rawItem?: unknown; createdAt: string; completed: boolean; revision: number; }
 export interface FeedSourceFailure { id: number; actor: Extract<FeedActor, { kind: 'agent' }>; url: string; reason: string; createdAt: string; }
@@ -56,6 +81,7 @@ export interface FeedRunResult { answerOrigin?: FeedAnswerOrigin | null; discove
 export interface FeedCollectionDetail { collection: FeedCollection; activeRun: FeedRun | null; notionBusy: boolean; queuedCount: number; attention: FeedRun[]; requests: { key: string; request: import('./types.js').NativeServerRequest }[]; runtime: import('./types.js').RuntimeStatus | null; notionLogin?: { id: string | null; pending: boolean; error?: string }; }
 export type FeedCollectionCommand =
   | { type: 'list_feed_collections'; cursor?: string; limit?: number }
+  | { type: 'get_feed_execution_comparison'; timeZone: string }
   | { type: 'set_feed_schedule'; collectionId: string; schedule: FeedSchedule; expectedRevision: number; requestId: string }
   | { type: 'pause_feed_schedule' | 'resume_feed_schedule'; collectionId: string; expectedRevision: number; requestId: string }
   | { type: 'create_feed_collection'; requestId: string; name: string; directory?: string; instruction: string; sourcePreferences?: string; input: FeedInput; trigger?: 'collect' | 'research' | 'message'; capabilities?: FeedCapabilities }
