@@ -24,7 +24,8 @@ test('the desktop review runs the current catalogue and its cases in isolation',
       'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css',
       'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css',
       'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css', 'src/renderer/ConversationProcess.tsx',
-      'src/renderer/CopyNoticeStack.tsx', 'src/renderer/CopyNoticeStack.css'].includes(path)));
+      'src/renderer/CopyNoticeStack.tsx', 'src/renderer/CopyNoticeStack.css',
+      'src/renderer/ReviewCount.tsx', 'src/renderer/ReviewCount.css'].includes(path)));
   assert.deepEqual(new Set(inputs.desktopImports), new Set(['electron', 'node:fs', 'node:path']));
   assert.deepEqual(inputs.rendererImports, []);
   const fixture = mkdtempSync(join(reviewRoot, 'electron-'));
@@ -81,13 +82,22 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   await window.fill('[aria-label="搜索设计"]', '059');
   assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 1);
   await click('.review-catalogue a', '059');
-  await poll(() => evaluate("document.querySelector('main [role=status]')?.textContent.includes('待实现')"));
+  await poll(() => evaluate("location.hash === '#/059/badge' && document.querySelector('main h1') === document.activeElement"));
   assert.match(await mainText(), /技术验收/);
+  assert(await evaluate("!!document.querySelector('main .review-case-content')"), '059 opens its interactive counter compatibility sample');
+  await go('#/008/cx');
+  assert.match(await mainText(), /此编号的评审样例待实现/);
   await go('#/023/questionnaire');
   assert.match(await mainText(), /无法定位样例/);
   await window.fill('[aria-label="搜索设计"]', '');
   await click(controls, '有样例');
-  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 59);
+  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 65);
+  const engineeringNumbers = ['002', '003', '004', '012', '059', '074'];
+  assert.deepEqual(await evaluate(`(() => {
+    const section = Array.from(document.querySelectorAll('.review-catalogue section')).find(group =>
+      group.querySelector('h2')?.textContent === '技术与兼容');
+    return Array.from(section?.querySelectorAll('a') ?? [], anchor => anchor.hash.slice(2, 5));
+  })()`), engineeringNumbers);
   const metricNumbers = ['051', '086', '087', '088', '090', '100', '101', '102', '103', '104', '105', '106', '107',
     '108', '109', '110', '111', '112', '113', '114', '115', '116'];
   assert(await evaluate(`${JSON.stringify(metricNumbers)}.every(id =>
@@ -95,7 +105,7 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   const templateNumbers = ['117', '118', '121', '122', '123', '124', '125', '126', '127', '128', '129', '130'];
   assert(await evaluate(`${JSON.stringify(templateNumbers)}.every(id =>
     document.querySelector('.review-catalogue a[href^="#/' + id + '/"] [aria-label="有可操作样例"]'))`));
-  const controlNumbers = ['019', '033', '042', '064', '066', '091'];
+  const controlNumbers = ['019', '033', '042', '058', '064', '066', '091'];
   assert(await evaluate(`${JSON.stringify(controlNumbers)}.every(id =>
     document.querySelector('.review-catalogue a[href^="#/' + id + '/"] [aria-label="有可操作样例"]'))`));
   await evaluate(`(() => {

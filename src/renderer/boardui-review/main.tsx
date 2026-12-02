@@ -36,6 +36,8 @@ import { otpInputCase } from './cases/OtpInputCase';
 import { operationsTemplateCases } from './cases/OperationsTemplateCases';
 import { nodeRosterCases } from './cases/NodeRosterCases';
 import { nodeProfileCases } from './cases/NodeProfileCases';
+import { countCases } from './cases/CountCases';
+import { directionCases } from './cases/DirectionCases';
 import type { ReviewTheme } from './types';
 
 declare const REVIEW_ENTRIES: readonly ReviewEntry[];
@@ -45,7 +47,7 @@ const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, ..
   ...metricCardCases, ...metricTrendCases, ...metricMatrixCases, ...radarQuotaCases, ...flowMetricCases, ...activityMetricCases,
   accountAccessCase, nodeIdentityCase, ...conversationTemplateCases, ...issueBoardCases, ...projectAndImageTemplateCases,
   runtimeReplayCase, attachmentGalleryCase, dataGridCase, copyFeedbackCase, colorPickerCase, otpInputCase,
-  ...operationsTemplateCases, ...nodeRosterCases, ...nodeProfileCases]
+  ...operationsTemplateCases, ...nodeRosterCases, ...nodeProfileCases, ...directionCases, ...countCases]
   .filter(sample => REVIEW_ENTRIES.some(entry => entry.id === sample.entryId && entry.slug === sample.caseId))
   .map(sample => [sample.entryId, sample]));
 const themes = [['dark', '深色'], ['light', '浅色'], ['violet', '紫色']] as const;
