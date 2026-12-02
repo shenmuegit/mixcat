@@ -25,6 +25,33 @@ test('background result reads keep the visible body and scrollbar stable at the 
       assert.equal(sample.scrollHeight,before.scrollHeight,'background read changed the scroll height');
     }
   }
+  const listError = '后台结果列表暂不可用', bodyError = '后台结果正文暂不可用';
+  for (const [errors, label] of [
+    [{ list_feed_results: listError }, '重试读取列表'],
+    [{ get_feed_entry: bodyError }, '重试读取结果'],
+    [{ list_feed_results: listError, get_feed_entry: bodyError }, '重试读取列表和正文'],
+  ]) {
+    const before = await f.evaluate(metrics);
+    let failing = true;
+    const retried = new Set();
+    f.engine.command = async command => {
+      const message = errors[command.type];
+      const affected = !!message && (command.type === 'get_feed_entry' ? command.entryId === result.entryId : command.collectionId === admission.collectionId);
+      if (affected && failing) throw Error(message);
+      const reply = await read(command);
+      if (affected) retried.add(command.type);
+      return reply;
+    };
+    f.engine.feed.changed();
+    const header = '.feed-result-drawer > header';
+    await f.poll(() => f.evaluate(`document.querySelector('${header} [role=alert]')?.textContent === ${JSON.stringify(Object.values(errors).join(' · '))}`));
+    assert.deepEqual(await f.evaluate(metrics), before, 'refresh failure preserves the visible body and scroll geometry');
+    assert.deepEqual(await f.evaluate(`Array.from(document.querySelectorAll('.feed-result-drawer .reading-failure button'), button => button.getAttribute('aria-label'))`), [label]);
+    failing = false;
+    await f.click(`${header} button[aria-label="${label}"]`);
+    await f.poll(() => retried.size === Object.keys(errors).length && f.evaluate(`!document.querySelector('${header} [role=alert]')`));
+    assert.deepEqual(await f.evaluate(metrics), before);
+  }
 });
 
 test('right results drawer reads current-feed Markdown, retains selection and active input, and fences late responses', async t => {

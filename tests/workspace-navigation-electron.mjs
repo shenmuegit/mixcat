@@ -323,7 +323,7 @@ test('standard project entry points keep document and issue navigation, read ret
   assert(await f.evaluate('!!document.querySelector(".management-detail .reading-placeholder")'));
   f.rejectCommitted(command => command.type === 'get_project_item' && command.itemId === doc.id);
   firstRead.release();
-  await f.click('.management-detail .text-button', '重试读取文档');
+  await f.click('.management-detail button[aria-label="重试读取文档"]');
   await f.poll(() => f.evaluate(`!!document.querySelector('[data-content-identity="project:${project.id}:${doc.id}"]')`));
   await f.click('[aria-label="文档路径"] button', '乙');
   await f.poll(() => f.evaluate('document.activeElement.dataset.documentPath === "docs/参考/甲/乙"'));
@@ -342,7 +342,7 @@ test('standard project entry points keep document and issue navigation, read ret
     await f.poll(() => f.evaluate('document.querySelector(".management-detail [role=alert]")?.textContent.includes("文档文件缺失")'));
     assert(await f.evaluate('document.querySelector(".document-canvas")?.textContent.includes("导航验证正文")'));
   } finally { renameSync(temporary, file); }
-  await f.click('.management-detail .text-button', '重试读取文档');
+  await f.click('.management-detail button[aria-label="重试读取文档"]');
   await f.poll(() => f.evaluate('!document.querySelector(".management-detail [role=alert]")'));
   const documentIdentity = await f.evaluate("document.querySelector('[data-content-identity]').dataset.contentIdentity");
   const sidebar = '#workspace-sidebar-content';

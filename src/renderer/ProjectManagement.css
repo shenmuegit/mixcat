@@ -79,7 +79,8 @@
 .document-workspace .item-detail-heading>.item-path{grid-area:path;white-space:nowrap}
 .document-workspace .item-detail-heading>.item-path>button{display:block}
 .document-workspace .item-detail-heading>.item-path>button:first-of-type{flex:none}
-.document-workspace .item-detail-heading>span{grid-area:status;overflow-wrap:anywhere}
+.document-workspace .item-detail-heading>span{grid-area:status;min-width:0;overflow-wrap:anywhere}
+.document-workspace .item-detail-heading .reading-failure{max-width:min(220px,38cqi)}
 .document-workspace .item-detail-heading>div{grid-area:actions;white-space:nowrap}
 @container document-detail (max-width:460px){
   .document-workspace .item-detail-heading{

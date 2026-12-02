@@ -15,7 +15,7 @@ import { Icon } from './Icon';
 import { SearchField } from './SearchField';
 import { RemovableTag } from './RemovableTag';
 import { PathBreadcrumb } from './PathBreadcrumb';
-import { ReadingPlaceholder } from './ReadingFeedback';
+import { ReadingFailure, ReadingPlaceholder, ReadingStatus } from './ReadingFeedback';
 import { ImportantNotice } from './ImportantNotices';
 import { documentDeleteCleanupMessage, issueTypeOf, itemLink, itemNumber, parseItemReference, referencesIn, todoProgress, type ItemDetail, type ItemMutation, type ItemReference, type ItemSummary, type ProjectItem, type WorkContext } from '../shared/project-items';
 import type { AppCommand, NativeInput, ProjectSnapshot } from '../shared/types';
@@ -181,7 +181,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const consumedComment = useRef<string | undefined>(undefined);
   const draft = selectedId ? drafts[selectedId] : undefined, item = draft?.item;
   const documentItem = item?.kind === 'document' ? item : undefined;
-  const couldNotReadDocument = documentReadFailure?.id === selectedId;
+  const readFailure = documentReadFailure?.id === selectedId ? documentReadFailure : undefined;
   const media = useMemo(() => createDocumentMedia({ kind: 'project', projectId, path: item?.path || draft?.path || 'docs/document.md' }), [projectId, item?.path, draft?.path]);
   const dirty = Object.values(drafts).some(draft => hasDraftChanges(draft) || !!draft.reason.trim()) || Object.values(comments).some(text => !!text.trim());
   const autosave = useDocumentAutosave(Object.values(drafts).filter(value => value.item.kind === 'document' && !value.item.archived && !value.item.deletedAt && value.item.id !== documentReadFailure?.id && value.dirty && value.item.title.trim()
@@ -215,13 +215,18 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     if (isNew(id)) { setDetail(null); return; }
     const actionId = crypto.randomUUID();
     setDocumentReadFailure(current => current?.id === id ? undefined : current);
-    const result = await executor.current({ type: 'get_project_item', projectId, itemId: id, commentId: commentFocus?.itemId === id ? commentFocus.commentId : undefined }, actionId);
+    let reason = '';
+    const result = await executor.current({ type: 'get_project_item', projectId, itemId: id, commentId: commentFocus?.itemId === id ? commentFocus.commentId : undefined },
+      actionId, kind === 'document' ? { handleFailure: 'caller' } : undefined).catch(caught => {
+      reason = caught instanceof Error ? caught.message : String(caught);
+      return null;
+    });
     if (generation !== requestEpoch.current || selectionRef.current !== id) return;
     if (!result?.projectItem) {
       if (kind !== 'document') { setError('工作项读取失败，请重新打开后重试。'); return; }
       const receipt = await window.mixcat?.inspect?.(actionId).catch(() => undefined);
       if (generation === requestEpoch.current && selectionRef.current === id) setDocumentReadFailure({
-        id, message: receipt?.id === actionId && receipt.error ? receipt.error : '读取文档失败。',
+        id, message: (receipt?.id === actionId && receipt.error) || reason || '读取文档失败。',
       });
       return;
     }
@@ -583,9 +588,15 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const discussion = fresh ? [...(fresh.focusedComment && !fresh.item.comments.some(comment => comment.id === fresh.focusedComment!.id) ? [fresh.focusedComment] : []), ...fresh.item.comments] : [];
   const conflicted = !!draft && hasDraftChanges(draft) && !!fresh && !fresh.error && (fresh.item.revision !== item?.revision || item?.kind === 'document' && fresh.hash !== draft.hash);
   const canManage = !!item && !isNew(item.id) && !pending && !mediaPending && !draft?.dirty;
-  const readableDocument = !!documentItem && (!couldNotReadDocument && !fresh?.error || draft?.hash != null);
+  const readableDocument = !!documentItem && (!readFailure && !fresh?.error || draft?.hash != null);
   const documentEditing = !!documentItem && readableDocument && editingDocuments.has(documentItem.id) && !documentItem.archived && !documentItem.deletedAt;
   const documentSaveFailure = kind === 'document' && documentItem && draft?.dirty ? documentSaveFailures[documentItem.id] : undefined;
+  const readFeedback = readFailure && {
+    message: documentSaveFailure && documentSaveFailure.message !== readFailure.message ? `${readFailure.message} · ${documentSaveFailure.message}` : readFailure.message,
+    retryLabel: '重试读取文档',
+    onRetry: () => void loadDetail(readFailure.id),
+  };
+  const readingDocument = kind === 'document' && !!selectedId && !documentItem && !readFailure;
   const documentStatus = documentItem && (documentItem.deletedAt ? '已永久删除' : [
     documentItem.archived ? '已归档' : '',
     autosave.savingId === documentItem.id ? '保存中…' : hasDraftChanges(draft) ? '未保存' : fresh?.error ? '无法读取文件' : '已保存',
@@ -613,6 +624,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     {fresh?.referenceErrors?.map(message => <p className="inline-warning" key={message}>{message}</p>)}
   </section>;
   return <main className={`project-management${kind === 'document' ? ` document-workspace${sidebar ? ' with-sidebar' : ''}` : ` table-workspace ${kind}-workspace${selectedId ? ' with-item-detail' : ''}`}`} aria-label={`${itemKinds[kind]}管理`}>
+    <ReadingStatus label={readingDocument ? '正在读取文档…' : ''} />
     {kind === 'document' && documentMode === 'archived' && <header className="management-heading"><div><h1>已归档文档</h1></div></header>}
     {kind === 'document' && documentWarnings.length > 0 && <details className="document-warnings" open><summary>文档提示（{documentWarnings.length}）</summary>{documentWarnings.map(warning => <p key={warning}>{warning}</p>)}<p>文件缺失或移动时，请打开原文档，进入编辑并使用“重新关联”。</p></details>}
     <div ref={split.bodyRef} className="management-body" style={split.style}><aside ref={listRef} id={kind === 'document' ? `document-list-${projectId}` : undefined} className="management-list">
@@ -718,14 +730,12 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       </div>}
       {mediaPending && <p className="document-resource-status" role="status">正在插入媒体，请稍后切换文档或阅读模式。</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
-      {kind === 'document' && !!selectedId && documentReadFailure?.id === selectedId && <p className="inline-error" role="alert">
-        {documentReadFailure.message}{documentSaveFailure && <><br />{documentSaveFailure.message}</>}
-        <button type="button" className="text-button" onClick={() => void loadDetail(selectedId)}>重试读取文档</button>
-      </p>}
       {kind === 'document' && <div ref={documentToolbarRef} className="item-detail-heading" aria-hidden={!documentItem} style={documentItem ? undefined : { visibility: 'hidden' }}>
         {documentItem && !documentItem.deletedAt && <PathBreadcrumb key={documentItem.id} label="文档路径"
           root={{ id: 'docs', label: '项目文档', open: () => revealFolder(null) }} ancestors={documentPath} current={documentItem.title} />}
-        <span>{documentStatus}</span>
+        <span>{readFeedback && readableDocument && !documentItem?.deletedAt
+          ? <ReadingFailure compact {...readFeedback} />
+          : documentStatus}</span>
         <div>
           {!documentItem?.deletedAt && <button type="button" className="text-button" disabled={!readableDocument || pending || documentItem?.archived || conflicted} onClick={() => void toggleDocumentMode()}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d={documentEditing ? 'M3 5h7l2 2 2-2h7v15h-7l-2 2-2-2H3z M12 7v15' : 'm4 17-1 4 4-1L21 6l-3-3z M15 6l3 3'} /></svg>
@@ -734,18 +744,19 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           <button type="button" className="text-button" disabled={!documentItem} aria-expanded={sidebar} onClick={() => setSidebar(value => !value)}>{sidebar ? '收起大纲与引用' : '展开大纲与引用'}</button>
         </div>
       </div>}
-      {documentItem && documentSaveFailure && documentEditing && !conflicted && !couldNotReadDocument && <ImportantNotice kind="document"
+      {kind === 'document' && readFeedback && !readableDocument && <ReadingFailure {...readFeedback} />}
+      {documentItem && documentSaveFailure && documentEditing && !conflicted && !readFailure && <ImportantNotice kind="document"
         title={documentItem.title} time={documentSaveFailure.time} detail={documentSaveFailure.message}
         locationError={documentSaveFailure.locationError} onLocate={() => locateDocumentEditor(documentItem.id)}>
         <button type="button" className="button secondary compact" disabled={pending || mediaPending} onClick={() => void save()}>重试保存</button>
       </ImportantNotice>}
       {!item || (kind === 'document' ? item.kind !== 'document' : item.kind === 'document') ? kind !== 'document' ? !error && <p role="status" className="management-empty">正在读取{itemKinds[kind]}…</p>
-        : selectedId ? documentReadFailure?.id !== selectedId && <ReadingPlaceholder label="正在读取文档…" />
+        : selectedId ? readingDocument && <ReadingPlaceholder kind="document" />
           : <div className="management-placeholder"><h2>选择或新建{itemKinds[kind]}</h2><p>在正文中输入 @，连接项目中的工作与资料。</p></div> : <>
         {kind !== 'document' && fresh?.error && <p className="inline-error" role="alert">{fresh.error}</p>}
         {conflicted && <section className="draft-conflict" role="alert">
           <strong>内容已有新版本，当前输入仍在窗口中</strong>
-          {documentSaveFailure && !couldNotReadDocument && <p>{documentSaveFailure.message}</p>}
+          {documentSaveFailure && !readFailure && <p>{documentSaveFailure.message}</p>}
           <details><summary>比较最新内容：{fresh!.item.title} · {itemStatuses[fresh!.item.status]}</summary><ProjectMarkdown text={`${fresh!.item.body}\n\n${fresh!.item.acceptance}`} /></details>
           <button type="button" className="button secondary" onClick={() => setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], item: { ...current[item.id].item, revision: fresh!.item.revision }, hash: fresh!.hash } }))}>已手动合并，更新保存基线</button>
         </section>}
@@ -839,6 +850,10 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           </div> : item.archived && <div className="item-archive"><button type="button" className="button secondary" disabled={pending} onClick={async () => { await mutate({ operation: 'restore', id: item.id, expected_revision: item.revision }); }}>恢复子树</button></div>}
         </>}
       </>}
-    </section>}{kind === 'document' && sidebar && <DocumentSplitHandle key={selectedId} scrollRef={detailRef} toolbarRef={documentToolbarRef} showScrollThumb={!!documentItem} onInsetChange={setContentInset} scrollLabel="滚动文档正文" label="调整大纲宽度" width={split.widths.outline} max={split.maxOutline} reverse onResize={width => split.resize('outline', width)} />}{kind === 'document' && sidebar && <aside className="document-sidebar" aria-label="大纲与引用" style={{ marginTop: contentInset }}><h2>大纲</h2>{headings.length ? <nav aria-label="文档大纲">{headings.map(heading => <LinkAction key={heading.id} style={{ paddingInlineStart: 4 + (heading.depth - 1) * 10 }} onClick={() => { const target = document.getElementById(heading.id); target?.scrollIntoView({ block: 'start' }); target?.focus({ preventScroll: true }); }}>{heading.text}</LinkAction>)}</nav> : <p>当前文档没有标题</p>}{links}</aside>}</div>
+    </section>}{kind === 'document' && sidebar && <DocumentSplitHandle key={selectedId} scrollRef={detailRef} toolbarRef={documentToolbarRef} showScrollThumb={!!documentItem} onInsetChange={setContentInset} scrollLabel="滚动文档正文" label="调整大纲宽度" width={split.widths.outline} max={split.maxOutline} reverse onResize={width => split.resize('outline', width)} />}{kind === 'document' && sidebar && <aside className="document-sidebar" aria-label="大纲与引用" aria-busy={readingDocument || undefined} style={{ marginTop: contentInset }}>
+      <h2>大纲</h2>
+      {readableDocument && (headings.length ? <nav aria-label="文档大纲">{headings.map(heading => <LinkAction key={heading.id} style={{ paddingInlineStart: 4 + (heading.depth - 1) * 10 }} onClick={() => { const target = document.getElementById(heading.id); target?.scrollIntoView({ block: 'start' }); target?.focus({ preventScroll: true }); }}>{heading.text}</LinkAction>)}</nav> : <p>当前文档没有标题</p>)}
+      {(fresh || readableDocument) && links}
+    </aside>}</div>
   </main>;
 }
