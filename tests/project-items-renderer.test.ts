@@ -7,6 +7,13 @@ import { ProjectMarkdown, ReferenceNavigation, markdownHeadings } from '../src/r
 import { DocumentTree } from '../src/renderer/DocumentTree.js';
 import { ProjectManagement, ProjectWorkspace } from '../src/renderer/ProjectManagement.js';
 
+function assertIssueTableHeaders(html: string) {
+  const headers = Array.from(html.matchAll(/<th[^>]*scope="col"[^>]*>(.*?)<\/th>/g), match => match[1]);
+  assert.deepEqual(headers.map(header => header.replace(/<[^>]+>/g, '')), ['标题', '状态', '类型', '进度', '优先级', '负责人', '更新时间']);
+  assert.match(headers[0], /^<button[^>]*aria-label="标题，当前为手动顺序，按升序排列"/);
+  assert.match(headers[6], /^<button[^>]*aria-label="更新时间，当前为手动顺序，按升序排列"/);
+}
+
 test('Markdown previews render structure and project references without executing markup or unsafe links', () => {
   const body = '## 验收\n\n- **通过**\n\n[@T-1 测试](mixcat://project/todo/item)\n\n<img src=x onerror=alert(1)>\n\n[危险](javascript:alert%281%29)';
   const html = renderToStaticMarkup(createElement(ReferenceNavigation.Provider, { value: { projectId: 'project', items: [], open() {} } }, createElement(ProjectMarkdown, { text: body })));
@@ -88,7 +95,7 @@ test('the Issue tree combines legacy todos and Issues with shared types and prog
     { ...common, kind: 'issue', id: 'task', number: 2, title: '普通任务', issueType: 'task', parentId: null, position: 1 },
   ];
   const html = renderToStaticMarkup(createElement(ProjectManagement, { snapshot, kind: 'issue', items, selectedId: null, loading: false, execute: async () => null, onSelect() {}, reload: async () => {}, onDirty() {}, onOpen() {}, onLocate() {}, onDispatch() {} }));
-  for (const label of ['标题', '状态', '类型', '进度', '优先级', '负责人', '更新时间']) assert.match(html, new RegExp(`<th[^>]*scope="col"[^>]*>${label}</th>`));
+  assertIssueTableHeaders(html);
   assert.deepEqual([...html.matchAll(/data-issue-id="([^"]+)"/g)].map(match => match[1]), ['legacy', 'bug', 'task']);
   assert.match(html, /aria-label="I-1 子缺陷，第2级，父 Issue T-1 原任务"/);
   assert.match(html.match(/<tr[^>]*data-issue-row="legacy"[\s\S]*?<\/tr>/)?.[0] ?? '', />普通任务<.*>1\/1</);
@@ -101,7 +108,7 @@ test('Issues expose comparable metadata in a table without an unselected detail 
   const items: any[] = [{ ...issue, id: 'a', number: 1, ownerId: 'n' }, { ...issue, id: 'b', number: 2, ownerId: null, issueType: 'requirement' }, { ...issue, id: 'c', number: 3, ownerId: 'old', issueType: 'enhancement' }];
   const html = renderToStaticMarkup(createElement(ProjectManagement, { snapshot, kind: 'issue', items, selectedId: null, loading: false, execute: async () => null, onSelect() {}, reload: async () => {}, onDirty() {}, onOpen() {}, onLocate() {}, onDispatch() {} }));
   assert.match(html, /<table\b[^>]*aria-label="Issue 列表"/);
-  for (const label of ['标题', '状态', '类型', '优先级', '负责人', '更新时间']) assert.match(html, new RegExp(`<th[^>]*scope="col"[^>]*>${label}</th>`));
+  assertIssueTableHeaders(html);
   for (const value of ['I-1', '修复引用定位', '待处理', '缺陷', '需求', '功能改进', '实现节点', '未分配', '历史节点（已归档）']) assert(html.includes(value));
   assert.doesNotMatch(html, /aria-label="工作项详情"|选择或新建Issue|<h1>Issue<\/h1>|记录问题、讨论和解决依据|\d+ 个 Issue|type="checkbox"|class="management-heading"/);
 });
@@ -133,7 +140,7 @@ test('legacy tasks nest in the Issue tree with sibling order and effective leaf 
   ];
   const html = renderToStaticMarkup(createElement(ProjectManagement, { snapshot, kind: 'issue', items, selectedId: null, loading: false, execute: async () => null, onSelect() {}, reload: async () => {}, onDirty() {}, onOpen() {}, onLocate() {}, onDispatch() {} }));
   assert.match(html, /<table\b[^>]*aria-label="Issue 列表"/);
-  for (const label of ['标题', '状态', '类型', '进度', '优先级', '负责人', '更新时间']) assert.match(html, new RegExp(`<th[^>]*scope="col"[^>]*>${label}</th>`));
+  assertIssueTableHeaders(html);
   assert.deepEqual([...html.matchAll(/data-todo-id="([^"]+)"/g)].map(match => match[1]), ['other', 'root', 'sibling', 'child', 'grand']);
   assert.match(html, /aria-label="T-3 完成孙项，第3级，父 Issue T-2 第一子项"/);
   assert.match(html.match(/<tr[^>]*data-todo-id="root"[\s\S]*?<\/tr>/)?.[0] ?? '', />1\/2</);

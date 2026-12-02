@@ -128,6 +128,28 @@
 .item-table{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:14px;line-height:22px;text-align:left}
 .issue-table{--issue-title-width:calc(278px + var(--issue-tree-indent,0px));min-width:calc(642px + var(--issue-title-width))}
 .item-table th{position:sticky;top:0;z-index:2;background:var(--theme-subtle);color:var(--theme-muted);font-size:12px;font-weight:600;line-height:18px;height:32px;border-bottom:1px solid var(--theme-line);padding:0 12px}
+.issue-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  margin-inline-start: -5px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  transition: background-color 120ms;
+}
+.issue-sort-button:not([aria-disabled="true"]):hover { background: var(--theme-hover); }
+.issue-sort-button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.issue-sort-arrow { display: grid; place-content: center; justify-items: center; flex: 0 0 16px; height: 16px; }
+.issue-sort-arrow[data-direction] { color: var(--theme-accent); }
+.issue-sort-arrow[data-direction="ascending"] svg, .issue-sort-arrow:not([data-direction]) svg:first-child { rotate: 180deg; }
+.issue-sort-arrow:not([data-direction]) svg:first-child { margin-block-end: -4px; }
 .item-table th:first-child{padding-left:16px}.item-table th:nth-child(2){width:98px}.item-table th:nth-child(3){width:92px}.item-table th:nth-child(4){width:68px}.item-table th:nth-child(5){width:76px}.item-table th:nth-child(6){width:134px}.item-table th:last-child{width:174px}
 .item-table td{height:36px;padding:0 12px;border-bottom:1px solid var(--theme-line);color:var(--theme-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item-table th+th{border-left:1px solid var(--theme-line)}
@@ -169,7 +191,7 @@
   .issue-filter-controls{grid-template-columns:minmax(0,1fr)}
 }
 @media (prefers-reduced-motion:reduce){
-  .issue-workspace :is(.issue-select-control select,.tree-toggle,.item-table tr){transition:none}
+  .issue-workspace :is(.issue-select-control select,.issue-sort-button,.tree-toggle,.item-table tr){transition:none}
 }
 .document-workspace .management-body{overflow:auto}
 .document-workspace :is(.management-list,.management-detail,.document-sidebar){scrollbar-width:none;scrollbar-gutter:auto}
