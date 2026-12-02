@@ -770,13 +770,20 @@ export class FeedEngine {
       const turnAttempt = runtime.attempt!;
       const turnResponse = await runtime.handle.client.rpc('turn/start', { threadId, input, ...(caps.model ? { model: caps.model } : {}), ...(effort ? { effort } : {}) });
       if (!this.runtimeIsCurrent(runtime) || runtime.closed || runtime.attempt !== turnAttempt) return;
+      const turn = turnResponse.turn;
       if (this.storageError) {
-        const turnId = turnResponse.turn?.id;
+        const turnId = turn?.id;
         if (typeof turnId === 'string' && turnId && (!turnAttempt.turnId || turnAttempt.turnId === turnId)) { turnAttempt.turnId = turnId; this.storageFault(this.storageError); }
         return;
       }
-      if (!['starting', 'running', 'stopping'].includes(this.collections!.run(run.id).status)) return;
-      this.bindTurn(runtime, turnResponse.turn);
+      const current = this.collections!.run(run.id);
+      if (!['starting', 'running', 'stopping'].includes(current.status)) {
+        if (current.threadId === threadId && current.turnId && current.turnId === turnAttempt.turnId && current.turnId === turn?.id) {
+          this.rememberNativeStart(current, turn.startedAt);
+        }
+        return;
+      }
+      this.bindTurn(runtime, turn);
       if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime);
       runtime.attempt!.turnStarting = false;
       const buffered = runtime.attempt!.events.splice(0); for (const event of buffered) this.nativeEvent(runtime, event);
@@ -808,7 +815,7 @@ export class FeedEngine {
   }
   private recordRunEvent(run: FeedRun, event: NativeEvent) {
     const p = event.params ?? {};
-    if (event.method === 'turn/started' && p.turn?.id === run.turnId) this.rememberNativeStart(run, p.turn?.startedAt);
+    if ((event.method === 'turn/started' || event.method === 'turn/completed') && p.turn?.id === run.turnId) this.rememberNativeStart(run, p.turn?.startedAt);
     if (event.method === 'item/started' || event.method === 'item/completed') recordFeedNativeItem(this.service!.store, run.collectionId, run.id, run.threadId!, run.turnId!, p.item, event.method === 'item/completed', feedNow());
     if (event.method === 'item/agentMessage/delta') {
       const row = this.service!.store.db.prepare('SELECT body FROM feed_history WHERE collection_id=? AND thread_id=? AND turn_id=? AND item_id=?').get(run.collectionId, run.threadId, run.turnId, p.itemId);

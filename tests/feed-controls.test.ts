@@ -64,14 +64,17 @@ for (const gateMethod of ['model/list', 'thread/start']) test(`stop during ${gat
   await assert.rejects(engine.command({ type: 'get_feed_collection', collectionId: collection.id }), /不存在/);
 });
 
-for (const terminal of ['interrupted', 'completed']) test(`early turn/items/request and ${terminal} before start response never revive a terminal attempt`, async t => {
+for (const [terminal, timeSource] of [['interrupted', 'start reply'], ['completed', 'completion event'], ['completed', 'foreign reply']] as const) test(`early ${terminal} never revives the attempt and verifies time from ${timeSource}`, async t => {
   const gate = deferred(), entered = deferred();
+  const startSeconds = Math.floor(Date.now() / 1000);
+  const startedAt = new Date(startSeconds * 1000).toISOString();
   const { engine, clients, create } = await feedFixture(t, async (method, params, options) => {
     if (method === 'turn/start') {
       options.onEvent({ method: 'turn/started', params: { threadId: params.threadId, turn: { id: 'early-turn' } } });
       options.onEvent({ method: 'item/completed', params: { threadId: params.threadId, turnId: 'early-turn', item: { id: 'early-item', type: 'agentMessage', text: 'early text' } } });
       options.onRequest?.({ id: 42, method: 'item/commandExecution/requestApproval', params: { threadId: params.threadId, turnId: 'early-turn' } });
-      entered.resolve(); await gate.promise; return { turn: { id: 'early-turn' } };
+      entered.resolve(); await gate.promise;
+      return { turn: { id: timeSource === 'foreign reply' ? 'other-turn' : 'early-turn', startedAt: timeSource === 'completion event' ? startSeconds - 60 : startSeconds } };
     }
   });
   t.after(async () => gate.resolve());
@@ -79,11 +82,27 @@ for (const terminal of ['interrupted', 'completed']) test(`early turn/items/requ
   const detail = (await engine.command({ type: 'get_feed_collection', collectionId: first.collectionId })).collection!;
   assert.equal(detail.requests.length, 1);
   await engine.command({ type: 'stop_feed_run', runId: first.runId, requestId: 'early-stop' });
-  clients[0].options.onEvent({ method: 'turn/completed', params: { threadId: detail.activeRun!.threadId, turn: { id: 'early-turn', status: terminal, items: [] } } });
+  const getRun = async () => (await engine.command({ type: 'list_feed_runs', collectionId: first.collectionId })).runs!.items[0];
+  const complete = (threadId: string, id: string, startedAt?: number) => clients[0].options.onEvent({
+    method: 'turn/completed', params: { threadId, turn: { id, startedAt, status: terminal, items: [] } },
+  });
+  const threadId = detail.activeRun!.threadId!;
+  complete('other-thread', 'early-turn', startSeconds - 30);
+  complete(threadId, 'other-turn', startSeconds - 30);
+  assert.equal((await getRun()).status, 'stopping');
+  assert.equal((await getRun()).nativeStartedAt, undefined);
+  complete(threadId, 'early-turn', timeSource === 'completion event' ? startSeconds : undefined);
+  const terminalRun = await getRun();
+  assert.equal(terminalRun.status, terminal === 'completed' ? 'completed' : 'stopped');
+  assert.equal(terminalRun.nativeStartedAt, timeSource === 'completion event' ? startedAt : undefined);
   gate.resolve();
+  await new Promise(setImmediate);
   await until(() => clients[0].calls.some(c => c.method === 'turn/interrupt'));
-  const runs = (await engine.command({ type: 'list_feed_runs', collectionId: first.collectionId })).runs!.items;
-  assert.equal(runs[0].status, terminal === 'completed' ? 'completed' : 'stopped');
+  const settled = await getRun();
+  assert.equal(settled.status, terminalRun.status);
+  assert.equal(settled.completedAt, terminalRun.completedAt);
+  assert.equal(settled.startedAt, terminalRun.startedAt);
+  assert.equal(settled.nativeStartedAt, timeSource === 'foreign reply' ? undefined : startedAt);
   assert.equal((await engine.command({ type: 'get_feed_collection', collectionId: first.collectionId })).collection!.requests.length, 0);
   assert.equal((await engine.command({ type: 'read_feed_history', collectionId: first.collectionId })).history!.items.filter(h => h.itemId === 'early-item').length, 1);
 });

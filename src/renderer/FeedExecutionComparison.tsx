@@ -2,7 +2,6 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { FeedExecutionComparison, FeedExecutionDay, FeedExecutionRun, FeedExecutionWeek, FeedSnapshot } from '../shared/feed';
 import { Dialog } from './Dialog';
 import { feedRunLabel } from './FeedCollection';
-import './FeedExecutionComparison.css';
 
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const weekNames = ['本周', '上周'] as const;
