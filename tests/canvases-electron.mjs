@@ -14,6 +14,18 @@ async function drag(f, x, y, endX, endY, button = 'left') {
 const selected = f => f.evaluate("localStorage.getItem('mixcat.canvas.selected')");
 const scene = async f => f.store.command({ operation: 'read', id: await selected(f) }).canvas.scene;
 
+async function createCanvasForImport(f) {
+  const previous = await selected(f);
+  await f.click('[aria-label="新建画布"]');
+  // The selection is saved before the editor accepts file drops.
+  await f.poll(async () => {
+    const current = await selected(f);
+    return current && current !== previous && await f.evaluate(`
+      !!document.querySelector('.canvas-sidebar-heading button[aria-label="新建画布"]:not(:disabled)')
+      && !!document.querySelector('.excalidraw__canvas.interactive')`);
+  });
+}
+
 test('official canvas renders at website dimensions and supports drawing, text, history and local exports', async t => {
   const f = await openCanvasFixture(t);
   try {
@@ -62,8 +74,7 @@ test('official canvas renders at website dimensions and supports drawing, text, 
     await f.click('.excalidraw .Modal input[type="text"]');
     await key(f, 'Escape', 0, 27);
     await f.poll(() => f.evaluate('!document.querySelector(".excalidraw .Modal")'));
-    const firstId = await selected(f); await f.click('[aria-label="新建画布"]');
-    await f.poll(async () => (await selected(f)) !== firstId);
+    await createCanvasForImport(f);
     for (const type of ['dragEnter', 'dragOver', 'drop']) await f.rpc('Input.dispatchDragEvent', { type, x, y, data: { items: [], files: [join(f.fixture, 'exports', exported('.excalidraw'))], dragOperationsMask: 1 } });
     await f.poll(async () => (await scene(f)).elements.some(e => !e.isDeleted && e.text === 'Mixcat 独立画布'), 300);
     await f.screenshot('03-reimported-excalidraw.png');
@@ -196,7 +207,7 @@ test('native element links animate to their target and imported website links wo
     const imported = await scene(f); imported.elements.find(e => e.id === source.id).link = `https://excalidraw.com/?element=${target.id}`;
     const importPath = join(f.fixture, 'website-links.excalidraw');
     writeFileSync(importPath, JSON.stringify({ type: 'excalidraw', version: 2, source: 'https://excalidraw.com', ...imported }));
-    const firstId = await selected(f); await f.click('[aria-label="新建画布"]'); await f.poll(async () => (await selected(f)) !== firstId);
+    await createCanvasForImport(f);
     for (const type of ['dragEnter', 'dragOver', 'drop']) await f.rpc('Input.dispatchDragEvent', { type, x: root.x + 600, y: root.y + 600, data: { items: [], files: [importPath], dragOperationsMask: 1 } });
     await f.poll(async () => (await scene(f)).elements.some(e => e.id === source.id && e.link === `https://excalidraw.com/?element=${target.id}`) && !f.dirty(), 300);
     await drag(f, root.x + 600, root.y + 600, root.x + 850, root.y + 600, 'middle');
