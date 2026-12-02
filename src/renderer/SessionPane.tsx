@@ -72,7 +72,7 @@ const nodeStatusLabels: Record<NodeView['status'], string> = {
   idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接',
   paused: '已暂停', queued: '排队中', blocked: '需处理', completed: '已完成'
 };
-export interface SessionPaneHandle { history(): void; reviews(nodeId?: string, restoreFocus?: () => void): void; config(): void; conversation(): void; latest(nodeId?: string): void; reset(): void; discard(nodeId: string): void; open(path: string): void; }
+export interface SessionPaneHandle { history(): void; reviews(nodeId?: string, restoreFocus?: () => void): void; config(): void; conversation(): void; latest(nodeId?: string): void; prepareReset(): (dismissed: boolean) => void; discard(nodeId: string): void; open(path: string): void; }
 type SessionDrafts = Record<string, { text: string; attachments: NativeInput[]; context?: WorkContext }>;
 type NativeAnswer = { answers: Record<string, string>; feedback?: NativeQuestionFeedback };
 type DepartingAttachment = { nodeId: string; item: NativeInput; index: number };
@@ -768,7 +768,23 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     }, config: () => setTab('config'), conversation: () => setTab('conversation'),
     latest: (targetId = nodeId) => { setLocation(null); setLatestConversation({ nodeId: targetId }); },
     open: path => setResourceIntent({ nodeId, path }),
-    reset: () => { sessionRequest.current++; resourceRequest.current++; loadedHistory.current.clear(); for (const [key, action] of actionStore) if ('projectId' in action.command && action.command.projectId === project.id) actionStore.delete(key); setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null); setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory(); setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation'); },
+    prepareReset: () => {
+      const originalDrafts = drafts;
+      const originalActions = [...actionStore].filter(([, action]) => 'projectId' in action.command && action.command.projectId === project.id);
+      return dismissed => {
+        loadedHistory.current.clear();
+        for (const [key, action] of originalActions) if (actionStore.get(key) === action) actionStore.delete(key);
+        if (dismissed) {
+          // Composer entries edited after dismissal belong to the current session.
+          setDrafts(current => Object.fromEntries(Object.entries(current).filter(([id, draft]) => draft !== originalDrafts[id])));
+          return;
+        }
+        sessionRequest.current++; resourceRequest.current++;
+        setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null);
+        setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory();
+        setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation');
+      };
+    },
     discard: id => {
       updateConfigDraft(id, null);
       setDrafts(current => { const next = { ...current }; delete next[id]; return next; });

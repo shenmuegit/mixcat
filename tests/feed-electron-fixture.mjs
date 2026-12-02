@@ -7,7 +7,7 @@ import { CommandDispatcher } from '../src/core/commands.ts';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openRendererFixture } from './human-review-electron-fixture.mjs';
 export async function openFeedFixture(t, options = {}) {
-  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, subscribeApp = false, comfyWorkspace, ...engineOptions } = options;
+  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, subscribeApp = false, inspectCommands = false, comfyWorkspace, ...engineOptions } = options;
   const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'feed'), 'races-'));
   process.env.MIXCAT_HOST_CODEX_HOME ??= join(fixture, 'host');
   await seed?.(fixture);
@@ -41,12 +41,17 @@ export async function openFeedFixture(t, options = {}) {
     let body = ''; request.on('data', data => body += data); request.on('end', () => { void (async () => {
       try {
         const envelope = JSON.parse(body), command = envelope.command; let reply, rejection;
+        if (inspectCommands && typeof envelope.inspectAction === 'string') {
+          const receipt = dispatcher.inspect(envelope.inspectAction);
+          response.end(JSON.stringify(typeof inspectCommands === 'function' ? inspectCommands(receipt) : receipt));
+          return;
+        }
         if (typeof envelope.openExternal === 'string') { await openExternal?.(envelope.openExternal); openedUrls.push(envelope.openExternal); response.end('{}'); return; }
         if (comfyWorkspace && envelope.comfyWorkspace) {
           response.end(JSON.stringify(await comfyWorkspace(envelope.comfyWorkspace)));
           return;
         }
-        onCommand?.(command);
+        onCommand?.(command, envelope.id);
         if (hold?.before && hold.match(command)) { const gate = hold; hold = null; gate.entered(command); await gate.promise; }
         if (rejectBefore?.match(command)) { const { error } = rejectBefore; rejectBefore = null; throw Error(error); }
         try { reply = await dispatcher.dispatch(envelope); } catch (error) { rejection = error; }
@@ -68,6 +73,7 @@ export async function openFeedFixture(t, options = {}) {
     }
     contextBridge.exposeInMainWorld('mixcat', {
       command: envelope => ipcRenderer.invoke('command', envelope),
+      ${inspectCommands ? "inspect: id => ipcRenderer.invoke('command', { inspectAction: id })," : ''}
       openExternal: url => ipcRenderer.invoke('command', { openExternal: url }),
       ${comfyWorkspace ? "comfyWorkspace: request => ipcRenderer.invoke('command', { comfyWorkspace: request })," : ''}
       subscribe: callback => ${subscribeApp} ? subscribe('snapshot', callback) : () => {},

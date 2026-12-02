@@ -2,7 +2,7 @@ import { Icon, MixcatMark } from './Icon';
 import { AccountAccessCard } from './AccountAccessCard';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
-import type { Execute, ExecuteOptions } from './execute-command';
+import { commandMessage, type Execute, type ExecuteOptions } from './execute-command';
 import { FeedWorkspace } from './FeedWorkspace';
 import type { FeedCommand, FeedCommandResult, FeedSnapshot } from '../shared/feed';
 import { SnapshotReceiver } from '../shared/snapshots';
@@ -21,11 +21,6 @@ const STATUS: Record<string, string> = { idle: '待开始', running: '运行中'
 type ProjectMenuEvent = ReactMouseEvent<HTMLButtonElement> | ReactKeyboardEvent<HTMLButtonElement>;
 
 function messageOf(error: unknown) { return error instanceof Error ? error.message : String(error); }
-function commandMessage(error: unknown) {
-  return messageOf(error)
-    .replace(/^(?:Error:\s*)?Error invoking remote method '[^']+':\s*/, '')
-    .replace(/^(?:Error:\s*)+/, '');
-}
 function isProjectDirectoryPermissionError(message: string, directory: string) {
   const deniedPaths = /\b(?:EACCES|EPERM):[^\r\n]*?'([^\r\n]+)'/.exec(message)?.[1];
   if (!deniedPaths) return false;
@@ -297,7 +292,14 @@ export default function App() {
     const scope = errorScope.current, fingerprint = JSON.stringify(command);
     const envelope = { id: actionId ?? crypto.randomUUID(), command };
     try {
-      const reply = await window.mixcat.command(envelope);
+      let reply: AppReply;
+      if (options?.confirmedReceipt) {
+        const { confirmedReceipt } = options;
+        if (confirmedReceipt.id !== envelope.id || confirmedReceipt.status !== 'succeeded' || !confirmedReceipt.result) {
+          throw Error('命令回执尚未确认。');
+        }
+        reply = confirmedReceipt.result;
+      } else reply = await window.mixcat.command(envelope);
       const accept = () => receiver.current!.accept({ kind: 'full', snapshot: reply.snapshot }, navigationToken);
       // Publish the saved revision before the configuration editor releases its draft.
       if (command.type === 'save_node') flushSync(accept);
