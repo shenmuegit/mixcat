@@ -26,6 +26,7 @@ if (startup === '--build') {
     build({
       absWorkingDir: root, entryPoints: [rendererRoot + 'main.tsx'], outfile: join(appPath, 'renderer.js'),
       bundle: true, platform: 'browser', target: 'es2023', jsx: 'automatic', metafile: true, write: false,
+      loader: { '.jpg': 'dataurl' },
       define: { REVIEW_ENTRIES: JSON.stringify(entries), 'process.env.NODE_ENV': '"production"' },
     }),
   ]);
@@ -39,7 +40,8 @@ if (startup === '--build') {
     ...rendererInputs.filter(input => input.startsWith('src/') && !input.startsWith(rendererRoot)
       && !['src/renderer/Icon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
         'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css',
-        'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css'].includes(input)),
+        'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css',
+        'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css'].includes(input)),
     ...desktopImports.filter(name => !['electron', 'node:fs', 'node:path'].includes(name)), ...rendererImports];
   if (unsafe.length) throw new Error(`评审包包含非评审代码：${unsafe.join(', ')}`);
   const artifacts = [...desktop.outputFiles, ...renderer.outputFiles];

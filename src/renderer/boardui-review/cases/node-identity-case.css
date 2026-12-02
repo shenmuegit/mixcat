@@ -1,0 +1,31 @@
+.review-node-identities {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+  max-width: 640px;
+}
+.review-node-identities section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--theme-line);
+  border-radius: 12px;
+  background: var(--theme-sidebar);
+}
+.review-node-identities h2 { margin: 0 0 12px; font-size: 16px; line-height: 24px; }
+.review-node-identities ul { list-style: none; margin: 0; padding: 0; }
+.review-node-identities li { display: flex; align-items: flex-start; gap: 8px; padding-block: 10px; }
+.review-node-identities li + li { border-block-start: 1px solid var(--theme-line); }
+.review-node-identity-avatar { position: relative; flex: none; }
+.review-node-identity-avatar i {
+  position: absolute;
+  inset-block-start: -1px;
+  inset-inline-end: -1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--theme-sidebar);
+  border-radius: 50%;
+  background: var(--theme-success);
+}
+.review-node-identity-text { display: grid; min-width: 0; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
+.review-node-identity-text strong { font-size: 14px; line-height: 22px; color: var(--theme-text); overflow-wrap: anywhere; }
+.review-node-identity-text code { overflow-wrap: anywhere; }

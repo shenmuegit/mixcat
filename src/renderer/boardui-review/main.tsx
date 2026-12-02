@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Icon } from '../Icon';
+import { Icon, MixcatMark } from '../Icon';
 import '../theme.css';
 import '../ImageAttachmentPreview.css';
 import './review.css';
 import '../AccountAccessCard.css';
+import '../NodeAvatar.css';
 import { reviewEntryAtHash, reviewHref, searchReviewCatalog, type ReviewEntry } from './catalog';
 import { usageCases } from './cases/UsageCases';
 import { settingsCases } from './cases/SettingsCases';
@@ -24,6 +25,10 @@ import { radarQuotaCases } from './cases/RadarQuotaCases';
 import { accountAccessCase } from './cases/AccountAccessCase';
 import { flowMetricCases } from './cases/FlowMetricCases';
 import { activityMetricCases } from './cases/ActivityMetricCases';
+import { nodeIdentityCase } from './cases/NodeIdentityCase';
+import { conversationTemplateCases } from './cases/ConversationTemplateCases';
+import { issueBoardCases } from './cases/IssueBoardCases';
+import { projectAndImageTemplateCases } from './cases/ProjectAndImageTemplateCases';
 import type { ReviewTheme } from './types';
 
 declare const REVIEW_ENTRIES: readonly ReviewEntry[];
@@ -31,7 +36,7 @@ declare const REVIEW_ENTRIES: readonly ReviewEntry[];
 const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, ...workNoticeCases,
   ...dateCases, ...numberTimeCases, meetingSchedulerCase, activityCalendarCase,
   ...metricCardCases, ...metricTrendCases, ...metricMatrixCases, ...radarQuotaCases, ...flowMetricCases, ...activityMetricCases,
-  accountAccessCase,
+  accountAccessCase, nodeIdentityCase, ...conversationTemplateCases, ...issueBoardCases, ...projectAndImageTemplateCases,
   runtimeReplayCase, attachmentGalleryCase, dataGridCase]
   .filter(sample => REVIEW_ENTRIES.some(entry => entry.id === sample.entryId && entry.slug === sample.caseId))
   .map(sample => [sample.entryId, sample]));
@@ -90,7 +95,7 @@ function ReviewWindow() {
 
   return <div className="review-window">
     <header className="review-toolbar">
-      <div className="review-title-line"><strong>Mixcat 设计评审</strong><span>本地样例数据</span></div>
+      <div className="review-title-line"><strong><MixcatMark />Mixcat 设计评审</strong><span>本地样例数据</span></div>
       <div className="review-toolbar-controls">
         <label>主题<select aria-label="主题" value={theme} onChange={event => setTheme(event.currentTarget.value as ReviewTheme)}>
           {themes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
