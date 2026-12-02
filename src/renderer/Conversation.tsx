@@ -187,7 +187,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const canReturn = navigableMessage && !!onReturnToNode && node && !node.archived;
       const relatedWork = navigableMessage && relatedId
         ? navigation?.items.find(item => item.id === relatedId && item.kind !== 'document' && !item.deletedAt) : undefined;
-      return <article className={`chat-entry chat-${entry.direction}${thinking ? ' chat-reasoning' : ''}${locatedEntryId === entry.id ? ' is-located' : ''}`} key={entry.id} tabIndex={-1} data-entry-id={entry.id} data-node-id={entry.nodeId} data-message-id={entry.messageId} data-native-type={type} data-native-phase={type === 'agentMessage' ? item.phase : undefined} data-user-message={entry.direction === 'input' && entry.source?.kind === 'user' ? '' : undefined} data-record-enter={reveal ? '' : undefined}>
+      return <article className={`chat-entry chat-${entry.direction}${thinking ? ' chat-reasoning' : ''}${locatedEntryId === entry.id ? ' is-located' : ''}`} key={entry.id} tabIndex={-1} data-entry-id={entry.id} data-node-id={entry.nodeId} data-message-id={entry.messageId} data-native-type={type} data-native-phase={type === 'agentMessage' ? item.phase : undefined} data-user-message={entry.direction === 'input' && entry.source?.kind === 'user' ? '' : undefined} data-record-enter={reveal && !planSteps ? '' : undefined}>
         {projectTimeline && <NodeAvatar className="timeline-identity" name={identityName} nodeId={identityNodeId} accent={entry.source?.kind === 'user'} />}
         <div className="feed-meta"><strong>{label}{entry.status === 'steered' && ' · 已引导当前轮'}</strong>
           {removedSource && <span>来源已移除</span>}
@@ -201,8 +201,8 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
         </div>
         <div className="chat-bubble">
           {collaborationSend ? null : thinking ? <details className="native-reasoning" open={active}><summary>{active ? '正在思考' : '思考'}</summary>{parts.map((text, index) => <ProjectMarkdown key={index} text={text} historical />)}</details>
-            : planSteps ? <ConversationPlan steps={planSteps} explanation={item.explanation} raw={item} live={livePlan}
-                animate={animateLive && !entry.fromHistory} locateLabel={entry.taskId ? '定位原任务' : '定位原消息'}
+            : planSteps ? <ConversationPlan steps={planSteps} receipts={entry.planStepReceipts} explanation={item.explanation} raw={item} live={livePlan}
+                animate={animateLive && !entry.fromHistory} reveal={reveal} locateLabel={entry.taskId ? '定位原任务' : '定位原消息'}
                 onLocate={original ? () => { focusEntry(original.id); } : undefined} />
               : type === 'plan' && typeof item.text === 'string' ? <ProjectMarkdown text={item.text} historical />
               : entry.direction === 'event' ? <details className={`native-tool${historicalTool ? ' workspace-disclosure' : ''}`} data-tool-state={toolState}>

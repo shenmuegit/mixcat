@@ -1,31 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { fields, planStepKey, type PlanStep, type PlanStepReceipt, type PlanStepStatus } from '../shared/native-records';
 import { Icon } from './Icon';
 
-const planLabels = { pending: '待处理', inProgress: '进行中', completed: '已完成', failed: '失败', unknown: '状态未知' };
-type PlanStep = { step: string; status: keyof typeof planLabels; reason?: string };
+export { readPlanSteps, recordError } from '../shared/native-records';
+
+const planLabels: Record<PlanStepStatus, string> = { pending: '待处理', inProgress: '进行中', completed: '已完成', failed: '失败', unknown: '状态未知' };
 type SearchSource = { url: string; address: string };
 type WebSearch = { action: string; queries: string[]; sources: SearchSource[] };
-
-function fields(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-}
-
-export function recordError(value: unknown) {
-  const text = typeof value === 'string' ? value : fields(value)?.message;
-  return typeof text === 'string' && text.trim() ? text.trim() : undefined;
-}
-
-export function readPlanSteps(value: unknown): PlanStep[] | null {
-  if (!Array.isArray(value)) return null;
-  const steps = value.flatMap((item: unknown): PlanStep[] => {
-    const row = fields(item);
-    if (!row || typeof row.step !== 'string' || !row.step.trim()) return [];
-    const status = row.status === 'error' ? 'failed' : typeof row.status === 'string' && Object.hasOwn(planLabels, row.status)
-      ? row.status as PlanStep['status'] : 'unknown';
-    return [{ step: row.step, status, reason: status === 'failed' ? recordError(row.error ?? row.reason) : undefined }];
-  });
-  return steps.length ? steps : null;
-}
 
 export function readWebSearch(value: unknown, links: readonly { url?: string }[]): WebSearch | null {
   const item = fields(value);
@@ -85,12 +66,16 @@ export function ExecutionRecordGroup({ count, state, title, children }: { count:
   </details>;
 }
 
-export function ConversationPlan({ steps, explanation, raw, live, animate, onLocate, locateLabel }: {
-  steps: PlanStep[]; explanation: unknown; raw: unknown; live: boolean; animate: boolean; onLocate?: () => void; locateLabel: string;
+export function ConversationPlan({ steps, receipts, explanation, raw, live, animate, reveal, onLocate, locateLabel }: {
+  steps: PlanStep[]; receipts?: PlanStepReceipt[]; explanation: unknown; raw: unknown; live: boolean; animate: boolean;
+  reveal: boolean; onLocate?: () => void; locateLabel: string;
 }) {
   const [expanded, setExpanded] = useState(true);
   const stepsId = useId();
+  const stepList = useRef<HTMLOListElement>(null);
+  const committed = useRef(false);
   const completed = steps.filter(step => step.status === 'completed').length;
+  const hasFailure = steps.some(step => step.status === 'failed');
   const occurrences = new Map<string, number>();
   const keys = steps.map(({ step }) => {
     const count = occurrences.get(step) ?? 0;
@@ -98,25 +83,62 @@ export function ConversationPlan({ steps, explanation, raw, live, animate, onLoc
     return JSON.stringify([step, count]);
   });
   const arrivals = useArrivingRecords(keys, stepsId, live && animate);
-  return <section className="progress-steps native-plan" data-live={live ? '' : undefined} aria-label="执行计划">
+  useLayoutEffect(() => {
+    const list = stepList.current;
+    if (!list) return;
+    const finish = (event: AnimationEvent) => {
+      if (event.animationName === 'native-plan-step-arrive' && event.target instanceof HTMLLIElement) {
+        event.target.removeAttribute('data-record-enter');
+      }
+    };
+    list.addEventListener('animationend', finish);
+    list.addEventListener('animationcancel', finish);
+    return () => { list.removeEventListener('animationend', finish); list.removeEventListener('animationcancel', finish); };
+  }, []);
+  useLayoutEffect(() => {
+    const rows = stepList.current?.children;
+    if (!rows) return;
+    const firstReveal = reveal && !committed.current;
+    committed.current = true;
+    const play = live && animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    keys.forEach((key, index) => {
+      const row = rows[index] as HTMLLIElement;
+      if (!play || row.hidden) row.removeAttribute('data-record-enter');
+      // Keep the committed row's animation running through later snapshots.
+      else if (firstReveal || arrivals.has(key)) row.setAttribute('data-record-enter', '');
+    });
+  });
+  const times = new Map(receipts?.map(receipt => [planStepKey(receipt), receipt.observedAt]));
+  return <section className="progress-steps native-plan" data-live={live ? '' : undefined} aria-label="执行步骤">
     <div className="progress-steps-heading">
-      <div><strong>执行计划</strong><span className="native-plan-count" aria-live={live ? 'polite' : undefined}>已完成 {completed}/{steps.length}</span></div>
+      <div><strong>执行步骤</strong><span className="native-plan-count" aria-live={live ? 'polite' : undefined}>已完成 {completed}/{steps.length}</span></div>
       <button type="button" className="text-button" aria-expanded={expanded} aria-controls={stepsId} onClick={() => setExpanded(value => !value)}>
         {expanded ? '收起步骤' : '展开步骤'}<Icon name="chevron" size={14} />
       </button>
     </div>
-    <div id={stepsId} className="progress-steps-body" hidden={!expanded}>
-      {typeof explanation === 'string' && explanation && <p className="field-note native-plan-explanation">{explanation}</p>}
-      <ol className="progress-step-list">{steps.map(({ step, status, reason }, index) =>
-        <li key={keys[index]} className="progress-step" data-state={status} data-record-enter={arrivals.has(keys[index]) ? '' : undefined}>
-          <div className="progress-step-icon" aria-hidden="true">{status === 'completed' ? <Icon name="check" size={16} /> : status === 'failed' ? <Icon name="alert" size={16} /> : <span />}</div>
-          <div><div className="progress-step-heading"><strong>{step}</strong><span className="progress-step-status">{planLabels[status]}</span></div>
-            {reason && <p className="execution-record-error">{reason}</p>}
-          </div>
-        </li>
-      )}</ol>
-      {onLocate && <button type="button" className="text-button native-plan-locate" onClick={onLocate}>{locateLabel}</button>}
-      <details className="native-plan-record"><summary>原始记录</summary><pre className="result-json">{JSON.stringify(raw, null, 2)}</pre></details>
+    <div id={stepsId} className="progress-steps-body" hidden={!expanded && !hasFailure}>
+      {expanded && typeof explanation === 'string' && explanation && <p className="field-note native-plan-explanation">{explanation}</p>}
+      <ol ref={stepList} className="progress-step-list">{steps.map((row, index) => {
+        const { step, status, reason } = row;
+        const stamp = occurrences.get(step) === 1 ? times.get(planStepKey(row)) : undefined;
+        const time = stamp && Number.isFinite(Date.parse(stamp)) ? new Date(stamp) : undefined;
+        return <li key={keys[index]} className="progress-step" data-state={status} hidden={!expanded && status !== 'failed'}>
+          <div className="native-plan-step-viewport"><div className="native-plan-step-grid">
+            <div className="progress-step-icon" aria-hidden="true">{status === 'completed' ? <Icon name="check" size={16} /> : status === 'failed' ? <Icon name="alert" size={16} /> : <span />}</div>
+            <div>
+              <div className="progress-step-heading"><strong>{step}</strong><div className="native-plan-step-meta">
+                <span className="progress-step-status">{planLabels[status]}</span>
+                {time ? <time className="native-plan-step-time" dateTime={stamp} title={`Mixcat 收到步骤更新 · ${time.toLocaleString('zh-CN')}`}>
+                  收到于 {time.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}
+                </time> : <span className="native-plan-step-time">步骤时间未知</span>}
+              </div></div>
+              {reason && <p className="execution-record-error">{reason}</p>}
+            </div>
+          </div></div>
+        </li>;
+      })}</ol>
+      <details className="native-plan-record" hidden={!expanded}><summary>原始记录</summary><pre className="result-json">{JSON.stringify(raw, null, 2)}</pre></details>
     </div>
+    {onLocate && <button type="button" className="text-button native-plan-locate" onClick={onLocate}>{locateLabel}</button>}
   </section>;
 }

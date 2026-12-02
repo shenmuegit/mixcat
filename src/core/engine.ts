@@ -14,7 +14,7 @@ import { completeProjectDeletion, prepareProjectDeletion, projectDeletionContain
 import { ProjectStore } from './store.js';
 import { NotesStore } from './notes.js';
 import type { ProjectState, StoredHumanReview, StoredNode, StoredTask } from './model.js';
-import { addConversation, confirmSteeredMessage, contentText, nativeItem, recordContinuation, recordInput, steeredTaskForItem } from './history.js';
+import { addConversation, confirmSteeredMessage, contentText, nativeItem, recordContinuation, recordInput, recordNativePlanUpdate, steeredTaskForItem } from './history.js';
 import { ensureSelectedPlugins, loadCapabilityCatalog, loadModels, loadRuntimeCapabilities } from './catalog.js';
 import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/native-requests.js';
 import { validateNativeResponse } from './native-responses.js';
@@ -1766,7 +1766,10 @@ export class WorkflowEngine {
       this.stream(state);
     }
     if (event.method === 'turn/plan/updated') {
-      nativeItem(state, node.id, threadId, turnId ?? task?.turnId ?? '', { id: `plan:${turnId}`, type: 'plan', plan: p.plan, explanation: p.explanation }, task, false, now()); this.persist(state); return;
+      if (typeof turnId !== 'string' || !turnId || task && task.status !== 'running') return;
+      recordNativePlanUpdate(state, node.id, threadId, turnId,
+        { id: `plan:${turnId}`, type: 'plan', plan: p.plan, explanation: p.explanation }, task, now());
+      this.persist(state); return;
     }
     if (!task) return;
     if (event.method === 'item/agentMessage/delta') {
