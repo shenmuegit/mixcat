@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { editorText, setFixtureField } from './human-review-electron-fixture.mjs';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -57,7 +58,7 @@ async function click(selector, text) {
   const point = await poll(() => evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => ${text ? `e.textContent.includes(${JSON.stringify(text)})` : 'true'}); if (!e) return null; e.scrollIntoView({block:'nearest',inline:'nearest'}); const r=e.getBoundingClientRect(); const x=r.x+r.width/2,y=r.y+r.height/2; if (!(e.closest('.react-flow__edge') ?? e).contains(document.elementFromPoint(x,y))) return null; return {x,y}; })()`));
   await rpc('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }); await rpc('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
-async function fill(selector, value) { await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); const prototype=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype,'value').set.call(e,${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`); }
+const fill = (selector, value) => setFixtureField(evaluate, rpc, selector, value);
 async function chooseModel() {
   await poll(() => evaluate("[...document.querySelectorAll('dialog select option')].some(e=>e.value==='fixture-model')"));
   await evaluate("(() => {const e=document.querySelector('dialog select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,'fixture-model');e.dispatchEvent(new Event('change',{bubbles:true}));})()");
@@ -302,11 +303,11 @@ try {
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   assert.deepEqual((await state()).tasks,restored.tasks);
   assert.deepEqual((await state()).conversation,restored.conversation);
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"),'draft to clear after reset');
+  assert.equal(await evaluate(editorText('#task-instruction')),'draft to clear after reset');
   await click('.project-controls button', '重置工作流');
   await click('dialog button', '确认重置');
   await poll(async () => !(await state()).tasks.length);
-  await poll(() => evaluate("!document.querySelector('dialog[open]') && document.querySelector('#task-instruction').value==='' && document.querySelectorAll('.chat-entry').length===0"));
+  await poll(() => evaluate(`!document.querySelector('dialog[open]') && ${editorText('#task-instruction')}==='' && document.querySelectorAll('.chat-entry').length===0`));
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   const cleared=await state(), definitions=nodes=>nodes.map(({threadId,status,...node})=>node);
   assert.deepEqual(definitions(cleared.nodes),definitions(restored.nodes));
@@ -330,7 +331,7 @@ try {
   assert.deepEqual(afterResetRestart.tasks,[]); assert.deepEqual(afterResetRestart.conversation,[]);
   assert(afterResetRestart.nodes.every(node=>node.threadId===null && node.status==='idle'));
   const callCount=readFileSync(join(project,'native-calls.jsonl'),'utf8').trim().split('\n').length;
-  await click('.react-flow__node[data-id="plan"] h3'); await fill('#task-instruction', 'fresh workflow session'); await click('.node-composer button', '发送');
+  await click('.react-flow__node[data-id="plan"] h3'); await fill('#task-instruction', 'fresh workflow session'); await click('.node-composer button:not(:disabled)', '发送');
   await poll(async () => (await state()).tasks[0]?.status==='completed');
   const fresh=await state(), freshThread=fresh.nodes.find(node=>node.id==='plan').threadId;
   assert(freshThread && freshThread!==restored.nodes.find(node=>node.id==='plan').threadId);

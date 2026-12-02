@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { WorkflowEngine } from '../src/core/engine.ts';
 import { CommandDispatcher } from '../src/core/commands.ts';
 import { ensureProjectDirectory, insideProject, projectDirectory } from '../src/core/paths.ts';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 import { openWorkflowCanvasMenu } from './workflow-menu-electron-fixture.mjs';
 import { itemLink, itemNumber } from '../src/shared/project-items.ts';
 
@@ -66,7 +66,7 @@ try {
     await click('button[aria-label="清除负责人筛选"]');
     assert.equal(await evaluate("document.activeElement?.getAttribute('aria-label')==='筛选 Issue 负责人'"), true);
   };
-  const title = '.management-detail [aria-label="工作项标题"]', body = '.management-detail textarea[aria-label="工作项正文"], .document-editing .cm-content';
+  const title = '.management-detail [aria-label="工作项标题"]', body = '.management-detail [aria-label="工作项正文"][contenteditable], .document-editing .cm-content';
   await poll(() => evaluate("!!document.querySelector('.project-card') && !!getComputedStyle(document.documentElement).getPropertyValue('--theme-surface').trim()"));
   const theme = await evaluate(`(() => {
     const sample = document.createElement('span'); document.body.append(sample);
@@ -74,16 +74,15 @@ try {
     const values = { surface: color('surface'), subtle: color('subtle'), accent: color('accent'), accentSolid: color('accent-solid') };
     sample.remove(); return values;
   })()`);
-  const editorText = selector => `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e?.value??e?.textContent??'';})()`;
   const fileOperations = async () => { if (!await evaluate("document.querySelector('.document-file-operations')?.open")) await click('.document-file-operations summary'); };
   const choose = async label => { await click('.project-view-nav button', label); await poll(() => evaluate(`(()=>{const nav=document.querySelector('.project-view-nav'),active=nav?.querySelector('[aria-current=page]');return nav===window.sharedProjectNavigation&&document.querySelectorAll('.project-view-nav').length===1&&getComputedStyle(nav).backgroundColor===${JSON.stringify(theme.surface)}&&active?.textContent===${JSON.stringify(label)}&&getComputedStyle(active).borderBottomWidth==='0px'&&getComputedStyle(active).color===${JSON.stringify(theme.accent)}&&getComputedStyle(active).backgroundColor===${JSON.stringify(theme.subtle)};})()`)); };
   const singleEditingLayout = async () => {
-    await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(title)}) && !!document.querySelector('.management-detail textarea[aria-label=工作项正文]')`));
-    const layout = await evaluate("(()=>{const d=document.querySelector('.management-detail'),title=d.querySelector('input[aria-label=工作项标题]'),close=d.querySelector('button[aria-label^=\"关闭 \"]');return {toolbar:!!d.querySelector('.item-detail-toolbar'),heading:!!d.querySelector('.item-detail-heading'),modes:[...d.querySelectorAll('button')].filter(e=>['预览','编辑'].includes(e.textContent.trim())).length,closeText:close?.textContent.trim(),bodyEditing:!!d.querySelector('textarea[aria-label=工作项正文]'),topGap:title.closest('label').getBoundingClientRect().top-d.getBoundingClientRect().top};})()");
+    await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(title)}) && !!document.querySelector('.management-detail [aria-label=工作项正文][contenteditable]')`));
+    const layout = await evaluate("(()=>{const d=document.querySelector('.management-detail'),title=d.querySelector('input[aria-label=工作项标题]'),close=d.querySelector('button[aria-label^=\"关闭 \"]');return {toolbar:!!d.querySelector('.item-detail-toolbar'),heading:!!d.querySelector('.item-detail-heading'),modes:[...d.querySelectorAll('button')].filter(e=>['预览','编辑'].includes(e.textContent.trim())).length,closeText:close?.textContent.trim(),bodyEditing:!!d.querySelector('[aria-label=工作项正文][contenteditable]'),topGap:title.closest('label').getBoundingClientRect().top-d.getBoundingClientRect().top};})()");
     const { topGap, ...controls } = layout;
     assert.deepEqual(controls, { toolbar: false, heading: false, modes: 0, closeText: '', bodyEditing: true });
     assert(topGap < 70, `removed detail headings must not leave blank space: ${topGap}`);
-    const parentRow = await evaluate("(()=>{const d=document.querySelector('.management-detail'),fields=d.querySelector('.item-fields'),parent=d.querySelector('.todo-structure'),body=d.querySelector('textarea[aria-label=工作项正文]').closest('label');return {persisted:!!document.querySelector('[data-issue-row] .item-title[aria-expanded=true]'),afterFields:fields.nextElementSibling===parent,beforeBody:parent?.nextElementSibling===body,betweenRows:!!parent&&parent.getBoundingClientRect().top>=fields.getBoundingClientRect().bottom&&parent.getBoundingClientRect().bottom<=body.getBoundingClientRect().top,moveButtons:[...d.querySelectorAll('button')].filter(e=>['上移','下移'].includes(e.textContent.trim())).length};})()");
+    const parentRow = await evaluate("(()=>{const d=document.querySelector('.management-detail'),fields=d.querySelector('.item-fields'),parent=d.querySelector('.todo-structure'),body=d.querySelector('[aria-label=工作项正文][contenteditable]').closest('label');return {persisted:!!document.querySelector('[data-issue-row] .item-title[aria-expanded=true]'),afterFields:fields.nextElementSibling===parent,beforeBody:parent?.nextElementSibling===body,betweenRows:!!parent&&parent.getBoundingClientRect().top>=fields.getBoundingClientRect().bottom&&parent.getBoundingClientRect().bottom<=body.getBoundingClientRect().top,moveButtons:[...d.querySelectorAll('button')].filter(e=>['上移','下移'].includes(e.textContent.trim())).length};})()");
     const { persisted, ...parentLayout } = parentRow;
     assert.deepEqual(parentLayout, { afterFields: persisted, beforeBody: persisted, betweenRows: persisted, moveButtons: 0 }, 'saved parent Issue belongs below the status row and above the body, without move buttons');
   };
@@ -146,7 +145,7 @@ try {
     await poll(() => evaluate(`(document.querySelector(${JSON.stringify(selector)}).closest('.reference-editor')?.querySelector('.reference-results [role=option]')??document.querySelector('.cm-tooltip-autocomplete [role=option]'))?.textContent.includes(${JSON.stringify(wanted)})`));
     await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
-    await poll(() => evaluate(`${editorText(selector)}.includes('mixcat://')`));
+    await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selector + ' .project-reference-token')})`));
     assert.equal(await evaluate(`${editorText(selector)}.includes(${JSON.stringify(`@${wanted} `)})`), true);
   };
   const canvasFillsView = async () => {
@@ -344,7 +343,7 @@ try {
   assert.equal(await evaluate("[...document.querySelectorAll('.project-controls button')].find(e=>e.textContent==='停止本轮').disabled"), false, 'pending execution stays stoppable before a running snapshot');
   await click('.project-controls button', '停止本轮');
   await poll(() => evaluate("!document.querySelector('#sidebar-project-list [aria-current=page]').disabled"));
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '受控待响应输入');
+  assert.equal(await evaluate(editorText('#task-instruction')), '受控待响应输入');
   await fill('#task-instruction', '');
   if (await evaluate("!!document.querySelector('.error-banner')")) await click('[aria-label="关闭错误提示"]');
   checks.push('read-only project switches keep inactive Stop stable; held execution stays stoppable and cancelled transport preserves the draft');
@@ -359,7 +358,7 @@ try {
   await evaluate("document.querySelector('.react-flow__node-conversation').focus()");
   for (const type of ['keyDown','keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await poll(() => evaluate("!document.querySelector('#node-details-drawer').hidden"));
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '节点详情收起草稿');
+  assert.equal(await evaluate(editorText('#task-instruction')), '节点详情收起草稿');
   await fill('#task-instruction', '');
   for (const type of ['keyDown','keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await poll(() => evaluate("document.querySelector('#node-details-drawer').hidden && document.activeElement?.matches('.flow-wrap [aria-label=展开节点详情]')"));
@@ -378,7 +377,7 @@ try {
   await click('.management-row-main', '验收父项');
   await poll(() => evaluate("!!document.querySelector('select[aria-label=\"Issue 类型\"]')")); await saved();
   assert.equal(await evaluate("document.querySelector('select[aria-label=\"Issue 类型\"]').value"), 'task', 'legacy Todo defaults to ordinary task in the unified Issue detail');
-  await fill('textarea[aria-label="Issue 评论"]', '旧待办现在也能在 Issue 中讨论'); await click('.item-comments button', '发表评论');
+  await fill('[aria-label="Issue 评论"][contenteditable]', '旧待办现在也能在 Issue 中讨论'); await click('.item-comments button', '发表评论');
   await poll(() => evaluate("document.querySelector('.item-comments article')?.textContent.includes('旧待办现在也能在 Issue 中讨论')"));
   await singleEditingLayout();
   await evaluate("document.querySelector('.management-detail').scrollTop=0");
@@ -522,26 +521,27 @@ try {
   await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(title)})?.value==='验收引用问题'`));
   assert.equal(await evaluate("document.activeElement===document.querySelector('.management-detail')"), true, 'opening transfers focus into the detail');
-  const originalIssueBody = await evaluate(`${editorText(body)}`);
-  await fill(body, '尚未保存的正文'); await fill('textarea[aria-label="Issue 评论"]', '尚未发布的讨论');
+  const originalIssueDisplay = await evaluate(editorText(body));
+  const originalIssueBody = (await engine.command({ type: 'get_project_item', projectId: project.id, itemId: issueId })).projectItem.item.body;
+  await fill(body, '尚未保存的正文'); await fill('[aria-label="Issue 评论"][contenteditable]', '尚未发布的讨论');
   await evaluate('window.fixtureConfirm=window.confirm; window.confirm=()=>false');
   for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   assert.equal(await evaluate(editorText(body)), '尚未保存的正文');
-  assert.equal(await evaluate("document.querySelector('textarea[aria-label=\"Issue 评论\"]').value"), '尚未发布的讨论');
+  assert.equal(await evaluate(editorText('[aria-label="Issue 评论"]')), '尚未发布的讨论');
   await evaluate('window.confirm=()=>true');
   for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await evaluate('window.confirm=window.fixtureConfirm; delete window.fixtureConfirm');
   await poll(() => evaluate("!document.querySelector('.management-detail')"));
   assert.equal(await evaluate(`document.querySelector('.issue-title[data-issue-id="${issueId}"]').textContent.includes('草稿')`), false);
   await click(`.issue-table tr[data-todo-id="${issueId}"] td:nth-child(3)`);
-  await poll(() => evaluate(`${editorText(body)}===${JSON.stringify(originalIssueBody)}`));
+  await poll(() => evaluate(`${editorText(body)}===${JSON.stringify(originalIssueDisplay)}`));
   await singleEditingLayout();
-  assert.equal(await evaluate("document.querySelector('textarea[aria-label=\"Issue 评论\"]').value"), '');
+  assert.equal(await evaluate(editorText('[aria-label="Issue 评论"]')), '');
   await fill(body, '@T-1');
   await poll(() => evaluate("!!document.querySelector('.reference-results')"));
   for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   assert.equal(await evaluate("!!document.querySelector('.management-detail')&&!document.querySelector('.reference-results')"), true, 'Escape first dismisses reference suggestions');
-  await fill(body, originalIssueBody); await fill('textarea[aria-label="Issue 评论"]', ''); await save(); await saved();
+  await fill(body, originalIssueBody); await fill('[aria-label="Issue 评论"][contenteditable]', ''); await save(); await saved();
   await click('[aria-label="关闭 Issue 详情"]'); await click('.issue-title', '验收引用问题');
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(title)})?.value==='验收引用问题'`));
   assert.equal(await evaluate("(()=>{const s=document.querySelector('.issue-table-scroll');return s.scrollWidth>s.clientWidth&&document.documentElement.scrollWidth===window.innerWidth;})()"), true, 'split view confines table scrolling to the list');
@@ -593,7 +593,7 @@ try {
   await screenshot('issues-updated.png'); checks.push('Issue creation and edits preserve manual tree order; full timestamps fit the update column');
   await click('.issue-title', '验收引用问题');
   await click('.item-dispatch button', '交给节点');
-  await poll(() => evaluate("document.querySelector('.project-view-nav [aria-current=page]').textContent==='工作流'&&document.querySelector('#task-instruction').value.includes('验收引用问题')"));
+  await poll(() => evaluate(`document.querySelector('.project-view-nav [aria-current=page]').textContent==='工作流'&&${editorText('#task-instruction')}.includes('验收引用问题')`));
   blockSend = true; await click('.node-composer .primary', '发送'); await poll(() => !!cancelSend);
   assert.equal(lastSentContext.primary_issue_id, issueId, 'canonical Issue association reaches the node composer send boundary');
   await click('.project-controls button', '停止本轮'); await poll(() => evaluate("!document.querySelector('#sidebar-project-list [aria-current=page]').disabled"));
@@ -630,11 +630,11 @@ try {
   checks.push('document reading default, folder collapse, outline navigation and collapsible references without dispatch');
   await choose('Issue'); await click('.management-row-main', '验收父项'); await poll(() => evaluate(`document.querySelector(${JSON.stringify(title)})?.value==='验收父项'`));
   await mention(body, '@D-1'); await save(); await saved();
-  await fill('textarea[aria-label="Issue 评论"]', '尚未发送的评论');
+  await fill('[aria-label="Issue 评论"][contenteditable]', '尚未发送的评论');
   await evaluate('window.fixtureConfirm=window.confirm; window.confirm=()=>false');
   await click('.management-detail .item-links button', 'D-1');
   assert.equal(await evaluate("document.querySelector('.project-view-nav [aria-current=page]').textContent"), 'Issue');
-  assert.equal(await evaluate(editorText('textarea[aria-label="Issue 评论"]')), '尚未发送的评论');
+  assert.equal(await evaluate(editorText('[aria-label="Issue 评论"][contenteditable]')), '尚未发送的评论');
   await evaluate('window.confirm=()=>true');
   await click('.management-detail .item-links button', 'D-1'); await poll(() => evaluate("document.querySelector('.project-view-nav [aria-current=page]').textContent==='文档'"));
   await evaluate('window.confirm=window.fixtureConfirm; delete window.fixtureConfirm');
@@ -668,7 +668,7 @@ try {
   await evaluate('window.confirm=window.fixtureConfirm; delete window.fixtureConfirm');
   await choose('Issue');
   await poll(() => evaluate(`${editorText(body)} === ${JSON.stringify(savedIssueBody)}`));
-  await mention('textarea[aria-label="Issue 评论"]', '@D-1'); await click('.item-comments button', '发表评论');
+  await mention('[aria-label="Issue 评论"][contenteditable]', '@D-1'); await click('.item-comments button', '发表评论');
   await poll(() => evaluate("document.querySelectorAll('.item-comments article').length===1"));
   checks.push('leaving an Issue confirms unsaved edits, and saved comments still work');
   let discussion = (await engine.command({ type: 'get_project_item', projectId: project.id, itemId: issueId })).projectItem.item;
@@ -830,7 +830,7 @@ try {
   await evaluate("document.querySelector('.management-detail').scrollTop=0");
   await screenshot('todos.png');
   await click('.item-dispatch button', '交给节点'); await poll(() => evaluate("document.querySelector('.project-view-nav [aria-current=page]').textContent==='工作流'"));
-  await poll(() => evaluate("document.querySelector('#task-instruction').value.includes('mixcat://')"));
+  await poll(() => evaluate("!!document.querySelector('#task-instruction .project-reference-token')"));
   assert.equal((await engine.command({ type: 'snapshot' })).snapshot.selected.tasks.length, 0);
   checks.push('subtree archive/restore and explicit node-composer handoff');
   // Seed saved history to distinguish two messages from the same execution without launching a model.

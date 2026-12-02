@@ -12,7 +12,7 @@ test('the shared session renders the saved assistant with ordinary pause and com
   const html = renderToStaticMarkup(createElement(SessionPane, { snapshot, nodeId: 'comfy-assistant', runtime: null, execute: async () => null, busy: false, error: null, onError() {}, onClose() {} }));
   assert.match(html, /Saved assistant/);
   assert.match(html, /消息将排队，启用节点后处理/);
-  assert.match(html, /节点消息/);
+  assert.match(html, /class="reference-editor-input"/);
   assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>启用节点/);
 });
 test('a removed primary assistant is explicit and never falls back to another session', () => {
@@ -26,7 +26,7 @@ test('the assistant opens without reading or rewriting legacy composer storage',
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => { access.push(key); return '{broken'; } } });
   t.after(() => { if (original) Object.defineProperty(globalThis, 'localStorage', original); else delete (globalThis as any).localStorage; });
   const html = renderToStaticMarkup(createElement(SessionPane, { snapshot, nodeId: 'comfy-assistant', runtime: null, execute: async () => null, busy: false, error: null, onError() {}, onClose() {} }));
-  assert.match(html, /节点消息/);
+  assert.match(html, /class="reference-editor-input"/);
   assert.deepEqual(access, []);
 });
 test('saved template routes to a full native slot and selected node references retain tab and subgraph identity', () => {

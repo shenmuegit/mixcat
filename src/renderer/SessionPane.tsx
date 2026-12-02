@@ -100,7 +100,7 @@ function AttachmentTile({ projectId, nodeId, item, label, mime, arriving, depart
         const controls = Array.from(remove.closest('.session-attachments')?.querySelectorAll<HTMLButtonElement>('.session-attachment:not([inert]) .attachment-remove-button') ?? []);
         const index = controls.indexOf(remove);
         const next = controls[index + 1] ?? controls[index - 1] ?? remove.form?.querySelector<HTMLElement>('.session-attach:not(:disabled)');
-        (next ?? remove.form?.querySelector('textarea'))?.focus();
+        (next ?? remove.form?.querySelector<HTMLElement>('#task-instruction'))?.focus();
       }
       onRemove();
     }}><Icon name="close" size={14} /></button>;
@@ -430,7 +430,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       if (restoreFocus) requestAnimationFrame(() => {
         if (composer.current?.dataset.nodeId !== command.nodeId || composer.current.hidden || document.activeElement !== document.body) return;
         if (trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
-        else composer.current.querySelector('textarea')?.focus({ preventScroll: true });
+        else composer.current.querySelector<HTMLElement>('#task-instruction')?.focus({ preventScroll: true });
       });
     });
   }
@@ -498,7 +498,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     if (!destination || selected?.id !== destination || tab !== 'conversation' || !visible || modalOpen) return;
     const frame = requestAnimationFrame(() => {
       historyDestination.current = null;
-      if (composer.current?.dataset.nodeId === destination) composer.current.querySelector('textarea')?.focus({ preventScroll: true });
+      if (composer.current?.dataset.nodeId === destination) composer.current.querySelector<HTMLElement>('#task-instruction')?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
   }, [selected?.id, tab, visible, modalOpen]);
@@ -613,7 +613,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         </div>}
         <form ref={composer} data-node-id={selected.id} className="task-composer node-composer" hidden={tab !== 'conversation'} onSubmit={send}>
           <div className="composer-header">
-            <label htmlFor="task-instruction">发送给 <strong title={selected.name}>{selected.name}</strong></label>
+            <label htmlFor="task-instruction" onClick={() => composer.current?.querySelector<HTMLElement>('#task-instruction')?.focus()}>发送给 <strong title={selected.name}>{selected.name}</strong></label>
             {pendingTasks > 0 && <span>{pendingTasks} 条排队中</span>}
           </div>
           {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}

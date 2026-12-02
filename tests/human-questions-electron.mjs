@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
 
 const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'node-questions'), 'electron-'));
@@ -136,7 +136,7 @@ try {
   assert.match(await evaluate("document.querySelector('.session-message-stack .review-card').textContent"), /已回答/);
   await screenshot('answered-question.png');
   assert.equal(await messageToCardGap(), 16, 'An answered question keeps the 16px gap');
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"),'保留消息草稿');
+  assert.equal(await evaluate(editorText('#task-instruction')),'保留消息草稿');
   await evaluate('window.fixture.free()');
   await openReview('design');
   await fill('dialog .question-answer textarea','  加法和减法\n保留原始回答  ');
@@ -165,7 +165,7 @@ try {
   const after=await evaluate('window.fixture.inspect()');
   assert.equal(after.commands.length,before+1);
   assert.deepEqual(after.commands.at(-1).command.result,{answers:{format:{answers:['桌面']},theme:{answers:['深色']}}});
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"),'保留消息草稿');
+  assert.equal(await evaluate(editorText('#task-instruction')),'保留消息草稿');
   for (const choiceFirst of [true,false]) {
     await evaluate('window.fixture.multi(true)');
     await poll(()=>evaluate("document.querySelectorAll('.session-detail .native-question').length===2"));

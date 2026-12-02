@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 import { projectDirectory, insideProject } from '../src/core/paths.ts';
 
 // The bridge controls responses; App, SnapshotReceiver, Workbench and native PanelHost are production code.
@@ -139,7 +139,7 @@ try {
   await click('.react-flow__node[data-id="product"]');
   await poll(() => evaluate(`document.querySelector('${card}').textContent.includes('用户决定')`));
   assert.equal(await evaluate(`document.querySelector('${card} .review-decision pre').textContent`), comment);
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '  原始自由输入\n保留  ');
+  assert.equal(await evaluate(editorText('#task-instruction')), '  原始自由输入\n保留  ');
   await click(`${card} button`, '打开附件：需求.md');
   await poll(async () => (await inspect()).panels.some(e => e.visible && e.panel.path.endsWith('fixed.md')));
   await poll(() => fixtureCall('guest', { endsWith: 'fixed.md', expression: "document.body.textContent.includes('# 固定需求')" }));

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { editorText } from './human-review-electron-fixture.mjs';
 import test from 'node:test';
 import { sep } from 'node:path';
 import { projectDirectory } from '../src/core/paths.ts';
@@ -225,5 +226,5 @@ test('node names use local validation and workflow actions share steady foregrou
   assert.equal(reset.radius, '8px');
   await press(f, 'Escape', 27);
   await f.poll(() => f.evaluate('!document.querySelector("dialog[open]")'));
-  assert.equal(await f.evaluate('document.querySelector("#task-instruction").value'), '核验发送按钮');
+  assert.equal(await f.evaluate(editorText('#task-instruction')), '核验发送按钮');
 });

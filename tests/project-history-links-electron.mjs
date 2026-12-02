@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { editorText } from './human-review-electron-fixture.mjs';
 import test from 'node:test';
 import { itemLink, itemNumber } from '../src/shared/project-items.ts';
 import { projectDirectory } from '../src/core/paths.ts';
@@ -224,7 +225,7 @@ test('project history and document references preserve the original targets', as
   await poll(() => evaluate(`document.querySelector('dialog[open] [role=status]')?.textContent.includes('已定位保留的接收记录') && document.activeElement?.dataset.entryId==='receive-only'`));
   assert.equal(await evaluate(`getComputedStyle(document.activeElement).animationName`), 'none');
   await click('dialog[open] [data-entry-id="receive-only"] button', '回到节点会话');
-  await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement?.id==='task-instruction' && document.querySelector('#task-instruction').value==='仍在编辑的补充内容'`));
+  await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement?.id==='task-instruction' && ${editorText('#task-instruction')}==='仍在编辑的补充内容'`));
   await openHistory();
   await click('dialog[open] [data-entry-id="original-second"] button', '打开工作项');
   await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.querySelector('[aria-label="工作项标题"]')?.value==='核对第二份材料'`));

@@ -360,22 +360,13 @@ dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw -
 
 .session-editor:focus-within { outline: 2px solid var(--theme-accent); outline-offset: -1px; }
 
-.session-pane .node-composer .session-editor textarea {
-  field-sizing: content;
-  min-height: 66px;
-  max-height: 132px;
-  width: 100%;
-  display: block;
-  resize: none;
+.session-pane .session-editor .reference-editor-input {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--theme-text);
-  font-size: 14px;
-  line-height: 22px;
 }
-
-.session-pane .session-editor textarea:focus-visible { outline: none; }
+.session-pane .session-editor .reference-editor-input:focus-within { outline: none; }
+.session-pane .session-editor .reference-editor-input .cm-editor { max-height: 132px; }
 .session-pane .node-composer .composer-bottom { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .session-pane .composer-bottom .session-attach { display: flex; align-items: center; min-height: 32px; gap: 4px; color: var(--theme-text); font-size: 14px; line-height: 20px; }
 .session-pane .composer-bottom .session-send { margin-inline-start: auto; }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { projectDirectory } from '../src/core/paths.ts';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 
 const root = resolve('.'), evidence = projectDirectory(root, '.runtime', 'implementation', 'audit-fixes-20261028', 'ui');
 const fixture = mkdtempSync(join(evidence, 'electron-'));
@@ -43,14 +43,14 @@ try {
   await evaluate('window.confirm=()=>{window.confirmations=(window.confirmations??0)+1;return false}');
   await click('.icon-rail button[aria-label="项目"]');
   assert.equal(await evaluate('!!document.querySelector("dialog[open]")'), false, 'cancelling project navigation keeps the current workspace');
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), 'Unsent message to keep');
+  assert.equal(await evaluate(editorText('#task-instruction')), 'Unsent message to keep');
   const beforeRefresh = await refreshCount();
   await evaluate('window.fixture.interrupt()'); // Backend changes without a push: entering the project must repair the stale view.
   assert.equal(await evaluate("document.querySelector('[data-node-status=blocked]')"), null);
   await click('.sidebar-project-list button', 'Project A');
   await poll(async () => await refreshCount() === beforeRefresh + 1);
   await poll(() => evaluate("document.querySelector('[data-node-status=blocked] strong')?.textContent==='1'"));
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), 'Unsent message to keep');
+  assert.equal(await evaluate(editorText('#task-instruction')), 'Unsent message to keep');
   assert.equal(await evaluate('window.confirmations??0'), 1);
   assert(await evaluate("[...document.querySelectorAll('.node-controls button')].filter(b=>['暂停节点','启用节点'].includes(b.textContent)).every(b=>b.disabled)"));
   assert(await evaluate("document.querySelector('.detail-heading').textContent.includes('上次执行结果待核对')"));
@@ -58,13 +58,13 @@ try {
   await evaluate('window.fixture.failRefresh(true)');
   await click('.sidebar-project-list button', 'Project A');
   await poll(() => evaluate("document.querySelector('.error-banner')?.textContent.includes('Fixture refresh failure')"));
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), 'Unsent message to keep');
+  assert.equal(await evaluate(editorText('#task-instruction')), 'Unsent message to keep');
   await evaluate('window.fixture.failRefresh(false)');
   await evaluate('window.fixture.interrupt(false)');
   await click('.sidebar-project-list button', 'Project A');
   await poll(() => evaluate("!document.querySelector('.error-banner')"));
   await click('.sidebar-project-list button', 'Project B');
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), 'Unsent message to keep');
+  assert.equal(await evaluate(editorText('#task-instruction')), 'Unsent message to keep');
   assert.equal(await evaluate('window.confirmations'), 2);
   assert((await evaluate('window.fixture.inspect()')).unsaved.some(value => value.projectId === 'A' && value.dirty));
   await fill('#task-instruction', '');

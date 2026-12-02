@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { editorText, setFixtureField } from './human-review-electron-fixture.mjs';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -49,7 +50,7 @@ async function click(selector, text) {
   catch (error) { console.error(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}),e=>{const r=e.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {text:e.textContent,disabled:e.disabled,rect:{x:r.x,y:r.y,width:r.width,height:r.height},hit:hit?.tagName,hitClass:hit?.className}})`)); throw error; }
   await rpc('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 }); await rpc('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
 }
-async function fill(selector, value) { await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); const prototype=e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(prototype,'value').set.call(e,${JSON.stringify(value)}); e.dispatchEvent(new Event('input',{bubbles:true})); })()`); }
+const fill = (selector, value) => setFixtureField(evaluate, rpc, selector, value);
 async function select(selector, value) { await poll(() => evaluate(`Array.from(document.querySelector(${JSON.stringify(selector)})?.options??[],o=>o.value).includes(${JSON.stringify(value)})`)); await evaluate(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView({block:'center'}); e.value=${JSON.stringify(value)}; e.dispatchEvent(new Event('change',{bubbles:true})); })()`); }
 async function screenshot(name) { await delay(300); const image = await rpc('Page.captureScreenshot', { format: 'png' }); writeFileSync(safe(join(evidence, name)), Buffer.from(image.data, 'base64')); }
 async function close() {
@@ -104,9 +105,9 @@ try {
   await poll(() => evaluate("document.querySelectorAll('.conversation-node').length===3"));
   await click('button[aria-label="设置"]'); await evaluate("window.mixcat.command({id:crypto.randomUUID(),command:{type:'connect_account'}})"); await poll(() => evaluate("document.querySelector('.settings-actions button')?.textContent==='已登录'")); await click('.sidebar-project-list button');
   await delay(500); await click('.conversation-node h3', '规划'); await fill('#task-instruction', 'plan draft');
-  await click('.conversation-node h3', '执行'); assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '');
+  await click('.conversation-node h3', '执行'); assert.equal(await evaluate(editorText('#task-instruction')), '');
   await fill('#task-instruction', 'implement draft');
-  await click('.conversation-node h3', '规划'); assert.equal(await evaluate("document.querySelector('#task-instruction').value"), 'plan draft');
+  await click('.conversation-node h3', '规划'); assert.equal(await evaluate(editorText('#task-instruction')), 'plan draft');
   await click('.node-composer button', '发送');
   await poll(() => evaluate("window.mixcat.command({id:crypto.randomUUID(),command:{type:'snapshot'}}).then(r=>r.snapshot.selected.tasks.some(t=>t.status==='running'&&t.turnId))"));
   assert.equal(readFileSync(join(project,'native-calls.jsonl'),'utf8').includes('"method":"thread/items/list"'), false, 'fresh history must not be queried before the first turn completes');
@@ -122,8 +123,8 @@ try {
   assert.equal(completedHistory.receiptStatus, 'succeeded');
   assert.equal(completedHistory.receiptHistoryPending, false, 'completed history is no longer pending across inspection IPC');
   assert.equal(await evaluate("document.body.textContent.includes('操作未完成')"), false);
-  assert.equal(await evaluate("document.querySelector('#task-instruction').value"), '');
-  await click('.conversation-node h3', '执行'); assert.equal(await evaluate("document.querySelector('#task-instruction').value"), 'implement draft');
+  assert.equal(await evaluate(editorText('#task-instruction')), '');
+  await click('.conversation-node h3', '执行'); assert.equal(await evaluate(editorText('#task-instruction')), 'implement draft');
   await click('.node-composer button', '发送');
   await poll(() => evaluate("[...document.querySelectorAll('.chat-output')].some(e=>e.textContent.includes('Fixture free reply'))"));
   const calls=readFileSync(join(project,'native-calls.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
