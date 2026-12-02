@@ -9,6 +9,7 @@ import { updateScrollEdge } from './ReadingFeedback';
 import { NodeConfig, nodeConfigLockReason, nodeConfigModel, type DraftNode } from './NodeSettings';
 import { useDocumentAutosave } from './document-autosave';
 import { ConversationFeed, isCurrentActivity } from './Conversation';
+import { MessageCopyFeedback, type MessageCopyFeedbackHandle } from './MessageCopyFeedback';
 import { NativeRequestCard } from './NativeRequests';
 import { NodePanels } from './NodePanels';
 import { HumanReviews, type ReviewAction } from './HumanReviews';
@@ -297,7 +298,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const nodeStatus = selected ? nodeStatusLabels[selected.status] : '';
   const deliveryNotice = selected?.status === 'paused' || selected?.status === 'pausing' ? '消息将排队，启用节点后处理'
     : selected?.status === 'resuming' ? '新消息将在节点续接后处理' : '';
-  const showActivity = selected && ['starting', 'running', 'pausing', 'resuming'].includes(selected.status);
+  const showActivity = selected && ['starting', 'running', 'pausing', 'paused', 'resuming'].includes(selected.status);
+  const copyFeedback = useRef<MessageCopyFeedbackHandle>(null);
   const [windowFocused, setWindowFocused] = useState(false);
   useEffect(() => {
     const updateFocus = () => setWindowFocused(document.hasFocus() && !document.hidden);
@@ -590,13 +592,15 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
                 nodes={snapshot.nodes} tasks={snapshot.tasks} messages={snapshot.messages} projectRoot={project.root}
                 locatedEntryId={locatedNodeEntryId}
                 locationRequest={nodeLocationRequest}
-                onLocateMessage={locateMessage} onOpen={openResource} onRetry={task => { setRetry(task); setConfirmed(false); }} />
+                onLocateMessage={locateMessage} onOpen={openResource} onRetry={task => { setRetry(task); setConfirmed(false); }}
+                onCopy={(id, text, trigger) => void copyFeedback.current?.copy(id, text, trigger)} />
               <HumanReviews actionStore={actionStore} project={project} policy={snapshot.reviewPolicy ?? { revision: 0, checkpoints: [] }} reviews={snapshot.humanReviews ?? []}
                 tasks={snapshot.tasks} nodes={historyNodes} execute={execute} onOpen={openResource} onError={onError} nodeId={selected.id}
                 answerDrafts={reviewAnswers} onAnswerChange={(id, answer) => setReviewAnswers(current => ({ ...current, [id]: answer }))} />
               {(snapshot.requests ?? []).filter(request => !request.nodeId || request.nodeId === selected.id).map(renderNativeRequest)}
             </div>
           </div>
+          {visible && tab === 'conversation' && <MessageCopyFeedback key={selected.id} ref={copyFeedback} />}
         </div>
         <div id="node-config-panel" role="tabpanel" aria-labelledby="tab-config" className="detail-scroll session-config" hidden={tab !== 'config'}>
           <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} project={project} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
@@ -605,8 +609,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             catalog={catalog} catalogError={catalogError} loading={loadingCatalog} onReload={() => void reloadCatalog()} />
         </div>
         <div id="node-panels-panel" role="tabpanel" aria-labelledby="tab-panels" className="panels-container" hidden={tab !== 'panels'}><NodePanels key={selected.id} projectId={project.id} nodeId={selected.id} visible={detailsOpen && tab === 'panels' && !modalOpen && !resizingDetails} /></div>
-        {showActivity && tab === 'conversation' && <div className="current-activity" role="status" data-status={selected.status}
-          data-pulse={windowFocused && visible && !modalOpen && selected.status === 'running' && !!runningTask ? '' : undefined}>
+        {showActivity && tab === 'conversation' && <div key={selected.id} className="current-activity" role="status" data-status={selected.status}
+          data-pulse={windowFocused && visible && !modalOpen && nativeConnected && selected.status === 'running' && !!runningTask?.turnId ? '' : undefined}>
           <span className="node-status-dot" aria-hidden="true" />
           <span className="activity-label">{nodeStatus}</span>
           {ongoing?.text && <span className="activity-copy" title={ongoing.text}>{ongoing.text}</span>}
