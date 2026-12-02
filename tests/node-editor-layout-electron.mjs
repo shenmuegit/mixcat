@@ -112,8 +112,14 @@ test('node creation keeps its actions visible while roles and capabilities scrol
   assert.deepEqual(await widths(), idleWidths);
   assert(await evaluate("[...document.querySelectorAll('dialog[open] :is(input, textarea, select)')].every(field => field.matches(':disabled'))"));
   assert(await evaluate("[...document.querySelectorAll('dialog[open] :is(.dialog-close, .modal-actions button)')].every(button => button.disabled)"));
-  await pressKey(app, 'Escape', 'Escape', 27);
-  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"), 1);
+  const assertEscapeKeepsForm = async () => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await pressKey(app, 'Escape', 'Escape', 27);
+      assert(await evaluate(`!!document.querySelector(${JSON.stringify(creationDialog)})`), `Escape ${attempt} must keep the pending form open`);
+      assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"), 1);
+    }
+  };
+  await assertEscapeKeepsForm();
   creation.release();
   await poll(() => evaluate(`document.querySelector('dialog[open] [role=alert]')?.textContent.includes('模拟创建失败') && document.activeElement.matches(${JSON.stringify(submit)})`));
   assert.equal(await evaluate("document.querySelector('dialog[open] input[placeholder=给这个会话起一个名字]').value"), '交接资料核对');
@@ -126,8 +132,8 @@ test('node creation keeps its actions visible while roles and capabilities scrol
   const retryCommand = await retry.arrived;
   assert.equal(retryCommand.node.id, creates[0].node.id);
   await pressKey(app, 'Enter', 'Enter', 13);
-  await pressKey(app, 'Escape', 'Escape', 27);
-  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"), 1);
+  await pressKey(app, 'Tab', 'Tab', 9);
+  await assertEscapeKeepsForm();
   assert.equal(creates.length, 2);
   retry.release();
   await poll(() => evaluate("!document.querySelector('dialog[open]') && document.querySelector('.session-node-title h2')?.textContent === '交接资料核对'"));

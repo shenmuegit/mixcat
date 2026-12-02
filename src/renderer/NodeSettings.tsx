@@ -133,7 +133,7 @@ export function NewNodeDialog({ title, project, position, relatedName, catalog, 
   }
 
   return <>
-    <Dialog title={title} className="project-dialog node-create-dialog" onClose={requestClose} closeDisabled={creating}
+    <Dialog title={title} className="project-dialog node-create-dialog" onClose={requestClose} closeDisabled={creating} closedBy={creating ? 'none' : undefined}
       onKeyDown={event => handleEscape(event, requestClose)}>
       <form className="node-settings-form node-create-form" aria-busy={creating} onSubmit={event => {
         event.preventDefault();
