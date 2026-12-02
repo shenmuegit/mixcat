@@ -31,6 +31,7 @@
 .document-workspace .management-heading{padding:15px 22px}.document-workspace .management-heading h1{font-size:21px;margin:0}
 .document-workspace .management-filters{padding:12px;gap:8px;flex-wrap:nowrap;background:var(--theme-surface,#fff);border-bottom:0}
 .document-workspace .management-actions{flex-wrap:nowrap;margin-left:auto;gap:6px}
+.document-workspace .management-actions .button{height:36px}
 .document-tree{padding:8px 8px 20px}
 .document-folder,.document-file{
   position:relative;display:flex;align-items:center;gap:6px;min-width:0;min-height:32px;padding:6px 8px;
@@ -108,7 +109,6 @@
   gap: 8px;
   border-bottom: 0;
 }
-.document-workspace .management-filters{flex-wrap:wrap}
 .document-workspace .document-tree-search{flex:1 1 160px;min-width:160px}
 .issue-search{min-width:0;max-width:400px}
 .todo-table button.tree-toggle{border:0;background:transparent;color:var(--theme-muted);transition:background-color 120ms,color 120ms}
