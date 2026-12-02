@@ -102,6 +102,29 @@ panelChecks: try {
   await fill('input[aria-label="网页地址"]',url);await click('.browser-address button','打开');
   const browser=await poll(async()=>{const views=await visible();return views.find(view=>view.url===url+'/');});
   assert.deepEqual(await guest(browser.id,"({require:typeof require,api:typeof window.mixcat})"),{require:'undefined',api:'undefined'});
+  if (process.argv.includes('--settings-theme-only')) {
+    await poll(() => guest(browser.id, "document.readyState==='complete' && !!document.querySelector('#next')"));
+    await guest(browser.id, "document.querySelector('#next').dataset.selection = '原面板内容'");
+    await host('__testWindow().setSize(1100,720)');
+    await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await click('.icon-rail [aria-label="设置"]');
+    await poll(async () => (await visible()).length === 0);
+    await poll(() => evaluate("getComputedStyle(document.querySelector('.settings-navigation')).flexDirection === 'row'"));
+    await evaluate("document.querySelector('.theme-picker input:checked').focus()");
+    for (const theme of ['dark', 'violet', 'light']) {
+      for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
+      await poll(() => evaluate(`localStorage.getItem('mixcat.theme') === '${theme}' && document.documentElement.dataset.theme === '${theme}'`));
+      assert.equal((await visible()).length, 0);
+    }
+    await click('.icon-rail [aria-label="项目"]');
+    await poll(async () => (await visible())[0]?.id === browser.id);
+    assert.equal((await visible())[0].url, browser.url);
+    assert.equal(await guest(browser.id, "document.querySelector('#next').dataset.selection"), '原面板内容');
+    assert.equal(await evaluate("document.querySelector('#tab-panels').getAttribute('aria-selected')"), 'true');
+    await capture(browser.id, '048-panel-restored.png');
+    console.log(JSON.stringify({ passed: true, settingsTheme: true, reusedPanel: browser.id, fixture }));
+    break panelChecks;
+  }
   if(process.argv.includes('--project-removal-only')){
     async function projectMenu(name){const point=await evaluate(`(()=>{const e=[...document.querySelectorAll('.sidebar-project-list button')].find(e=>e.textContent===${JSON.stringify(name)});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);await rpc('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'right',clickCount:1});await rpc('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'right',clickCount:1});await poll(()=>evaluate("!!document.querySelector('.project-context-menu')"));await poll(async()=>(await visible()).length===0);}
     await projectMenu('节点面板验收');await click('.project-context-menu button','重命名');

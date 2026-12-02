@@ -43,7 +43,7 @@ test('violet theme is selected by keyboard and remembered by a new Electron proc
     await f.click('.icon-rail [aria-label="设置"]');
     assert.equal(await f.evaluate('document.querySelector(".theme-picker input:checked").value'), 'violet');
     assert.equal(await f.evaluate('localStorage.getItem("mixcat.canvas.theme")'), 'light');
-    for (const style of await hostContrast(f, ['.window-titlebar','.settings-page','.workspace-sidebar','.icon-rail','.theme-choice:has(input:checked)','.settings-page .button.primary'])) assert(style.contrast >= 4.5, JSON.stringify(style));
+    for (const style of await settingsContrast(f)) assert(style.contrast >= 4.5, JSON.stringify(style));
     await f.screenshot('theme-violet-settings.png');
     await f.click('.icon-rail [aria-label="画布"]'); await f.click('[aria-label="新建画布"]');
     await f.poll(() => f.evaluate('!!document.querySelector(".excalidraw .App-toolbar")'));
@@ -202,6 +202,14 @@ async function hostContrast(f, selectors) {
         ...(e.matches('input[placeholder],textarea[placeholder]')?{placeholderContrast:contrast(getComputedStyle(e,'::placeholder').color)}:{})};
     });
   })()`);
+}
+
+async function settingsContrast(f) {
+  const styles = await hostContrast(f, ['.window-titlebar', '.settings-page', '.workspace-sidebar', '.icon-rail', '.theme-choice:has(input:checked)']);
+  await f.click('.settings-navigation button', 'Codex 账号');
+  styles.push(...await hostContrast(f, ['.account-settings:not([hidden]) .account-access-login']));
+  await f.click('.settings-navigation button', '外观');
+  return styles;
 }
 
 for (const theme of ['light', 'dark', 'violet']) test(`${theme} feed composer shows a visible focus boundary`, { timeout: 120000 }, async t => {
@@ -417,7 +425,7 @@ test('theme switches by keyboard, keeps readable host surfaces and survives a ne
     await f.rpc('Emulation.setEmulatedMedia', { features: [] });
     await chooseTheme(f, 'dark');
     await f.poll(() => f.evaluate('localStorage.getItem("mixcat.theme")==="dark"'));
-    const styles = await hostContrast(f, ['.settings-page','.workspace-sidebar','.icon-rail','.theme-choice:has(input:checked)','.settings-page .button.primary']);
+    const styles = await settingsContrast(f);
     for (const style of styles) assert(style.contrast >= 4.5, JSON.stringify(style));
     await f.screenshot('theme-dark-settings.png');
     await f.click('.icon-rail button', '项目'); await f.click('.page-heading button', '新建项目');
@@ -431,7 +439,7 @@ test('theme switches by keyboard, keeps readable host surfaces and survives a ne
     assert.equal(await f.evaluate('document.querySelector(".theme-picker input:checked").value'), 'dark');
     await chooseTheme(f, 'light');
     assert(await f.evaluate('getComputedStyle(document.documentElement).backgroundColor.match(/\\d+/g).slice(0,3).every(channel=>Number(channel)>=240)'), 'light theme uses a bright surface');
-    const lightStyles = await hostContrast(f, ['.settings-page','.workspace-sidebar','.icon-rail','.theme-choice:has(input:checked)','.settings-page .button.primary']);
+    const lightStyles = await settingsContrast(f);
     await f.click('.icon-rail button', '项目'); await f.click('.page-heading button', '新建项目');
     lightStyles.push(...await hostContrast(f, ['dialog input[placeholder]']));
     for (const style of lightStyles) {
