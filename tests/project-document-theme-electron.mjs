@@ -3,6 +3,43 @@ import test from 'node:test';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
 
+test('Settings preserves the project list and focus in the cards and compact sidebar', { timeout: 60000 }, async t => {
+  const app = await openFeedFixture(t, {
+    async prepare(engine, fixture) {
+      await engine.command({ type: 'create_project', root: projectDirectory(fixture, 'release'), name: '发布验证' });
+    },
+  });
+  const { click, evaluate, poll, rpc } = app;
+  const settings = '.icon-rail [aria-label="设置"]';
+  const projects = '.icon-rail [aria-label="项目"]';
+  await click(projects);
+  await poll(() => evaluate('!!document.querySelector(".project-card")'));
+  await evaluate('window.themeProjectCard = document.querySelector(".project-card"); window.themeProjectCard.focus()');
+  await click(settings);
+  await poll(() => evaluate('!!document.querySelector(".settings-page")'));
+  assert.equal(await evaluate('document.querySelector(".project-card") === window.themeProjectCard'), true, 'the project card stays mounted in Settings');
+  await click('.theme-choice:has(input[value="dark"])');
+  await poll(() => evaluate('document.documentElement.dataset.theme === "dark"'));
+  await click(projects);
+  await poll(() => evaluate('!document.querySelector(".settings-page") && document.activeElement === window.themeProjectCard'));
+
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 780, deviceScaleFactor: 1.25, mobile: false });
+  await poll(() => evaluate('!!document.querySelector(".app-shell-compact")'));
+  await click('.workspace-sidebar-toggle[aria-expanded="false"]');
+  await evaluate('window.themeProjectRow = document.querySelector("#sidebar-project-list button"); window.themeProjectRow.focus()');
+  assert.equal(await evaluate('document.activeElement === window.themeProjectRow'), true);
+  await click(settings);
+  await click('.theme-choice:has(input[value="violet"])');
+  await poll(() => evaluate('document.documentElement.dataset.theme === "violet"'));
+  for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  assert.equal(await evaluate('document.querySelector(".workspace-sidebar-toggle").getAttribute("aria-expanded")'), 'true');
+  assert(await evaluate('document.querySelector(".settings-page").contains(document.activeElement)'));
+  await click(projects);
+  await poll(() => evaluate('!document.querySelector(".settings-page") && document.activeElement === window.themeProjectRow'));
+  assert.equal(await evaluate('document.querySelector("#sidebar-project-list button") === window.themeProjectRow && document.querySelector(".project-card") === window.themeProjectCard'), true);
+  await app.screenshot('project-list-after-theme-settings.png');
+});
+
 test('Settings preserves an open project document, selection and autosave through theme changes', { timeout: 120000 }, async t => {
   const title = '发布交接文档';
   const original = Array.from({ length: 45 }, (_, index) => `第 ${index + 1} 段交接记录。`).join('\n\n') + '\n\n最后一行：';
@@ -78,9 +115,12 @@ test('Settings preserves an open project document, selection and autosave throug
   write.release();
   await poll(async () => await savedBody() === `${original}需要核对`);
   await click('.icon-rail [aria-label="项目"]');
-  await poll(() => evaluate(`document.activeElement === document.querySelector('${editor}')`));
+  const restored = await poll(async () => {
+    const current = await position();
+    return current.focused && current.selected === before.selected && current;
+  });
   assert.equal(await evaluate('document.querySelector(".project-view-nav [aria-current=page]")?.textContent'), '文档');
-  assert.deepEqual(await position(), before);
+  assert.deepEqual(restored, before);
   await rpc('Input.insertText', { text: '修订' });
   await poll(async () => await savedBody() === `${original}需要修订`);
   await app.screenshot('project-document-after-themes.png');

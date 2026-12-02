@@ -363,8 +363,7 @@ export default function App() {
     }} />}
   </>;
   function goSection(nextSection: 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings') {
-    if (nextSection === 'settings' && section === 'projects' && openProject && snapshot?.selected) {
-      setCompactSidebarOpen(false);
+    if (nextSection === 'settings' && section === 'projects') {
       setProjectMenu(null);
       setSettingsOverProject(true);
       return;
@@ -410,7 +409,7 @@ export default function App() {
   const sidebarShown = section !== 'settings';
   const compactDrawer = sidebarShown && compactShell;
   const sidebarExpanded = compactDrawer ? compactSidebarOpen : !sidebarCollapsed;
-  const sidebarOverlay = compactDrawer && sidebarExpanded;
+  const sidebarOverlay = compactDrawer && sidebarExpanded && !settingsOverProject;
   const projectObscured = sidebarOverlay || settingsOverProject;
   const sidebarLabel = sidebarExpanded ? '收起左侧抽屉' : '展开左侧抽屉';
   const shellClass = sidebarShown
@@ -426,7 +425,11 @@ export default function App() {
     <button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button>
   </div>;
   const settingsError = settingsOverProject && failure?.command?.type === 'login';
-  return <div className={`app-shell ${shellClass}`} onKeyDown={event => {
+  return <div className={`app-shell ${shellClass}`} onFocusCapture={event => {
+    const { target } = event;
+    if (foregroundSection === 'projects' && target instanceof HTMLElement
+      && target.closest('.workspace-sidebar, .workspace-shell')?.parentElement === event.currentTarget) projectFocus.current = target;
+  }} onKeyDown={event => {
     if (!sidebarOverlay || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
       || document.querySelector('dialog:modal')
       || [...document.querySelectorAll('[role=menu], :popover-open')].some(layer => layer.getClientRects().length)) return;
@@ -458,9 +461,7 @@ export default function App() {
     <div className="workspace-shell" inert={projectObscured}>
       {section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}
       {!settingsError && errorBanner}
-      <div className="app-content" onFocusCapture={event => {
-        if (section === 'projects' && openProject && event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) projectFocus.current = event.target;
-      }}>
+      <div className="app-content">
         <div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div>
         <div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div>
         <div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>
