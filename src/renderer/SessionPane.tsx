@@ -26,6 +26,48 @@ import type { WorkbenchRequest } from './ProjectManagement';
 import type { Execute } from './execute-command';
 const sessionTabs = [['conversation', '会话'], ['config', '配置'], ['panels', '工作面板']] as const;
 const reviewFilters = [['all', '全部'], ['questions', '待回答'], ['reviews', '待核对']] as const;
+type ReviewFilter = (typeof reviewFilters)[number][0];
+type ReviewPosition = Pick<ReviewNotice, 'id' | 'source'> & { offset: number };
+const reviewResultRows = '[data-native-request-key], [data-review-id]';
+
+function reviewResultSelector({ id, source }: Pick<ReviewNotice, 'id' | 'source'>) {
+  const attribute = source === 'request' ? 'data-native-request-key' : 'data-review-id';
+  return `[${attribute}="${CSS.escape(id)}"]`;
+}
+
+function visibleReviewPositions(viewport: HTMLElement, readingRow: HTMLElement | null) {
+  const top = viewport.getBoundingClientRect().top + viewport.clientTop, bottom = top + viewport.clientHeight;
+  const positions: ReviewPosition[] = [];
+  for (const row of viewport.querySelectorAll<HTMLElement>(reviewResultRows)) {
+    const bounds = row.getBoundingClientRect();
+    if (!bounds.height || bounds.top >= bottom || bounds.bottom <= top) continue;
+    const requestKey = row.dataset.nativeRequestKey, id = requestKey ?? row.dataset.reviewId;
+    if (id === undefined) continue;
+    const position: ReviewPosition = { id, source: requestKey === undefined ? 'review' : 'request', offset: bounds.top - top };
+    if (row === readingRow) positions.unshift(position);
+    else positions.push(position);
+  }
+  return positions;
+}
+
+function tabIntoVisibleReviewResult(viewport: HTMLElement, readingRow: HTMLElement | null) {
+  const top = viewport.getBoundingClientRect().top + viewport.clientTop, bottom = top + viewport.clientHeight;
+  const controls = [...viewport.querySelectorAll<HTMLElement>(`.important-notices ul, :is(${reviewResultRows}) :is(button, input, textarea, select, summary, a[href])`)]
+    .filter(control => control.tabIndex >= 0 && !control.matches(':disabled') && control.getClientRects().length);
+  function isVisible(control: HTMLElement) {
+    const bounds = control.getBoundingClientRect();
+    return bounds.top >= top - 1 && bounds.bottom <= bottom + 1;
+  }
+  const first = controls[0];
+  if (!first || isVisible(first)) return false;
+  const next = controls.find(control => readingRow?.contains(control) && isVisible(control))
+    ?? controls.find(isVisible)
+    ?? controls.find(control => readingRow?.contains(control));
+  if (!next || next === first) return false;
+  next.focus({ preventScroll: isVisible(next) });
+  return document.activeElement === next;
+}
+
 const nodeStatusLabels: Record<NodeView['status'], string> = {
   idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接',
   paused: '已暂停', queued: '排队中', blocked: '需处理', completed: '已完成'
@@ -228,13 +270,29 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const [reviewScope, setReviewScope] = useState<{ nodeId?: string; restoreFocus?: () => void } | null>(null);
   const reviewsOpen = reviewScope !== null;
   const reviewNodeId = reviewScope?.nodeId;
-  const [reviewFilter, setReviewFilter] = useState<(typeof reviewFilters)[number][0]>('all');
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('all');
   const reviewViewport = useRef<HTMLDivElement>(null);
-  const reviewPositions = useRef<Partial<Record<typeof reviewFilter, number>>>({});
+  const reviewPositions = useRef<Partial<Record<ReviewFilter, ReviewPosition[]>>>({});
+  const outgoingReviewPositions = useRef<ReviewPosition[]>([]);
+  const readingReviewRow = useRef<HTMLElement | null>(null);
   const lastReviewFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (reviewViewport.current) reviewViewport.current.scrollTop = reviewPositions.current[reviewFilter] ?? 0;
-  }, [reviewFilter, reviewsOpen]);
+    const viewport = reviewViewport.current;
+    if (!viewport) return;
+    const positions = [...outgoingReviewPositions.current, ...(reviewPositions.current[reviewFilter] ?? [])];
+    outgoingReviewPositions.current = [];
+    for (const position of positions) {
+      const row = viewport.querySelector<HTMLElement>(reviewResultSelector(position));
+      if (!row?.getClientRects().length) continue;
+      const bounds = row.getBoundingClientRect();
+      const offset = position.offset > -bounds.height && position.offset < viewport.clientHeight ? position.offset : 0;
+      viewport.scrollTop += bounds.top - viewport.getBoundingClientRect().top - viewport.clientTop - offset;
+      readingReviewRow.current = row;
+      return;
+    }
+    viewport.scrollTop = 0;
+    readingReviewRow.current = null;
+  }, [reviewFilter, reviewScope]);
   useLayoutEffect(() => {
     const viewport = reviewViewport.current, previous = lastReviewFocus.current;
     if (!reviewNodeId || !viewport || !previous) return;
@@ -246,9 +304,20 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       viewport.closest('.review-inbox')?.querySelector<HTMLButtonElement>('.review-inbox-filters [aria-pressed=true]')?.focus({ preventScroll: true });
     }
   });
-  function filterReviews(filter: typeof reviewFilter) {
-    reviewPositions.current[reviewFilter] = reviewViewport.current?.scrollTop ?? 0;
+  function filterReviews(filter: ReviewFilter) {
+    if (filter === reviewFilter) return;
+    const viewport = reviewViewport.current;
+    const positions = viewport ? visibleReviewPositions(viewport, readingReviewRow.current) : [];
+    reviewPositions.current[reviewFilter] = positions;
+    outgoingReviewPositions.current = positions;
     setReviewFilter(filter);
+  }
+  function reviewFilterKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const target = focusChoice(event, index, reviewFilters.length);
+    if (target !== undefined) filterReviews(reviewFilters[target][0]);
+    const viewport = reviewViewport.current;
+    if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && viewport &&
+      tabIntoVisibleReviewResult(viewport, readingReviewRow.current)) event.preventDefault();
   }
   function closeReviews() {
     setReviewScope(null);
@@ -279,9 +348,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }
   function locateReviewNotice(notice: ReviewNotice) {
     if (notice.unavailableReason) return notice.unavailableReason;
-    const id = CSS.escape(notice.id);
     const viewport = reviewViewport.current;
-    const card = viewport?.querySelector(notice.source === 'request' ? `[data-native-request-key="${id}"]` : `[data-review-id="${id}"]`);
+    const card = viewport?.querySelector(reviewResultSelector(notice));
     const heading = card?.querySelector<HTMLElement>(notice.source === 'request' ? '.native-question > legend' : 'h3');
     if (!viewport || !card || !heading?.getClientRects().length) return '原事项当前无法打开。';
     heading.focus({ preventScroll: true });
@@ -686,7 +754,15 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     setLatestConversation({ nodeId });
   }, [nodeId]);
   useImperativeHandle(ref, () => ({
-    history: () => { setLocation(null); void openProjectHistory(); }, reviews: (nodeId, restoreFocus) => { reviewPositions.current = {}; lastReviewFocus.current = null; setReviewFilter('all'); setReviewScope({ nodeId, restoreFocus }); }, config: () => setTab('config'), conversation: () => setTab('conversation'),
+    history: () => { setLocation(null); void openProjectHistory(); },
+    reviews: (nodeId, restoreFocus) => {
+      reviewPositions.current = {};
+      outgoingReviewPositions.current = [];
+      readingReviewRow.current = null;
+      lastReviewFocus.current = null;
+      setReviewFilter('all');
+      setReviewScope({ nodeId, restoreFocus });
+    }, config: () => setTab('config'), conversation: () => setTab('conversation'),
     latest: (targetId = nodeId) => { setLocation(null); setLatestConversation({ nodeId: targetId }); },
     open: path => setResourceIntent({ nodeId, path }),
     reset: () => { sessionRequest.current++; resourceRequest.current++; loadedHistory.current.clear(); for (const [key, action] of actionStore) if ('projectId' in action.command && action.command.projectId === project.id) actionStore.delete(key); setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null); setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory(); setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation'); },
@@ -820,6 +896,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       onClose={closeReviews}>
       <div className="review-inbox" onFocusCapture={event => {
         const target = event.target;
+        const row = target.closest<HTMLElement>(reviewResultRows);
+        if (row || target.closest('.important-notices')) readingReviewRow.current = row;
         lastReviewFocus.current = target.closest('.important-notices, .review-inbox-question, .review-card') ? target : null;
       }}>
         <div className="review-inbox-filters" role="group" aria-label="核对事项筛选" data-filter={reviewFilter}>
@@ -827,7 +905,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             const count = value === 'questions' ? questionCount : value === 'reviews' ? reviewCount : undefined;
             return <button type="button" key={value} aria-pressed={reviewFilter === value} tabIndex={reviewFilter === value ? 0 : -1}
               aria-label={count == null ? undefined : `${label} ${count}`}
-              onKeyDown={event => { const target = focusChoice(event, index, reviewFilters.length); if (target !== undefined) filterReviews(reviewFilters[target][0]); }}
+              onKeyDown={event => reviewFilterKey(event, index)}
               onClick={() => filterReviews(value)}>
               {label}{count != null && <ReviewCount count={count} />}
             </button>;

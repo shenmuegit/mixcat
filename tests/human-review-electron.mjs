@@ -388,6 +388,111 @@ try {
   await click('dialog button[aria-label="关闭弹窗"]');
   await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement.matches('.react-flow__node[data-id=design]')"));
   console.log('Node reminders verified in the production renderer');
-  console.log(JSON.stringify({ result: 'PASS', fixture, pixels, checks: ['production App envelope reuses exact action after lost response and reopen', 'real mouse hit tests and keyboard confirmation', 'focus return and raw comment/input preserved', 'duplicate click suppressed', 'node switch ignores delayed focus and material response', 'new version clears old confirmation', 'full/delta SnapshotReceiver', 'native PanelHost fixed Markdown and image despite changed source', 'white gray pixels', 'approve and withdraw exact versions', 'task cancellation confirmation', 'late prior project material response fenced', 'verified failed receipt restores exact raw opinion across reopen', '20001 character opinion remains intact and blocked without a command', 'explicit correction uses a new ID after failure', 'verified cancelled receipt allows explicit withdrawal', 'closed details and hidden native view survive delayed material open'], nativeModels: false, humanApproval: false }));
+
+  const filters = 'dialog[open] .review-inbox-filters';
+  const viewport = 'dialog[open] .review-inbox-body';
+  const questionCard = `${viewport} [data-native-request-key=filter-answer]`;
+  const questionInput = `${questionCard} textarea`;
+  const answer = '请在发布说明中补充回滚步骤。';
+  const editableQuestion = nativeQuestion('filter-answer', '发布说明应补充什么？', '2026-10-24T06:00:00Z');
+  editableQuestion.params.questions[0].options = [];
+  const questionsAroundAnswer = [...arrivals.slice(0, 3), editableQuestion, ...arrivals.slice(3)];
+  await fixtureCall('notices', { requests: questionsAroundAnswer, humanReviews: [] });
+  await click(productMarker);
+  await click(`${filters} button`, '待回答');
+  await fill(questionInput, answer);
+  const alignReadingPosition = (selector, offset) => evaluate(`(() => {
+    const list = document.querySelector('${viewport}'), card = document.querySelector('${selector}');
+    list.scrollTop += card.getBoundingClientRect().top - list.getBoundingClientRect().top - ${offset};
+  })()`);
+  const offsetInResults = selector => evaluate(`document.querySelector('${selector}').getBoundingClientRect().top - document.querySelector('${viewport}').getBoundingClientRect().top`);
+  const resultsScroll = () => evaluate(`document.querySelector('${viewport}').scrollTop`);
+  await alignReadingPosition(questionCard, -12);
+  const originalOffset = await offsetInResults(questionCard);
+  assert(Math.abs(originalOffset + 12) <= 1, 'The original question is partially scrolled into view');
+  const filterSize = () => evaluate(`(() => {
+    const group = document.querySelector('${filters}');
+    const slider = getComputedStyle(group, '::before');
+    return { height: group.getBoundingClientRect().height, duration: slider.transitionDuration, property: slider.transitionProperty };
+  })()`);
+  assert.deepEqual(await filterSize(), { height: 32, duration: '0.16s', property: 'transform' });
+  const selectedFilter = () => evaluate(`[...document.querySelectorAll('${filters} [aria-pressed=true]')].map(button => [button.getAttribute('aria-label') ?? button.textContent, button === document.activeElement])`);
+  const waitForFilterSlider = () => evaluate(`Promise.all(document.querySelector('${filters}').getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})))`);
+  await click(`${filters} button`, '待回答');
+  await waitForFilterSlider();
+  await screenshot('review-filter-before.png');
+  await key('ArrowRight', 'ArrowRight', 39);
+  assert.deepEqual(await selectedFilter(), [['待核对 0', true]]);
+  assert.equal(await resultsScroll(), 0);
+  assert.match(await evaluate(`document.querySelector('${viewport} [role=status]').textContent`), /当前没有待核对的材料/);
+
+  const inserted = arrivals.map((_, i) => nativeQuestion(`filter-insert-${i}`, `新增发布问题 ${i + 1}`, `2026-10-24T${17 + i}:00:00Z`));
+  await fixtureCall('notices', { requests: [...inserted, ...questionsAroundAnswer] });
+  await poll(() => evaluate(`document.querySelector('${filters} [aria-label="待回答 13"]') !== null`));
+  assert.equal(await resultsScroll(), 0, 'Filtered-out arrivals leave the empty result at its start');
+  await waitForFilterSlider();
+  await screenshot('review-filter-empty.png');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  assert.deepEqual(await selectedFilter(), [['待回答 13', true]]);
+  assert(Math.abs(await offsetInResults(questionCard) - originalOffset) <= 1, 'Switching back retains the same question and its offset after prepending requests');
+  assert.equal(await evaluate(`document.querySelector('${questionInput}').value`), answer);
+  await key('Tab', 'Tab', 9);
+  assert.equal(await evaluate(`document.activeElement.matches('${questionInput}')`), true, 'Tab enters the visible question');
+  assert(Math.abs(await offsetInResults(questionCard) - originalOffset) <= 1, 'Tab into the answer leaves the reading position intact');
+  await waitForFilterSlider();
+  await screenshot('review-filter-restored.png');
+
+  const materials = Array.from({ length: 7 }, (_, i) => material(i === 3 ? 'filter-answer' : `filter-material-${i}`, `核对发布材料 ${i + 1}`, `0${i}`,
+    { content: '发布材料说明', attachments: [], sourceFiles: [] }));
+  const otherMaterial = material('filter-other-material', '核对另一个节点的发布材料', '08', { nodeId: 'design' });
+  await fixtureCall('notices', { humanReviews: [...materials, otherMaterial] });
+  await poll(() => evaluate(`document.querySelector('${filters} [aria-label="待核对 7"]') !== null`));
+  await click(`${filters} button`, '待回答');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  assert.deepEqual(await selectedFilter(), [['全部', true]]);
+  assert(Math.abs(await offsetInResults(questionCard) - originalOffset) <= 1, 'The visible question retains its location when entering All');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  assert.deepEqual(await selectedFilter(), [['待核对 7', true]]);
+  assert.equal(await resultsScroll(), 0, 'A material whose ID matches a native request key is a different item');
+
+  const materialCard = `${viewport} [data-review-id=filter-answer]`;
+  const materialControl = `${materialCard} .review-actions .primary`;
+  await evaluate(`document.querySelector('${materialControl}').focus()`);
+  await alignReadingPosition(materialCard, 28);
+  const materialOffset = await offsetInResults(materialCard);
+  assert(Math.abs(materialOffset - 28) <= 1);
+  await click(`${filters} button`, '待核对');
+  await key('ArrowRight', 'ArrowRight', 39);
+  assert.deepEqual(await selectedFilter(), [['全部', true]]);
+  assert(Math.abs(await offsetInResults(materialCard) - materialOffset) <= 1, 'All keeps the current shared material ahead of its earlier question position');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  assert(Math.abs(await offsetInResults(materialCard) - materialOffset) <= 1, 'Switching from All keeps the same shared material');
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  assert(Math.abs(await offsetInResults(questionCard) - originalOffset) <= 1, 'A filter with no shared current item restores its own reading position');
+
+  const completedMaterials = materials.map((item, index) => index < 2 ? item : { ...item, status: 'approved' });
+  await fixtureCall('notices', { humanReviews: [...completedMaterials, otherMaterial] });
+  await poll(() => evaluate(`document.querySelector('${filters} [aria-label="待核对 2"]') !== null`));
+  await key('ArrowRight', 'ArrowRight', 39);
+  assert.deepEqual(await selectedFilter(), [['待核对 2', true]]);
+  assert.equal(await evaluate(`document.querySelector('${materialCard}')`), null, 'The saved material has already been handled');
+  assert.equal(await resultsScroll(), 0, 'When all saved rows are handled, the current results start at the top');
+  await key('Tab', 'Tab', 9);
+  assert(await evaluate(`document.activeElement.matches('${viewport} .important-notices ul')`), 'The current notice results remain reachable from the filters');
+
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal((await filterSize()).duration, '0s');
+  await rpc('Emulation.setEmulatedMedia', { features: [] });
+  await key('Escape', 'Escape', 27);
+  await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.matches('${productMarker}')`));
+  await click('.react-flow__node[data-id=design] .node-review-marker');
+  assert.deepEqual(await titles(), [otherMaterial.title]);
+  assert.deepEqual(await selectedFilter(), [['全部', false]]);
+  assert.equal(await resultsScroll(), 0, 'A different node starts at its own result list');
+  await key('Escape', 'Escape', 27);
+  await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement.matches('.react-flow__node[data-id=design] .node-review-marker')"));
+  console.log('Review filter reading position verified in the production renderer');
+
+  console.log(JSON.stringify({ result: 'PASS', fixture, pixels, checks: ['production App envelope reuses exact action after lost response and reopen', 'real mouse hit tests and keyboard confirmation', 'focus return and raw comment/input preserved', 'duplicate click suppressed', 'node switch ignores delayed focus and material response', 'new version clears old confirmation', 'full/delta SnapshotReceiver', 'native PanelHost fixed Markdown and image despite changed source', 'white gray pixels', 'approve and withdraw exact versions', 'task cancellation confirmation', 'late prior project material response fenced', 'verified failed receipt restores exact raw opinion across reopen', '20001 character opinion remains intact and blocked without a command', 'explicit correction uses a new ID after failure', 'verified cancelled receipt allows explicit withdrawal', 'closed details and hidden native view survive delayed material open', '089 independent reminder scrolling and focus return', '067 shared row and typed answer survive filtering, reordering and live requests', '067 removal fallback, node scope and reduced motion'], nativeModels: false, humanApproval: false }));
 } catch (error) { try { await screenshot('failure.png'); } catch {} throw error; }
 finally { await driver.close(); }
