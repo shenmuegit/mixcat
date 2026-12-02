@@ -1,4 +1,5 @@
 import type { ConversationEntry } from '../shared/types.js';
+import { fields, planStepKey, readPlanSteps, type PlanStep } from '../shared/native-records.js';
 import type { ProjectState, StoredTask } from './model.js';
 
 export function contentText(value: unknown): string {
@@ -102,6 +103,32 @@ export function nativeItem(state: ProjectState, nodeId: string, threadId: string
   if (steered) confirmSteeredMessage(state, steered, createdAt || undefined);
   else if (completed) entry.completedAt ??= createdAt;
   return entry;
+}
+
+function uniquePlanSteps(steps: PlanStep[]) {
+  const byName = new Map<string, PlanStep | null>();
+  for (const step of steps) byName.set(step.step, byName.has(step.step) ? null : step);
+  return byName;
+}
+
+export function recordNativePlanUpdate(state: ProjectState, nodeId: string, threadId: string, turnId: string,
+  item: { id: string; type: 'plan'; plan: unknown; explanation: unknown }, task: StoredTask | undefined, observedAt: string) {
+  const previous = state.conversation.find(entry => entry.nodeId === nodeId && entry.threadId === threadId && entry.turnId === turnId && entry.itemId === item.id);
+  if (previous?.completedAt || previous?.status === 'completed') return;
+  const oldSteps = uniquePlanSteps(readPlanSteps(fields(previous?.rawItem ?? previous?.content)?.plan) ?? []);
+  const oldTimes = new Map(previous?.planStepReceipts?.map(step => [planStepKey(step), step.observedAt]));
+  const entry = nativeItem(state, nodeId, threadId, turnId, item, task, false, observedAt);
+  if (entry.nodeId !== nodeId) return;
+
+  const steps = readPlanSteps(item.plan) ?? [];
+  const current = uniquePlanSteps(steps);
+  entry.planStepReceipts = steps.flatMap(step => {
+    const before = oldSteps.get(step.step);
+    if (!current.get(step.step) || before === null) return [];
+    const key = planStepKey(step);
+    const time = before && planStepKey(before) === key ? oldTimes.get(key) : observedAt;
+    return time ? [{ ...step, observedAt: time }] : [];
+  });
 }
 
 export function migrateHistory(state: ProjectState) {

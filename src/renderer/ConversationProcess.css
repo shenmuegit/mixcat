@@ -63,11 +63,29 @@
   text-align: start;
 }
 .web-search-record li > button > span:last-child { color: var(--theme-muted); }
-.native-plan-locate { min-height: 24px; margin-top: 6px; }
+.native-plan-locate { min-height: 24px; margin: 0 12px 8px; }
+.native-plan .progress-steps-body { padding-block-end: 6px; }
+.native-plan .progress-step { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; padding: 0; }
+.native-plan .progress-step[hidden] { display: none; }
+.native-plan-step-viewport { min-block-size: 0; overflow: hidden; }
+.native-plan-step-grid {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  min-block-size: 28px;
+  gap: 8px;
+  padding: 8px 4px;
+  overflow-wrap: anywhere;
+}
+.native-plan-step-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.native-plan-step-time { color: var(--theme-muted); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .native-plan .progress-step[data-state=failed] :is(.progress-step-icon,.progress-step-status) { color: var(--theme-danger); }
 
 .conversation-feed [data-record-enter] { animation: execution-record-arrive 160ms ease-out; }
 @keyframes execution-record-arrive { from { opacity: 0; transform: translateY(3px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-feed .native-plan .progress-step[data-record-enter] { animation-name: native-plan-step-arrive; }
+  @keyframes native-plan-step-arrive { from { grid-template-rows: 0fr; opacity: 0; transform: translateY(3px); } }
+}
 @media (prefers-reduced-motion: reduce) {
   .execution-log > summary > svg { transition: none; }
   .conversation-feed [data-record-enter] { animation: none; }

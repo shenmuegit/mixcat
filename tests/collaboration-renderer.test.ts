@@ -20,7 +20,7 @@ test('native plan progress uses observed step states and preserves unrecognized 
     entries: [entry], nodes: [target], tasks: [task], projectTimeline, onOpen() {},
   }));
   const live = render(event);
-  assert.match(live, /aria-label="执行计划"/);
+  assert.match(live, /aria-label="执行步骤"/);
   assert.match(live, /data-live=""/);
   assert.match(live, /已完成 1\/2/);
   assert.match(live, /整理素材.*撰写正文.*进行中/);
@@ -30,9 +30,10 @@ test('native plan progress uses observed step states and preserves unrecognized 
   const unknown = render({ ...event, status: 'completed', content: { ...plan, plan: [
     ...plan.plan, { step: '上传文件', status: 'failed', error: '目标暂时不可写' }, { step: '无法确认的阶段', status: 'unknown' }
   ] } }, true);
-  assert.match(unknown, /aria-label="执行计划"/);
+  assert.match(unknown, /aria-label="执行步骤"/);
   assert.match(unknown, /已完成 1\/4/);
   assert.match(unknown, /上传文件.*失败.*目标暂时不可写.*无法确认的阶段.*状态未知/);
+  assert.match(unknown, /步骤时间未知/);
   assert.doesNotMatch(unknown, /data-live=|data-record-enter=/);
   const recoveredInput = { ...input, taskId: null, threadId: 'imported', turnId: 'turn', fromHistory: true as const };
   const recoveredPlan = { ...event, id: 'plan-from-history', taskId: null, threadId: 'imported', fromHistory: true as const };

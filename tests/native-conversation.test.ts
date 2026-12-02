@@ -74,6 +74,69 @@ test('native reply, plan and command output keep identity through completion, re
   for (const item of finalItems) assert.deepEqual(restored.conversation!.filter(entry => entry.itemId === item.id), replay.conversation!.filter(entry => entry.itemId === item.id));
 });
 
+test('structured plan records observed step changes and reopens with their original times', async t => {
+  const f = await fixture(t);
+  await f.send('plan');
+  const snapshot = async () => (await f.engine.command({ type: 'snapshot' })).snapshot.selected!;
+  await until(() => f.clients[0]?.calls.some(call => call.method === 'turn/start'));
+  const task = (await snapshot()).tasks[0];
+  const emit = (method: string, params: object) => f.clients[0].options.onEvent({ method, params: { threadId: task.threadId, turnId: task.turnId, ...params } });
+  const read = async () => (await snapshot()).conversation!.find(entry => entry.itemId === `plan:${task.turnId}`)!;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const firstAt = new Date().toISOString();
+  const completed = { step: '核对资料', status: 'completed' };
+  const failed = { step: '读取材料', status: 'failed', error: { message: '来源暂时不可读' } };
+  const unknown = { step: '整理结论', status: 'unspecified' };
+  const repeated = { step: '核对来源', status: 'pending' };
+  const plan = [completed, failed, unknown, repeated, { ...repeated }];
+  emit('turn/plan/updated', { plan, explanation: '分别核对资料与来源' });
+  const first = await read();
+  assert.deepEqual(first.planStepReceipts, [
+    { ...completed, observedAt: firstAt },
+    { step: failed.step, status: 'failed', reason: failed.error.message, observedAt: firstAt },
+    { step: unknown.step, status: 'unknown', observedAt: firstAt },
+  ]);
+  assert.deepEqual(first.rawItem, { id: first.itemId, type: 'plan', plan, explanation: '分别核对资料与来源' });
+  f.clients[0].options.onEvent({ method: 'turn/plan/updated', params: { threadId: task.threadId, plan: [{ step: '缺少轮次', status: 'pending' }] } });
+  assert.equal((await snapshot()).conversation!.some(entry => entry.itemId === 'plan:undefined'), false);
+
+  t.mock.timers.tick(10_000);
+  const changedAt = new Date().toISOString();
+  const added = { step: '检查交付范围', status: 'pending' };
+  const retry = { step: failed.step, status: 'inProgress' };
+  const updated = [added, completed, retry, unknown, repeated, { ...repeated }];
+  emit('turn/plan/updated', { plan: updated });
+  const second = await read();
+  assert.equal(second.id, first.id);
+  assert.deepEqual(second.planStepReceipts, [
+    { ...added, observedAt: changedAt },
+    { ...completed, observedAt: firstAt },
+    { ...retry, observedAt: changedAt },
+    { step: unknown.step, status: 'unknown', observedAt: firstAt },
+  ]);
+  t.mock.timers.tick(10_000);
+  emit('turn/plan/updated', { plan: updated });
+  assert.deepEqual((await read()).planStepReceipts, second.planStepReceipts);
+
+  emit('turn/completed', { turn: { id: task.turnId, status: 'completed', items: [] } });
+  const settled = await read();
+  emit('turn/plan/updated', { plan: [{ step: '迟到的内容', status: 'completed' }] });
+  assert.deepEqual(await read(), settled);
+  await f.engine.close();
+  const reopened = new WorkflowEngine({ workbenchRoot: f.root, executable: 'unused', nativeFactory() { assert.fail('plan history does not start a model'); } });
+  t.after(() => reopened.close());
+  await reopened.init();
+  const restored = (await reopened.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!;
+  const entry = restored.conversation!.find(entry => entry.id === first.id)!;
+  assert.deepEqual(entry.planStepReceipts, second.planStepReceipts);
+  const stored = renderToStaticMarkup(createElement(ConversationFeed, { entries: [entry], nodes: restored.nodes, onOpen() {} }));
+  assert.match(stored, /执行步骤/);
+  assert(stored.includes(`datetime="${changedAt}"`) || stored.includes(`dateTime="${changedAt}"`));
+  const legacy = renderToStaticMarkup(createElement(ConversationFeed, { entries: [{ ...entry, planStepReceipts: undefined }], nodes: restored.nodes, onOpen() {} }));
+  assert.equal((legacy.match(/步骤时间未知/g) ?? []).length, updated.length);
+  assert.doesNotMatch(legacy, /class="native-plan-step-time" datetime=/i);
+});
+
 test('shared conversation renders native thoughts and Markdown without host audit cards or empty replies', () => {
   const native = (id: string, direction: ConversationEntry['direction'], item: any, text: string): ConversationEntry => ({ id, seq: 1, nodeId: 'plan', taskId: null, threadId: 'thread', turnId: 'turn', itemId: id, direction, source: { kind: 'node', nodeId: 'plan' }, content: item, rawItem: item, text, createdAt: '', status: 'completed' });
   const entries = [

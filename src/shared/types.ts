@@ -2,6 +2,7 @@ import type { PanelCommand, PanelSnapshot } from './panels.js';
 import { MANAGEMENT_TOOLS } from './project-items.js';
 import { COMFY_TOOLS } from './comfy.js';
 import type { ProjectTemplate } from './templates.js';
+import type { PlanStepReceipt } from './native-records.js';
 export const WORKFLOW_TOOLS = ['get_project_context', 'handoff', 'complete_task', 'update_workflow', 'send_message', 'get_delivery', 'read_history', 'request_review', 'get_review', ...MANAGEMENT_TOOLS, ...COMFY_TOOLS] as const;
 export type WorkflowTool = typeof WORKFLOW_TOOLS[number];
 export type RunMode = 'codex' | 'demo';
@@ -70,6 +71,7 @@ export interface ConversationEntry {
   direction: 'input' | 'output' | 'event'; source: { kind: 'user' | 'node' | 'system' | 'unknown'; nodeId?: string; name?: string } | null;
   nativeRole?: 'user' | 'assistant' | 'tool'; rawItem?: unknown; controlActionId?: string; messageId?: string; replyTo?: string | null;
   fromHistory?: true;
+  planStepReceipts?: PlanStepReceipt[];
   /** For thread-scoped hooks, null identifies the initial execution. Older records omit this field. */
   resumeActionId?: string | null;
   attachments?: AttachmentSnapshot[];
