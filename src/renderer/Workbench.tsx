@@ -87,6 +87,7 @@ const edgeTypes = { condition: EditableEdge };
 export function Workbench({ snapshot, runtime, execute, busy, pendingExecution = false, error, onError, reviewActions, obscured = false, fitInitialLayout = false, workRequest, onDirty }: { snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; busy: boolean; pendingExecution?: boolean; error: string | null; onError: (error: string) => void; reviewActions?: Map<string, ReviewAction>; obscured?: boolean; fitInitialLayout?: boolean; workRequest?: WorkbenchRequest; onDirty?: (dirty: boolean) => void }) {
   const { project } = snapshot;
   const session = useRef<SessionPaneHandle>(null);
+  const [copyNoticeTarget, setCopyNoticeTarget] = useState<HTMLDivElement | null>(null);
   const [catalog, setCatalog] = useState<CapabilityCatalog | null>(null), [loadingCatalog, setLoadingCatalog] = useState(false);
   const [creationCatalogError, setCreationCatalogError] = useState('');
   const catalogRequest = useRef(0);
@@ -466,8 +467,8 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       }} onPointerMove={event => { if (resizingDetails && detailsBody.current) resizeDetails(detailsBody.current.getBoundingClientRect().right - event.clientX); }} onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); setResizingDetails(false); }} onPointerCancel={() => setResizingDetails(false)} onLostPointerCapture={() => setResizingDetails(false)} onKeyDown={event => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeDetails((event.currentTarget.parentElement?.getBoundingClientRect().width ?? detailsWidth) + (event.key === 'ArrowLeft' ? 24 : -24)); }
       }} />
-      <SessionPane ref={session} snapshot={snapshot} runtime={runtime} execute={execute} nodeId={selected?.id ?? ''} busy={busy} error={error} onError={onError} reviewActions={reviewActions} obscured={modalOpen} visible={detailsOpen} resizingDetails={resizingDetails} onClose={closeDetails} onOpen={() => setDetailsOpen(true)} onSelect={setSelectedId} workRequest={workRequest} onDirty={onDirty} />
-    </aside></div>
+      <SessionPane ref={session} snapshot={snapshot} runtime={runtime} execute={execute} nodeId={selected?.id ?? ''} busy={busy} error={error} onError={onError} reviewActions={reviewActions} obscured={modalOpen} visible={detailsOpen} resizingDetails={resizingDetails} onClose={closeDetails} onOpen={() => setDetailsOpen(true)} onSelect={setSelectedId} copyNoticeTarget={copyNoticeTarget} workRequest={workRequest} onDirty={onDirty} />
+    </aside><div className="workflow-copy-notices" ref={setCopyNoticeTarget} /></div>
     {menu && <div className="canvas-context-menu action-menu" role="menu" aria-label="画布操作" ref={menuRef}>
       <button role="menuitem" onClick={() => create(menu.position, menu.nodeId)}><Icon name="plus" size={16} />{menu.nodeId ? '新增关联节点' : '新增节点'}</button>
       <button role="menuitem" disabled={arranging || !!pendingMoves.size} onClick={() => editGroup(groups.find(group => group.id === menu.groupId || group.nodeIds.includes(menu.nodeId ?? '')), menu.nodeId)}><Icon name="nodes" size={16} />{groups.some(group => group.id === menu.groupId || group.nodeIds.includes(menu.nodeId ?? '')) ? '编辑分组' : '创建分组'}</button>
