@@ -22,6 +22,7 @@ type Edit = { cell: Cell; value: CellValue };
 type Change = { cell: Cell; before: CellValue; after: CellValue };
 type History = { rows: Row[]; steps: Change[][]; cursor: number };
 type HistoryAction = { type: 'edit'; edits: Edit[] } | { type: 'undo' | 'redo' };
+type PasteError = { cell: Cell; message: string };
 
 const firstCell: Cell = { row: 0, column: 0 };
 const sampleRows: readonly Row[] = [
@@ -85,25 +86,68 @@ function cellInput(cell: Cell, text: string): CellValue | undefined {
   return /^\d+$/u.test(trimmed) && value <= MAX_QUANTITY ? value : undefined;
 }
 
-function parsePaste(text: string, start: Cell, rowCount: number): { edits: Edit[]; end: Cell } | { invalid: Cell } {
-  const availableRows = rowCount - start.row;
-  const availableColumns = columns.length - start.column;
-  const lines = text.split(/\r\n|\r|\n/u, availableRows + 1);
-  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
-  const edits: Edit[] = [];
-  const pastedRows = Math.min(lines.length, availableRows);
-  let lastColumn = start.column;
-  for (let row = 0; row < pastedRows; row++) {
-    const fields = lines[row].split('\t', availableColumns);
-    for (let column = 0; column < fields.length; column++) {
-      const cell = { row: start.row + row, column: start.column + column };
-      const value = cellInput(cell, fields[column]);
-      if (value === undefined) return { invalid: cell };
-      edits.push({ cell, value });
-    }
-    lastColumn = Math.max(lastColumn, start.column + fields.length - 1);
+function isPasteSeparator(character: string | undefined): boolean {
+  return character === '\t' || character === '\n' || character === '\r';
+}
+
+function readPasteField(text: string, offset: number): { value: string; end: number } | undefined {
+  if (text[offset] !== '"') {
+    let end = offset;
+    while (end < text.length && !isPasteSeparator(text[end])) end++;
+    return { value: text.slice(offset, end), end };
   }
-  return { edits, end: { row: start.row + pastedRows - 1, column: lastColumn } };
+
+  const parts: string[] = [];
+  let segmentStart = offset + 1;
+  while (true) {
+    const quote = text.indexOf('"', segmentStart);
+    if (quote === -1) return undefined;
+    const end = quote + 1;
+    if (text[end] === '"') {
+      parts.push(text.slice(segmentStart, end));
+      segmentStart = end + 1;
+      continue;
+    }
+    if (end < text.length && !isPasteSeparator(text[end])) return undefined;
+    parts.push(text.slice(segmentStart, quote));
+    return { value: parts.join(''), end };
+  }
+}
+
+function parsePaste(text: string, start: Cell, rowCount: number): { edits: Edit[]; end: Cell } | PasteError {
+  const edits: Edit[] = [];
+  let cell = start;
+  let offset = 0;
+  let lastColumn = start.column;
+  while (true) {
+    const field = readPasteField(text, offset);
+    if (!field) return { cell, message: `${address(cell)} 的粘贴内容引号格式错误。` };
+    const value = cellInput(cell, field.value);
+    if (value === undefined) return { cell, message: QUANTITY_ERROR };
+    edits.push({ cell, value });
+    lastColumn = Math.max(lastColumn, cell.column);
+
+    const separator = text[field.end];
+    if (separator === undefined) break;
+    offset = field.end + 1;
+    if (separator === '\t') {
+      if (cell.column === columns.length - 1) {
+        return { cell, message: `第 ${integerFormat.format(cell.row + 1)} 行的粘贴内容超出 C 列。` };
+      }
+      cell = { row: cell.row, column: cell.column + 1 };
+      continue;
+    }
+    if (separator === '\r' && text[offset] === '\n') offset++;
+    if (offset === text.length) break;
+    if (cell.row === rowCount - 1) {
+      return {
+        cell: { row: cell.row, column: start.column },
+        message: `粘贴内容超出第 ${integerFormat.format(rowCount)} 行。`,
+      };
+    }
+    cell = { row: cell.row + 1, column: start.column };
+  }
+  return { edits, end: { row: cell.row, column: lastColumn } };
 }
 
 function selectedRange({ anchor, active }: Selection) {
@@ -140,7 +184,7 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
   const [history, dispatch] = useReducer(applyHistory, { rows: initialRows, steps: [], cursor: 0 });
   const [selection, setSelection] = useState<Selection>({ anchor: firstCell, active: firstCell });
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [pasteErrorCell, setPasteErrorCell] = useState<string | null>(null);
+  const [pasteError, setPasteError] = useState<PasteError | null>(null);
   const [rendered, setRendered] = useState({ start: 0, end: 14 });
   const [showCsv, setShowCsv] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
@@ -149,8 +193,9 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
   const drag = useRef<number | null>(null);
   const id = useId();
   const activeAddress = address(selection.active);
+  const pasteErrorAddress = pasteError && address(pasteError.cell);
   const hintId = `${id}-shortcuts`;
-  const errorId = `${id}-quantity-error`;
+  const errorId = `${id}-cell-error`;
   const previewId = `${id}-csv`;
   const csv = useMemo(() => showCsv ? csvContents(history.rows) : '', [history.rows, showCsv]);
 
@@ -194,7 +239,7 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
   }
 
   function selectCell(cell: Cell, extend: boolean) {
-    setPasteErrorCell(null);
+    setPasteError(null);
     setSelection(previous => {
       const anchor = extend ? previous.anchor : cell;
       if (previous.anchor === anchor && previous.active.row === cell.row && previous.active.column === cell.column) {
@@ -242,14 +287,14 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
       return;
     }
     const { active } = selection;
-    if (key === 'escape' && pasteErrorCell) {
+    if (key === 'escape' && pasteError) {
       event.preventDefault();
-      setPasteErrorCell(null);
+      setPasteError(null);
       return;
     }
     if (key === 'enter') {
       event.preventDefault();
-      setPasteErrorCell(null);
+      setPasteError(null);
       revealCell(active);
       setDraft({ cell: active, text: String(history.rows[active.row][columns[active.column].key]), invalid: false });
       return;
@@ -286,12 +331,12 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
     event.preventDefault();
     const { active } = selection;
     const paste = parsePaste(event.clipboardData.getData('text/plain'), active, history.rows.length);
-    if ('invalid' in paste) {
-      setPasteErrorCell(address(paste.invalid));
-      revealCell(paste.invalid, 206);
+    if ('message' in paste) {
+      setPasteError(paste);
+      revealCell(paste.cell, paste.cell.column === columns.length - 1 ? 0 : 206);
       return;
     }
-    setPasteErrorCell(null);
+    setPasteError(null);
     dispatch({ type: 'edit', edits: paste.edits });
     setSelection({ anchor: paste.end, active });
     revealCell(active);
@@ -351,14 +396,14 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
                   const label = address(cell);
                   const active = activeAddress === label;
                   const edit = active ? draft : null;
-                  const invalid = edit?.invalid || pasteErrorCell === label;
+                  const error = edit?.invalid ? QUANTITY_ERROR : (pasteErrorAddress === label ? pasteError?.message : undefined);
                   const selected = row >= firstRow && row <= lastRow && index >= firstColumn && index <= lastColumn;
                   return (
                     <div className="boardui-data-grid__cell" key={column.key} id={`${id}-${label}`}
                       role="gridcell" aria-colindex={index + 2} aria-selected={selected}
-                      aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
+                      aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined}
                       data-cell-address={label} data-active={active} data-numeric={column.key === 'quantity'}
-                      data-invalid={invalid || undefined} onPointerDown={event => startDrag(event, cell)}>
+                      data-invalid={error ? true : undefined} onPointerDown={event => startDrag(event, cell)}>
                       {edit ? (
                         <input ref={focusEditor} type="text" aria-label={`编辑 ${label} ${column.label}`}
                           inputMode={column.key === 'quantity' ? 'numeric' : undefined}
@@ -366,7 +411,10 @@ function DataGrid({ reducedMotion }: { reducedMotion: boolean }) {
                           value={edit.text} onChange={event => setDraft({ ...edit, text: event.target.value, invalid: false })}
                           onKeyDown={event => handleEditorKey(event, edit)} onBlur={() => setDraft(null)} />
                       ) : <span className="boardui-data-grid__value">{history.rows[row][column.key]}</span>}
-                      {invalid && <span id={errorId} className="boardui-data-grid__error" role="alert">{QUANTITY_ERROR}</span>}
+                      {error && <span id={errorId} className="boardui-data-grid__error" role="alert"
+                        style={index === columns.length - 1 ? { insetInlineStart: 'auto', insetInlineEnd: 4 } : undefined}>
+                        {error}
+                      </span>}
                     </div>
                   );
                 })}

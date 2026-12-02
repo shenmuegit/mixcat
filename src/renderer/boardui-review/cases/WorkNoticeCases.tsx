@@ -8,7 +8,7 @@ const announcements = {
   A: {
     id: 'announcement-a',
     title: '工作流待审已更新',
-    description: '待回答和待核对现在可以分开查看，切换筛选后仍可继续原来的草稿。',
+    description: '待回答和待核对现在可以分开查看。返回原筛选后，可继续处理对应的事项。',
     notes: '从工作流待审切换到「待回答」或「待核对」。返回原筛选后，可以继续处理对应的事项。',
   },
   B: {
@@ -178,7 +178,7 @@ type ReminderSource = OpenReminderSource | { access: 'restricted' };
 const reminderSources = new Map<string, ReminderSource>([
   ['release-checklist', {
     access: 'available', title: '发布清单.md', location: '项目文档 / 发布资料',
-    content: '草稿保存在本地。上次保存时文件正在被占用，最近的编辑尚未写入项目文档。',
+    content: '上次保存失败时文件正在被占用。关闭占用文件的应用后，请回到文档重试。',
   }],
   ['acceptance-node', {
     access: 'available', title: '验收节点', location: '工作流 / 发布流程 / 验收节点',
@@ -214,7 +214,7 @@ const reminders: Reminder[] = [
   },
   {
     id: 'save-failure', title: '文档保存失败', object: '发布清单.md',
-    impact: '最近的编辑仍在本地草稿中。', severity: 'critical',
+    impact: '文件被其他应用占用，需要重试保存。', severity: 'critical',
     time: '2026-11-24T09:42:00+08:00', status: 'current', sourceId: 'release-checklist',
   },
   {

@@ -324,6 +324,21 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   assert.match(await evaluate("document.querySelector('[data-cell-address=B2] [role=alert]')?.textContent"), /0 至 999,999/);
   assert.equal(await qty(), '27');
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(a1)}).textContent.trim()`), '交互原型');
+  await click(a1);
+  await pasteGrid('多行原型\t31\t"含""引号""\n另起一行"');
+  await poll(async () => await qty() === '31');
+  assert.equal(await evaluate("document.querySelector('[data-cell-address=C1] .boardui-data-grid__value').textContent"), '含"引号"\n另起一行');
+  assert.equal(await evaluate("document.querySelector('[data-cell-address=A2] .boardui-data-grid__value').textContent"), '视觉规范');
+  await click(buttons, '撤销');
+  await poll(async () => await qty() === '27');
+  await click('[data-cell-address=C1]');
+  await pasteGrid('不写入\t超出列');
+  assert.match(await evaluate("document.querySelector('[data-cell-address=C1] [role=alert]')?.textContent"), /超出/);
+  assert.equal(await evaluate("document.querySelector('[data-cell-address=C1] .boardui-data-grid__value').textContent"), '第一批');
+  await click(a1);
+  await pasteGrid('不写入\t99\t"缺少闭合引号');
+  assert.match(await evaluate("document.querySelector('[data-cell-address=C1] [role=alert]')?.textContent"), /引号格式错误/);
+  assert.equal(await qty(), '27');
 
   await go('#/089/important-alerts-card');
   const reminders = 'main [role=list][aria-label="当前重要提醒"], main ul[aria-label="当前重要提醒"]';
