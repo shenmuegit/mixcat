@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CapabilityFields, NewNodeForm } from '../src/renderer/NodeSettings.js';
+import { CapabilityFields, NewNodeDialog } from '../src/renderer/NodeSettings.js';
 import { ConversationFeed, entryResources } from '../src/renderer/Conversation.js';
 import { toWorkflowEdges } from '../src/renderer/Workbench.js';
 import type { ConversationEntry, MessageSummary, NodeView, TaskView } from '../src/shared/types.js';
@@ -78,7 +78,7 @@ test('existing nodes expose explicit collaboration choices without granting unch
   assert.doesNotMatch(html, /节点间传递工具由条件边自动提供/);
   assert.equal((html.match(/checked=""/g) ?? []).length, 0);
   assert.match(html, /可用模型/); assert.match(html, /技能/); assert.match(html, /插件能力/);
-  const fresh = renderToStaticMarkup(createElement(NewNodeForm, { project: { name: 'Fixture', root: 'G:/fixture' }, position: { x: 0, y: 0 }, catalog: null, loading: false, busy: false, error: null, onCancel() {}, onReload() {}, async onSave() {} }));
+  const fresh = renderToStaticMarkup(createElement(NewNodeDialog, { title: '新增节点', project: { name: 'Fixture', root: 'G:/fixture' }, position: { x: 0, y: 0 }, catalog: null, loading: false, busy: false, onClose() {}, onReload() {}, async onSave() {} }));
   assert.doesNotMatch(fresh, /aria-label="(?:send_message|get_delivery|read_history)"[^>]*checked/);
 });
 

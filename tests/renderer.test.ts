@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CapabilityFields, NewNodeForm, NodeConfig } from '../src/renderer/NodeSettings.js';
+import { CapabilityFields, NewNodeDialog, NodeConfig } from '../src/renderer/NodeSettings.js';
 import { panelAddress } from '../src/renderer/NodePanels.js';
 import { Workbench, relatedNodePosition, toWorkflowEdges } from '../src/renderer/Workbench.js';
 import type { NodeView, TaskView, WorkflowEdge } from '../src/shared/types.js';
@@ -82,7 +82,7 @@ test('web workflow toolbar omits the recommendation configuration action', () =>
   assert.doesNotMatch(html, /配置推荐能力/);
 });
 test('creation exposes actual name, model, skills, plugins, instructions and natural condition controls', () => {
-  const html = renderToStaticMarkup(createElement(NewNodeForm, { project: projectLocation, position: node.position, relatedName: node.name, catalog: { models: [{ id: 'model', name: 'Chosen model' }], skills: [{ path: 'G:/fixture/skill', name: 'Skill' }], plugins: [{ id: 'plugin@fixture', name: 'Plugin' }], errors: [] }, loading: false, busy: false, error: null, onCancel() {}, onReload() {}, async onSave() {} }));
+  const html = renderToStaticMarkup(createElement(NewNodeDialog, { title: '新增关联节点', project: projectLocation, position: node.position, relatedName: node.name, catalog: { models: [{ id: 'model', name: 'Chosen model' }], skills: [{ path: 'G:/fixture/skill', name: 'Skill' }], plugins: [{ id: 'plugin@fixture', name: 'Plugin' }], errors: [] }, loading: false, busy: false, onClose() {}, onReload() {}, async onSave() {} }));
   for (const label of ['节点名称', '职责与指令', 'Chosen model', 'Skill', 'Plugin', '关联条件', '创建关联节点']) assert(html.includes(label));
 });
 test('model choices require a concrete catalog or saved model and show discovery gaps', () => {
@@ -112,7 +112,7 @@ test('node configuration omits plan and runtime status while exposing capability
   assert.doesNotMatch(html, /计划 ID|节点使用的技能与插件|MCP 与 hooks 状态|browser|本轮结束|待信任|G:\/internal\/hooks.json|hash/);
   const config = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node: { ...node, planId: 'mvp-001' }, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
   assert.doesNotMatch(config, /计划 ID|mvp-001|MCP 与 hooks 状态/);
-  const creation = renderToStaticMarkup(createElement(NewNodeForm, { project: projectLocation, position: node.position, catalog: null, loading: false, busy: false, error: null, onCancel() {}, onReload() {}, async onSave() {} }));
+  const creation = renderToStaticMarkup(createElement(NewNodeDialog, { title: '新增节点', project: projectLocation, position: node.position, catalog: null, loading: false, busy: false, onClose() {}, onReload() {}, async onSave() {} }));
   assert.doesNotMatch(creation, /原生默认|计划 ID|节点使用的技能与插件|MCP 与 hooks 状态/);
 });
 
