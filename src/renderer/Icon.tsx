@@ -1,7 +1,8 @@
-export function Icon({ name, size = 18, strokeWidth = 1.8 }: { name: 'plus' | 'minus' | 'arrow' | 'back' | 'close' | 'folder' | 'play' | 'nodes' | 'check' | 'feed' | 'note' | 'book' | 'canvas' | 'panel' | 'chevron' | 'chevronDown' | 'bolt' | 'reset' | 'terminal' | 'search' | 'settings' | 'alert' | 'more' | 'sun' | 'moon' | 'sparkles'; size?: number; strokeWidth?: number }) {
+export function Icon({ name, size = 18, strokeWidth = 1.8 }: { name: 'plus' | 'minus' | 'arrow' | 'back' | 'close' | 'folder' | 'play' | 'nodes' | 'check' | 'feed' | 'note' | 'book' | 'canvas' | 'panel' | 'chevron' | 'chevronDown' | 'bolt' | 'reset' | 'terminal' | 'search' | 'settings' | 'alert' | 'more' | 'sun' | 'moon' | 'sparkles' | 'copy'; size?: number; strokeWidth?: number }) {
   const paths = { plus: 'M12 5v14M5 12h14', minus: 'M5 12h14', arrow: 'M5 12h14m-6-6 6 6-6 6', back: 'M19 12H5m6-6-6 6 6 6', close: 'm6 6 12 12M18 6 6 18', folder: 'M3 6h7l2 3h9v11H3V6Z', play: 'm8 5 11 7-11 7V5Z', nodes: 'M3 4h6v6H3zM15 14h6v6h-6zM6 10v7h9M9 7h9v7', check: 'm5 12 4 4L19 6', alert: 'M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
     settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1 1-3Z',
     more: 'M5 12h.01M12 12h.01M19 12h.01',
+    copy: 'M7 16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1M11 9h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z',
     chevronDown: 'm6 9 6 6 6-6',
     sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5m-7 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
     moon: 'M20.6 15.4A9 9 0 0 1 8.6 3.4a9 9 0 1 0 12 12Z',

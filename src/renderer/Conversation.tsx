@@ -67,7 +67,7 @@ function continuesExecution(previous: ConversationEntry | undefined, entry: Conv
   return previous?.direction === 'event' && hasExecutionScope(entry) && sameExecution(previous, entry);
 }
 
-export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode }: { entries: ConversationEntry[]; nodes: NodeIdentityRecord[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void }) {
+export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode, onCopy }: { entries: ConversationEntry[]; nodes: NodeIdentityRecord[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void; onCopy?: (id: string, text: string, trigger: HTMLButtonElement) => void }) {
   const ordered = orderedConversation(entries.filter(entry => entry.direction !== 'event' || !['executionProvenance', 'sessionConfiguration'].includes((entry.rawItem as any)?.type ?? (entry.content as any)?.type)));
   const navigation = useContext(ReferenceNavigation);
   const feed = useRef<HTMLDivElement>(null);
@@ -197,7 +197,12 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
         <div className="feed-meta"><strong>{label}{entry.status === 'steered' && ' · 已引导当前轮'}</strong>
           {removedSource && <span>来源已移除</span>}
           {sourceIdentifier && <span className="node-source-id">{sourceIdentifier}</span>}
-          {projectTimeline ? handoff && <span>{entry.direction === 'input' ? '接收' : '发送'}</span> : time}
+          {projectTimeline ? handoff && <span>{entry.direction === 'input' ? '接收' : '发送'}</span>
+            : onCopy && entry.direction !== 'event' && entry.text.trim() ? <div className="chat-message-meta">
+              {time}
+              <button type="button" className="icon-button chat-copy-button" aria-label="复制消息" title="复制消息"
+                onClick={event => onCopy(entry.id, entry.text, event.currentTarget)}><Icon name="copy" size={14} /></button>
+            </div> : time}
         </div>
         <div className="chat-bubble">
           {collaborationSend ? null : thinking ? <details className="native-reasoning" open={active}><summary>{active ? '正在思考' : '思考'}</summary>{parts.map((text, index) => <ProjectMarkdown key={index} text={text} historical />)}</details>

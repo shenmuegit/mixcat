@@ -238,7 +238,13 @@ try {
   await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityDot}'), '::after').display === 'none'`));
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await rpc('Emulation.setFocusEmulationEnabled', { enabled: false });
-  await evaluate("window.dispatchEvent(new Event('blur'))");
+  await evaluate("Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }); window.dispatchEvent(new Event('blur'))");
+  await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityDot}'), '::after').animationName === 'none'`));
+  await evaluate("delete document.hasFocus; window.dispatchEvent(new Event('focus'))");
+  await keyboardMenu('.flow-wrap');
+  await click('[role=menuitem]', '项目会话历史');
+  await poll(() => evaluate("!!document.querySelector('dialog[open][aria-label=\"项目会话历史\"]') && !document.querySelector('.current-activity[data-pulse]')"));
+  await click('dialog[open][aria-label="项目会话历史"] button[aria-label="关闭弹窗"]');
   assert.deepEqual(await drawerControls(), ['暂停节点', '启用节点']);
   await context('.react-flow__node[data-id="plan"]');
   assert.equal(await evaluate("Array.from(document.querySelectorAll('.canvas-context-menu button')).some(button => button.textContent === '删除节点' && button.disabled && button.title.includes('未完成任务'))"), true);
@@ -339,6 +345,18 @@ try {
   assert.equal(newCalls.filter(call=>call.method==='thread/start').length,1);
   assert.equal(newCalls.filter(call=>call.method==='thread/resume').length,0);
   assert.equal(fresh.conversation.some(entry=>entry.text.includes('hold busy node')),false);
+  await fill('#task-instruction', 'hold busy node for activity display');
+  await click('.node-composer button', '发送');
+  await poll(() => evaluate("document.querySelector('.current-activity[data-status=running]')?.textContent.includes('运行中')"));
+  await click('.node-controls button', '暂停节点');
+  await poll(() => evaluate("document.querySelector('.current-activity[data-status=paused]')?.textContent.trim() === '已暂停'"));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.current-activity .node-status-dot'), '::after').animationName"), 'none');
+  await screenshot('node-activity-paused.png');
+  await click('.node-controls button', '启用节点');
+  await poll(() => evaluate("!!document.querySelector('.current-activity[data-status=running]')"));
+  await click('.project-controls button', '停止本轮');
+  await poll(async () => (await state()).tasks.some(task => task.instruction === 'hold busy node for activity display' && task.status === 'cancelled'));
+  await poll(() => evaluate("!document.querySelector('.current-activity')"));
   writeFileSync(safe(join(evidence,'task-3-electron-result.json')),JSON.stringify({passed:true,fixture,project,geometry,nodes:restored.nodes.length,checks:['canvas right click create with real model/instructions','node right click creates associated edge','condition edit/delete mouse hit targets','canvas/node Shift+F10 menu and focus','keyboard associated placement matches mouse','running node mouse drag preserves revision/thread','busy config save disabled','renderer reload preserves layout','full restart preserves layout and edge deletion','running workflow opens and cancels reset without changing tasks','reset cancellation preserves history and draft','confirmed reset clears history/thread bindings/draft and retains graph','project history stays empty','reset survives full restart','next message starts fresh native thread'],nativeModels:false},null,2));
   console.log('PASS isolated workflow Electron interaction/reload/restart');
 } catch(error) {
