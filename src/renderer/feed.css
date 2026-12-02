@@ -1,6 +1,6 @@
 .feed-workspace{container-type:inline-size;overflow:hidden;overflow-anchor:none;min-width:0;min-height:0;height:100%}
 .feed-workspace [hidden]{display:none!important}
-.feed-workspace .page-heading{flex:none;flex-wrap:wrap;gap:16px}
+.feed-workspace .page-heading{flex:none}
 .feed-home,.feed-new,.feed-loading{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .feed-workspace>.inline-error{flex:none;max-height:20%;overflow:auto;overscroll-behavior:contain}
 .feed-workspace h2{line-height:1.5}
@@ -31,7 +31,6 @@
 .feed-new{max-width:780px;padding:5px}
 .feed-new h2{margin:24px 0}
 .feed-workspace textarea{min-width:0;max-width:100%}
-.feed-detail-page{padding:20px 28px}
 .feed-detail-page>.page-heading{display:none}
 .feed-collection{display:flex;flex:1;min-height:0;flex-direction:column;overflow-wrap:anywhere}
 .feed-collection>header{display:flex;align-items:baseline;flex-wrap:wrap;gap:12px 20px;flex:none;max-height:25%;overflow:auto;overscroll-behavior:contain;padding-bottom:16px;border-bottom:1px solid var(--theme-line,#eeeeeb)}
@@ -167,10 +166,10 @@
 .feed-workspace .native-request{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .feed-workspace button{white-space:normal}
 @container(max-width:850px){.feed-collection-list .project-grid{grid-template-columns:minmax(0,1fr)}.feed-plan{flex-basis:100%;margin-left:0}.feed-transcript,.feed-message-form{width:calc(100% - 16px)}}
-@media(max-width:650px){.feed-workspace{padding:20px}.feed-workspace .project-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:650px){.feed-workspace .project-grid{grid-template-columns:minmax(0,1fr)}}
 .app-shell:has(.app-content>div:not([hidden])>.feed-workspace){min-width:0}
 body:has(.app-content>div:not([hidden])>.feed-workspace){min-width:0}
-@media(max-height:760px){.feed-workspace{padding-top:12px;padding-bottom:12px}.feed-workspace .page-heading{margin-bottom:12px}.feed-collection>header{padding-bottom:8px}.feed-message-form textarea{height:60px;max-height:88px}.feed-message-form{padding-top:12px;margin-top:8px}}
+@media(max-height:760px){.feed-workspace .page-heading{margin-bottom:12px}.feed-collection>header{padding-bottom:8px}.feed-message-form textarea{height:60px;max-height:88px}.feed-message-form{padding-top:12px;margin-top:8px}}
 .feed-composer-footer>.feed-composer-controls{display:flex;align-items:center;gap:12px;flex:none;overflow:visible;max-height:none;margin-left:auto}
 .feed-model-picker{position:relative;min-width:0;font-size:13px}
 .feed-model-trigger{display:flex;align-items:center;gap:5px;cursor:pointer;padding:7px 9px;border:0;border-radius:18px;max-width:300px;background:transparent;color:var(--theme-text,#333);font-size:13px}

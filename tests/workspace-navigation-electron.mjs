@@ -7,6 +7,90 @@ import { openFeedFixture, createCollection, openCollection, reloadFeed } from '.
 
 const drawerToggle = 'button[aria-controls=workspace-sidebar-content]';
 
+test('076 desktop pages keep their gutters and actions at the supported window sizes', async t => {
+  const f = await openFeedFixture(t);
+  await f.rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const sizes = [
+    { width: 1460, height: 960, scale: 1, sidebar: 220 },
+    { width: 1280, height: 800, scale: 1, sidebar: 220 },
+    { width: 1150, height: 800, scale: 1, sidebar: 180 },
+    { width: 1100, height: 720, scale: 1, sidebar: 32 },
+    { width: 880, height: 576, scale: 1.25, sidebar: 32 },
+  ];
+  const pages = [
+    { label: '项目', gutter: '.project-home', action: '.project-home > .page-heading button' },
+    { label: '笔记', gutter: '.notes-toolbar', action: '.notes-empty button' },
+    { label: '信息流', gutter: '.feed-workspace', action: '.feed-workspace .page-heading button' },
+    { label: '设置', gutter: '.settings-page', action: '.settings-navigation button[aria-current=page]' },
+    { label: '知识库', gutter: '.pending-page', action: null },
+  ];
+  for (const { width, height, scale, sidebar } of sizes) {
+    const compact = sidebar === 32;
+    const reduced = scale > 1;
+    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }] });
+    await f.poll(() => f.evaluate(`innerWidth === ${width} && innerHeight === ${height} && devicePixelRatio === ${scale}`));
+    for (const { label, gutter, action } of pages) {
+      await f.click(`.icon-rail button[aria-label="${label}"]`);
+      await f.poll(() => f.evaluate(`(() => {
+        const page = document.querySelector('${gutter}');
+        if (!page?.getClientRects().length) return false;
+        const action = ${JSON.stringify(action)};
+        if (!action) return true;
+        const control = document.querySelector(action);
+        if (!control || control.disabled) return false;
+        const rect = control.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.left >= 0 && rect.right <= innerWidth
+          && control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+      })()`)).catch(cause => { throw new Error(`Expected the ${label} page and its primary action at ${width}×${height}, ${scale}×`, { cause }); });
+      const styles = await f.evaluate(`(() => {
+        const gutter = getComputedStyle(document.querySelector('${gutter}'));
+        return { start: gutter.paddingInlineStart, end: gutter.paddingInlineEnd,
+          title: document.querySelector('.window-titlebar').getBoundingClientRect().height,
+          overflow: Math.max(document.body.scrollWidth, document.documentElement.scrollWidth) - innerWidth };
+      })()`);
+      assert.deepEqual(styles, { start: '24px', end: '24px', title: 32, overflow: 0 }, `${label} at ${width}×${height}, ${scale}×`);
+      if (label === '笔记') {
+        const inset = await f.evaluate(`(() => {
+          const map = document.querySelector('.notes-map-pane').getBoundingClientRect();
+          const controls = document.querySelector('.notes-map-actions').getBoundingClientRect();
+          return [controls.left - map.left, map.right - controls.right];
+        })()`);
+        assert.deepEqual(inset, [24, 24]);
+      } else {
+        assert.equal(await f.evaluate(`getComputedStyle(document.querySelector('${gutter}')).paddingBlockStart`), '24px');
+      }
+      if (label === '设置') {
+        assert(await f.evaluate(`!document.querySelector('${drawerToggle}')`));
+        continue;
+      }
+      await f.poll(() => f.evaluate(`document.querySelector('.workspace-sidebar').getBoundingClientRect().width === ${sidebar}`));
+      if (label !== '项目' || !compact) continue;
+      const mainBounds = () => f.evaluate(`(() => {
+        const { x, width } = document.querySelector('.project-home').getBoundingClientRect();
+        return [x, width];
+      })()`);
+      const before = await mainBounds();
+      await f.click(drawerToggle);
+      await f.poll(() => f.evaluate(`document.querySelector('${drawerToggle}').getAttribute('aria-expanded') === 'true'`));
+      assert.deepEqual(await mainBounds(), before);
+      const durations = await f.evaluate(`['.workspace-sidebar', '.workspace-sidebar-backdrop'].map(selector =>
+        getComputedStyle(document.querySelector(selector)).animationDuration)`);
+      assert.deepEqual(durations, reduced ? ['0s', '0s'] : ['0.18s', '0.18s'], `${width}×${height}, ${scale}×`);
+      if (reduced) {
+        await f.screenshot('076-project-drawer-125.png');
+        await f.click('.workspace-sidebar-backdrop');
+      } else await f.pressKey('Escape', 'Escape', 27);
+      await f.poll(() => f.evaluate(`document.activeElement === document.querySelector('${drawerToggle}')
+        && document.activeElement.getAttribute('aria-expanded') === 'false'`));
+    }
+    if (reduced) {
+      await f.click('.icon-rail [aria-label=信息流]');
+      await f.screenshot('076-feed-125.png');
+    }
+  }
+});
+
 test('document save feedback follows its own file and retries through the editor', async t => {
   let onNativeRequest;
   const responses = [];

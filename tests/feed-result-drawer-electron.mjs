@@ -88,9 +88,13 @@ test('right results drawer reads current-feed Markdown, retains selection and ac
   await f.poll(()=>f.evaluate('document.querySelector(".feed-result-drawer-content h2")?.textContent==="成果 59"'));
   assert.equal(await f.evaluate('!!window.drawerInjected||!!document.querySelector(".feed-result-drawer a[href^=javascript]")'),false);
   assert(await f.evaluate('document.querySelector(".feed-result-drawer strong").textContent==="完整 Markdown"'));
-  for(const[width,height]of[[1460,850],[1100,720],[850,720]]){
-    await f.rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+  for(const[width,height,scale=1]of[[1460,850],[1100,720],[850,720],[880,576,1.25]]){
+    await f.rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:scale,mobile:false});
     await f.poll(()=>f.evaluate(`document.querySelector(".feed-result-drawer").matches(":modal") === ${width<=1100}`));
+    if (scale > 1) {
+      const padding = await f.evaluate(`getComputedStyle(document.querySelector('.feed-detail-page')).padding`);
+      assert.equal(padding, '24px', 'the short 125% conversation uses the shell gutter');
+    }
     const layout=await f.evaluate(`(()=>{const d=document.querySelector('.feed-result-drawer'),r=d.getBoundingClientRect(),c=document.querySelector('[aria-label="关闭执行结果"]'),b=c.getBoundingClientRect(),m=document.querySelector('.feed-result-drawer-content'),h=document.querySelector('.feed-conversation-history');return{horizontal:document.documentElement.scrollWidth>innerWidth,drawerVisible:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,closeVisible:b.top>=0&&b.bottom<=innerHeight&&c.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)),markdownScrollable:m.scrollHeight>m.clientHeight,chatDisplay:getComputedStyle(document.querySelector('.feed-conversation')).display,chatTop:h.scrollTop,contentPoint:{x:r.left+r.width/2,y:m.getBoundingClientRect().top+30}}})()`);
     assert(!layout.horizontal);assert(layout.drawerVisible);assert(layout.closeVisible);assert(layout.markdownScrollable);
     assert.notEqual(layout.chatDisplay,'none','the narrow drawer overlays the conversation');

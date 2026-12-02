@@ -1,3 +1,5 @@
+.app-shell { --workspace-page-gutter: 24px; }
+
 .app-shell.app-shell-with-sidebar {
   --sidebar-expanded-width: 220px;
   grid-template-columns: var(--rail-width, 44px) var(--sidebar-track, var(--sidebar-expanded-width)) minmax(0, 1fr);
@@ -68,9 +70,6 @@ body:has(.app-shell-compact) { min-width: 0; }
 .app-shell-compact:not(.workspace-sidebar-collapsed) > .workspace-sidebar {
   width: var(--sidebar-expanded-width);
   box-shadow: 8px 0 24px #0003;
-}
-
-.app-shell-compact:not(.workspace-sidebar-collapsed) > .workspace-sidebar > nav {
   animation: workspace-drawer-enter 180ms ease-out;
 }
 
@@ -93,7 +92,7 @@ body:has(.app-shell-compact) { min-width: 0; }
   .app-shell.app-shell-with-sidebar,
   .icon-button.workspace-sidebar-toggle,
   .workspace-sidebar-collapsed > .workspace-sidebar > nav { transition: none; }
-  .app-shell-compact:not(.workspace-sidebar-collapsed) > .workspace-sidebar > nav,
+  .app-shell-compact:not(.workspace-sidebar-collapsed) > .workspace-sidebar,
   .workspace-sidebar-backdrop { animation: none; }
 }
 
