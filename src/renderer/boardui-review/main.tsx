@@ -4,6 +4,7 @@ import { Icon } from '../Icon';
 import '../theme.css';
 import '../ImageAttachmentPreview.css';
 import './review.css';
+import '../AccountAccessCard.css';
 import { reviewEntryAtHash, reviewHref, searchReviewCatalog, type ReviewEntry } from './catalog';
 import { usageCases } from './cases/UsageCases';
 import { settingsCases } from './cases/SettingsCases';
@@ -19,13 +20,18 @@ import { activityCalendarCase } from './cases/ActivityCalendarCase';
 import { metricCardCases } from './cases/MetricCardCases';
 import { metricTrendCases } from './cases/MetricTrendCases';
 import { metricMatrixCases } from './cases/MetricMatrixCases';
+import { radarQuotaCases } from './cases/RadarQuotaCases';
+import { accountAccessCase } from './cases/AccountAccessCase';
+import { flowMetricCases } from './cases/FlowMetricCases';
+import { activityMetricCases } from './cases/ActivityMetricCases';
 import type { ReviewTheme } from './types';
 
 declare const REVIEW_ENTRIES: readonly ReviewEntry[];
 
 const cases = new Map([...usageCases, ...settingsCases, ...conversationCases, ...workNoticeCases,
   ...dateCases, ...numberTimeCases, meetingSchedulerCase, activityCalendarCase,
-  ...metricCardCases, ...metricTrendCases, ...metricMatrixCases,
+  ...metricCardCases, ...metricTrendCases, ...metricMatrixCases, ...radarQuotaCases, ...flowMetricCases, ...activityMetricCases,
+  accountAccessCase,
   runtimeReplayCase, attachmentGalleryCase, dataGridCase]
   .filter(sample => REVIEW_ENTRIES.some(entry => entry.id === sample.entryId && entry.slug === sample.caseId))
   .map(sample => [sample.entryId, sample]));

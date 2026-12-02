@@ -4,6 +4,16 @@ export function allowedLoginUrl(value: unknown): value is string {
   catch { return false; }
 }
 
+export async function openAccountLoginUrl(url: string, open: (url: string) => Promise<void>, discardUnopened: () => Promise<unknown>) {
+  const allowed = allowedLoginUrl(url);
+  if (allowed) {
+    try { await open(url); return; }
+    catch { /* The browser did not accept the authorization page. */ }
+  }
+  await discardUnopened();
+  throw new Error(allowed ? '无法打开 Codex 授权页面，请重试。' : 'Codex 返回了不受支持的登录地址。');
+}
+
 export function panelUrl(value: unknown): string {
   if (typeof value !== 'string' || value.length > 16384) throw new Error('网页地址不正确。');
   const url = new URL(value);

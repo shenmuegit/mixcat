@@ -7,7 +7,7 @@ import { ensureProjectDirectory, insideProject, projectDirectory } from '../core
 import { CanvasStore } from '../core/canvases.js';
 import type { CanvasCommand } from '../shared/canvases.js';
 import { safeDownloadName } from './panel-files.js';
-import { allowedLoginUrl } from './policy.js';
+import { openAccountLoginUrl } from './policy.js';
 import type { AppReply, AppSnapshot, CommandEnvelope, CommandReceipt } from '../shared/types.js';
 import { COMMAND_JSON_LIMIT } from '../shared/commands.js';
 import type { PanelCommand } from '../shared/panels.js';
@@ -167,7 +167,12 @@ app.whenReady().then(async () => {
       result = receipt.result;
     }
     observe(result.snapshot, creationToken);
-    if (result.authUrl) { if (!allowedLoginUrl(result.authUrl)) throw new Error('Codex 返回了不受支持的登录地址。'); await shell.openExternal(result.authUrl); }
+    if (result.authUrl) {
+      const requestId = result.snapshot.account?.login?.requestId;
+      await openAccountLoginUrl(result.authUrl, url => shell.openExternal(url), async () => {
+        if (requestId) await request({ unopenedLoginId: requestId }, 4000);
+      });
+    }
     return { snapshot: result.snapshot, projectCreated: result.projectCreated, templateSetup: result.templateSetup, catalog: result.catalog, historyPending: result.historyPending, projectItems: result.projectItems, projectItem: result.projectItem, itemReceipt: result.itemReceipt, notes: result.notes, noteId: result.noteId, feed: result.feed };
     } finally { if (navigating) providerNavigations--; }
   });

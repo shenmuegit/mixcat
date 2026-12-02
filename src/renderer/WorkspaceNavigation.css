@@ -249,7 +249,6 @@ body:has(.app-shell-settings) { min-width: 0; }
 .settings-layout > .appearance-settings[hidden] { display: none; }
 .settings-layout h2,
 .modal:has(> .provider-connection-form) .modal-heading h2 { margin: 0; font-size: 18px; line-height: 24px; }
-.settings-layout .settings-actions { margin: 16px 0 0; }
 .settings-navigation {
   display: flex;
   flex-direction: column;
