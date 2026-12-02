@@ -155,7 +155,6 @@
   scrollbar-width: none;
   pointer-events: none;
 }
-.session-conversation:has(.session-jump-latest) .message-copy-notices { --copy-notice-bottom: 48px; }
 .message-copy-notice-row {
   display: grid;
   grid-template-rows: 1fr;
@@ -220,15 +219,17 @@
 .session-pane .chat-event .native-tool { margin-block: 0; }
 .session-pane .chat-event .native-tool > summary { min-height: 24px; margin: 0; line-height: 24px; overflow-wrap: anywhere; }
 
+.session-jump-slot {
+  flex: none;
+  margin-inline-start: auto;
+}
+.session-jump-slot:empty { display: none; }
 .session-jump-latest {
-  position: absolute;
-  z-index: 1;
-  inset: auto 16px 8px auto;
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: 24px;
+  padding: 0 8px;
   border: 1px solid var(--theme-line);
   border-radius: 8px;
   background: var(--theme-surface);
@@ -254,7 +255,7 @@
 .session-pane .activity-copy { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .session-pane .node-composer { flex: none; padding: 8px 12px 12px; border-color: var(--theme-line); }
-.session-pane .node-composer .composer-header { gap: 8px; margin-block-end: 6px; line-height: 18px; }
+.session-pane .node-composer .composer-header { min-height: 24px; gap: 8px; margin-block-end: 6px; line-height: 18px; }
 .session-pane .node-composer .composer-header label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-pane .node-composer .composer-header > span { flex: none; }
 .session-pane .node-composer .composer-work-context { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-block-end: 6px; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
@@ -440,6 +441,8 @@ dialog.modal:has(> .review-inbox)[open] {
 dialog.modal:has(> .review-inbox) .modal-heading { flex: none; margin-bottom: 12px; }
 dialog.modal:has(> .review-inbox) .modal-heading h2 { font-size: 18px; line-height: 24px; }
 dialog.modal:has(> .review-inbox) .modal-heading .icon-button { width: 24px; height: 24px; }
+.review-inbox-title { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.review-inbox-title .review-inbox-count { flex: none; }
 
 .review-inbox { display: flex; flex-direction: column; min-height: 0; }
 
@@ -474,7 +477,7 @@ dialog.modal:has(> .review-inbox) .modal-heading .icon-button { width: 24px; hei
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 26px;
+  min-height: 32px;
   padding: 2px 4px;
   border: 0;
   border-radius: 6px;
@@ -488,7 +491,8 @@ dialog.modal:has(> .review-inbox) .modal-heading .icon-button { width: 24px; hei
 .review-inbox .review-inbox-filters > button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 
 .review-inbox-count {
-  min-width: 18px;
+  inline-size: 30px;
+  flex: none;
   border-radius: 4px;
   padding: 1px 4px;
   background: var(--theme-subtle);
@@ -511,13 +515,34 @@ dialog.modal:has(> .review-inbox) .modal-heading .icon-button { width: 24px; hei
   border-radius: 8px;
   background: var(--theme-surface);
 }
+.review-inbox-body :is(.review-inbox-question, .review-card[data-pending-question]) { padding: 16px; }
+.review-inbox-body :is(.review-inbox-question, .review-card)[data-arriving] { animation: review-question-arrive 140ms ease-out; }
 
 .review-inbox-question > header,
 .review-source { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
-.review-inbox-question > header strong { color: var(--theme-accent); }
-.review-source time { overflow-wrap: anywhere; }
+.review-inbox-question > header { justify-content: space-between; }
+.review-inbox-question > header strong { font-size: 12px; color: var(--theme-accent); }
+.review-source time { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .review-inbox-question .native-request { margin: 8px 0 0; padding: 0; border: 0; background: transparent; }
+.review-inbox-question .native-request-heading { display: none; }
 .review-inbox .human-reviews { margin: 0; padding: 0; }
+
+.session-message-stack > .native-request[data-question],
+.session-message-stack .review-card[data-pending-question] {
+  padding: 16px;
+  border-color: var(--theme-line);
+  background: var(--theme-surface);
+  animation: review-question-arrive 140ms ease-out;
+}
+.session-message-stack > .native-request[data-question] .native-request-heading { color: var(--theme-accent); }
+.session-pane .native-question > legend { font-size: 14px; line-height: 22px; }
+.session-pane .question-options .question-option { position: relative; padding-inline-end: 34px; }
+.session-pane .question-option > svg { position: absolute; inset-inline-end: 10px; inset-block-start: 12px; color: var(--theme-accent); }
+.session-pane .native-request .approval-actions { flex-wrap: wrap; }
+.native-request .question-response-status { margin-inline-end: auto; color: var(--theme-accent); }
+.review-card .review-action-status { color: var(--theme-accent); }
+.native-request .question-response-error { margin: 0; }
+@keyframes review-question-arrive { from { opacity: 0; } }
 
 dialog.project-history-modal[open] {
   display: flex;
@@ -611,6 +636,8 @@ dialog.project-history-modal[open] {
   .session-pane .detail-tabs::after, .review-inbox-filters::before { transition: none; }
   .session-node-title .node-status-dot::before, .session-node-title .node-status-dot::after { transition: none; }
   .session-pane .current-activity, dialog.modal:has(> .review-inbox)[open] { animation: none; }
+  .session-message-stack > .native-request[data-question], .session-message-stack .review-card[data-pending-question] { animation: none; }
+  .review-inbox-body :is(.review-inbox-question, .review-card)[data-arriving] { animation: none; }
   .session-attachment:is([data-arriving], [data-departing]) { animation: none; }
   .session-pane .attachment-list .session-attachment[data-file] .icon-button { transition: none; }
   dialog.project-history-modal[open], .project-timeline .chat-entry.is-located { animation: none; }

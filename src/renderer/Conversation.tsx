@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ConversationEntry, MessageSummary, TaskView } from '../shared/types';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
@@ -67,7 +68,7 @@ function continuesExecution(previous: ConversationEntry | undefined, entry: Conv
   return previous?.direction === 'event' && hasExecutionScope(entry) && sameExecution(previous, entry);
 }
 
-export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode, onCopy }: { entries: ConversationEntry[]; nodes: NodeIdentityRecord[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void; onCopy?: (id: string, text: string, trigger: HTMLButtonElement) => void }) {
+export function ConversationFeed({ entries, nodes, tasks = [], messages = [], projectRoot, selectedNodeId, locatedEntryId, locationRequest, latestRequest, jumpTarget, projectTimeline = false, animateLive = false, onOpen, onRetry, onLocateMessage, onReturnToNode, onCopy }: { entries: ConversationEntry[]; nodes: NodeIdentityRecord[]; tasks?: TaskView[]; messages?: MessageSummary[]; projectRoot?: string; selectedNodeId?: string; locatedEntryId?: string; locationRequest?: object; latestRequest?: object; jumpTarget?: HTMLDivElement | null; projectTimeline?: boolean; animateLive?: boolean; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onRetry?: (task: TaskView) => void; onLocateMessage?: (messageId: string) => void; onReturnToNode?: (nodeId: string) => void; onCopy?: (id: string, text: string, trigger: HTMLButtonElement) => void }) {
   const ordered = orderedConversation(entries.filter(entry => entry.direction !== 'event' || !['executionProvenance', 'sessionConfiguration'].includes((entry.rawItem as any)?.type ?? (entry.content as any)?.type)));
   const navigation = useContext(ReferenceNavigation);
   const feed = useRef<HTMLDivElement>(null);
@@ -265,7 +266,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
         {onRetry && <button className="text-button" onClick={() => onRetry(task)}>核对后重试</button>}
       </div>
     ))}
-  </div>{!projectTimeline && awayFromLatest && <button type="button" className="session-jump-latest" aria-label="回到最新" onClick={() => {
+  </div>{!projectTimeline && awayFromLatest && jumpTarget && createPortal(<button type="button" className="session-jump-latest" aria-label="回到最新" onClick={() => {
     const viewport = feed.current?.closest<HTMLElement>('.session-scroll');
     if (!viewport) return;
     pausedAtLocation.current = false;
@@ -273,5 +274,5 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     setAwayFromLatest(false);
     viewport.scrollTop = viewport.scrollHeight;
     viewport.focus({ preventScroll: true });
-  }}><Icon name="chevron" size={14} />回到最新</button>}</>;
+  }}><Icon name="chevron" size={14} />回到最新</button>, jumpTarget)}</>;
 }

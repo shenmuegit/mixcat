@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
+import { NATIVE_REQUEST_UNAVAILABLE } from '../src/shared/native-requests.ts';
 import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
 
@@ -18,11 +19,24 @@ initial.conversation = ['design', 'product'].map((nodeId, seq) => ({
   id: 'message-' + nodeId, seq, nodeId, taskId: null, threadId: null, turnId: null, itemId: null,
   direction: 'input', source: { kind: 'system' }, text: '请继续处理交付。', content: null, createdAt: question.createdAt,
 }));
-const commands=[],dirty=[];let nativeAttempts=0,answerAttempts=0;
+const commands=[],dirty=[];let nativeAttempts=0,answerAttempts=0,releaseNative,unavailable;
 window.mixcat={inspect:async id=>({id,status:'failed',error:'Fixture answer save failed'}),panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},chooseAttachments:async()=>[]};
 function Fixture(){const[snapshot,setSnapshot]=useState(initial),[error,setError]=useState(null);window.fixture={inspect:()=>({snapshot,commands,dirty}),free:(opinion=false)=>setSnapshot(s=>({...s,humanReviews:[...s.humanReviews,{...question,kind:opinion?'review':'question',id:opinion?'opinion-review':'free-question',checkpointId:opinion?'opinion-review':'free-question',title:opinion?'核对交付意见':question.title,content:'请补充需要的功能。'}]})),multi:(mixed=false)=>setSnapshot(s=>({...s,requests:[...s.requests,{key:'multi-native',id:4,projectId:'p',nodeId:'design',method:'item/tool/requestUserInput',params:{questions:[{id:'format',question:'交付形式？',options:[{label:'桌面'},{label:'网页'}]},{id:'theme',question:'配色？',options:mixed?null:[{label:'浅色'},{label:'深色'}]}]}}]})),history:()=>setSnapshot(s=>({...s,humanReviews:[...s.humanReviews,...Array.from({length:8},(_,i)=>({...question,id:'history-'+i,checkpointId:'history-'+i,status:'approved',content:'已回答的历史问题。'.repeat(30),decision:{comment:'保留历史回答',createdAt:''}}))]})),ask:()=>setSnapshot(s=>({...s,requests:[...s.requests,{key:'new-native',id:3,projectId:'p',nodeId:'design',method:'item/tool/requestUserInput',params:{questions:[{id:'latest',question:'新提问：是否继续？',options:[{label:'继续',description:'继续处理本任务'},{label:'补充要求',description:'先说明具体要求'}]}]}}]}))};
-async function execute(command,id){commands.push({command,id});setError(null);
-if(command.type==='respond_native'){if(++nativeAttempts===1){setError('Fixture native response failed');return null;}setSnapshot(s=>({...s,requests:s.requests.filter(r=>r.key!==command.requestKey)}));}
+window.fixture.releaseNative=()=>releaseNative?.();
+window.fixture.expire=key=>setSnapshot(s=>({...s,requests:s.requests.filter(request=>request.key!==key)}));
+window.fixture.unavailable=key=>{unavailable=key;};
+window.fixture.inbox=(extra=0)=>setSnapshot(s=>({...s,
+ humanReviews:[...s.humanReviews.filter(r=>!r.id.startsWith('inbox-')),
+  ...['question','review','resolved'].map(kind=>({...question,id:'inbox-'+kind,checkpointId:'inbox-'+kind,nodeId:'product',kind:kind==='question'?'question':'review',title:kind==='resolved'?'已处理的旧记录':kind==='review'?'核对发布材料':'确认项目用语',content:'请核对并回答。',status:kind==='resolved'?'approved':'pending'}))],
+ requests:[...s.requests.filter(r=>!r.key.startsWith('inbox-')),
+  {key:'inbox-approval',id:19,projectId:'p',nodeId:'product',method:'item/commandExecution/requestApproval',params:{command:'fixture'}},
+  ...Array.from({length:2+extra},(_,i)=>({key:'inbox-'+i,id:i+20,projectId:'p',nodeId:'product',method:'item/tool/requestUserInput',params:{questions:[{id:'format',question:i===0?'优先验收哪种交付？':'下一次同步用什么方式？',options:i===0?[{label:'桌面程序'},{label:'浏览器网页'}]:[{label:'文字说明'},{label:'现场演示'}]}]}}))]}));
+async function execute(command,id,options){commands.push({command,id});setError(null);
+ if(command.type==='respond_native'){
+   if(command.requestKey===unavailable)throw Error(${JSON.stringify(NATIVE_REQUEST_UNAVAILABLE)});
+   if(++nativeAttempts===1){await new Promise(done=>{releaseNative=done});if(options?.handleFailure==='caller')throw Error('Fixture native response failed');setError('Fixture native response failed');return null;}
+   setSnapshot(s=>({...s,requests:s.requests.filter(r=>r.key!==command.requestKey)}));
+ }
 if(command.type==='decide_review'){if(++answerAttempts===1){setError('Fixture answer save failed');return null;}setSnapshot(s=>({...s,humanReviews:s.humanReviews.map(r=>r.id===command.reviewId?{...r,status:'approved',decision:{commandId:id,reviewId:r.id,version:r.version,bundleHash:r.bundleHash,decision:'approved',comment:command.comment,createdAt:new Date().toISOString(),continuationTaskId:'continue'}}:r)}));}
 return{snapshot:{projects:[],selected:snapshot,runtime:null}};}
 return <Workbench snapshot={snapshot} runtime={null} execute={execute} busy={false} error={error} onError={setError} onDirty={value=>dirty.push(value)}/>;}
@@ -98,10 +112,17 @@ try {
   await rpc('Emulation.clearDeviceMetricsOverride');
   const beforeNative = await productBounds();
   await click('dialog .native-request .question-option', '.exe');
-  await poll(() => evaluate("document.querySelector('dialog [role=alert]')?.textContent.includes('Fixture native response failed')"));
+  await poll(() => evaluate("document.querySelector('dialog .native-request [role=status]')?.textContent.includes('正在提交回答')"));
+  assert(await evaluate("document.querySelector('dialog .native-question').disabled"));
+  assert.match(await evaluate("document.querySelector('dialog').getAttribute('aria-label')"), /待人工核对 1$/);
+  await screenshot('native-answer-submitting.png');
+  await evaluate('window.fixture.releaseNative()');
+  await poll(() => evaluate("document.querySelector('dialog .native-request [role=alert]')?.textContent.includes('Fixture native response failed')"));
   assert.deepEqual(await markedNodes(), ['design', 'product']);
   assert.equal((await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='respond_native').length, 1);
-  await click('dialog .native-request .question-option', '.exe');
+  await poll(() => evaluate("document.activeElement?.matches('dialog .question-option') && document.activeElement.textContent.includes('.exe')"));
+  await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await poll(() => evaluate("!document.querySelector('dialog .native-request')"));
   const native = (await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='respond_native');
   assert.equal(native.length, 2);
@@ -125,8 +146,11 @@ try {
   await poll(() => evaluate("document.querySelector('dialog .review-failure')?.textContent.includes('Fixture answer save failed')"));
   assert.equal((await evaluate('window.fixture.inspect()')).commands.filter(c=>c.command.type==='decide_review').length, 1);
   assert(!await evaluate("!!document.querySelector('dialog textarea')"));
-  await click('dialog .review-card .question-option', 'B. 界面设计稿');
-  await poll(() => evaluate("document.querySelector('dialog').textContent.includes('已回答')"));
+  await poll(() => evaluate("document.activeElement?.matches('dialog .review-card .question-option') && document.activeElement.textContent.includes('B. 界面设计稿')"));
+  await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+  await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await poll(() => evaluate("document.querySelector('dialog .review-inbox-empty')?.textContent.includes('没有待处理')"));
+  assert(await evaluate("!document.querySelector('dialog [data-review-id=saved-question]')"));
   const state=await evaluate('window.fixture.inspect()');
   assert.equal(state.snapshot.humanReviews[0].decision.comment,'B. 界面设计稿');
   assert(state.commands.filter(c=>c.command.type==='decide_review').every(c=>c.id&&c.command.version===1&&c.command.bundleHash==='hash'&&c.command.comment==='B. 界面设计稿'));
@@ -214,5 +238,55 @@ try {
     const stack = message.closest('.session-message-stack');
     return stack.getBoundingClientRect().bottom - message.getBoundingClientRect().bottom === parseFloat(getComputedStyle(stack).paddingBlockEnd);
   })()`), 'A node with only a message has only its usual bottom padding');
+  await evaluate('window.fixture.inbox()');
+  await openReview('product');
+  await poll(() => evaluate("document.querySelector('dialog')?.getAttribute('aria-label').endsWith('待人工核对 4')"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('dialog .review-inbox-filters button')].map(e=>e.textContent)"), ['全部','待回答3','待核对1']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('dialog .review-inbox-question, dialog .review-card')].filter(e=>e.getClientRects().length).map(e=>e.querySelector('legend,h3').textContent)"),
+    ['优先验收哪种交付？','下一次同步用什么方式？','确认项目用语','核对发布材料']);
+  assert.doesNotMatch(await evaluate("document.querySelector('dialog').textContent"), /已处理的旧记录|Codex 请求批准/);
+  const countFromHeading = "document.querySelector('dialog h2 .review-inbox-count')";
+  assert.equal(await evaluate(countFromHeading+".textContent"), '4');
+  const widthFour = await evaluate(countFromHeading+".getBoundingClientRect().width");
+  await evaluate('window.fixture.inbox(100)');
+  await poll(() => evaluate(countFromHeading+"?.textContent === '99+'"));
+  assert.match(await evaluate("document.querySelector('dialog').getAttribute('aria-label')"), /待人工核对 104$/);
+  assert.equal(await evaluate(countFromHeading+".getBoundingClientRect().width"), widthFour);
+  await evaluate('window.fixture.inbox()');
+  await evaluate("document.documentElement.dataset.theme='dark'");
+  await poll(() => evaluate(countFromHeading+"?.textContent === '4'"));
+  await screenshot('review-inbox-pending.png');
+  await evaluate("window.fixture.unavailable('inbox-0')");
+  await click('dialog .review-inbox-question:first-child .question-option','桌面程序');
+  const lockedCard = 'dialog .review-inbox-question:first-child';
+  await poll(() => evaluate(`document.querySelector('${lockedCard} [role=alert]')?.textContent.includes('原生请求已经结束')`));
+  assert(await evaluate(`Array.from(document.querySelectorAll('${lockedCard} button')).every(button=>button.matches(':disabled'))`));
+  assert.equal(await evaluate(countFromHeading+".textContent"), '4');
+  await evaluate("window.fixture.expire('inbox-0')");
+  await poll(() => evaluate(countFromHeading+"?.textContent === '3'"));
+  assert.doesNotMatch(await evaluate("document.querySelector('dialog').textContent"), /优先验收哪种交付/);
+  await click('dialog .review-inbox-filters button', '待核对');
+  assert.equal(await evaluate("[...document.querySelectorAll('dialog .review-card')].filter(e=>e.getClientRects().length).length"),1);
+  await click('dialog button[aria-label="关闭弹窗"]');
+  await poll(() => evaluate("!!document.querySelector('.session-detail [data-review-id=inbox-resolved]')"));
+  assert(await evaluate("document.querySelector('.session-detail .native-request:not([data-question])')?.textContent.includes('Codex 请求批准')"));
+  const inlineQuestion = '.session-message-stack > .native-request[data-question]';
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${inlineQuestion}')).animationDuration`), '0.14s');
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+  await evaluate("document.querySelector('.drawer-resizer').focus()");
+  for (let i = 0; i < 5; i++) {
+    for (const type of ['keyDown','keyUp']) await rpc('Input.dispatchKeyEvent', { type, key:'ArrowRight', code:'ArrowRight', windowsVirtualKeyCode:39 });
+  }
+  await poll(() => evaluate("document.querySelector('#node-details-drawer')?.getBoundingClientRect().width === 320"));
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${inlineQuestion}')).animationName`), 'none');
+  await evaluate(`document.querySelector('${inlineQuestion}').scrollIntoView({block:'nearest'})`);
+  assert(await evaluate(`(() => {
+    const card = document.querySelector('${inlineQuestion}');
+    return card.clientWidth >= 270 && card.scrollWidth <= card.clientWidth + 1 &&
+      [...card.querySelectorAll('.question-option')].every(option => option.getBoundingClientRect().height >= 32);
+  })()`));
+  assert(await evaluate("document.querySelector('.session-detail .native-request:not([data-question]) .approval-actions').matches(':not([hidden])') && getComputedStyle(document.querySelector('.session-detail .native-request:not([data-question]) .approval-actions')).flexWrap === 'wrap'"));
+  await screenshot('review-question-narrow.png');
   console.log(JSON.stringify({fixture,directClick:'passed',keyboard:'passed',nativeSingleAndMultiple:'passed',freeAnswer:'passed',reviewOpinion:'passed',retryAndDrafts:'passed',themesAndLatest:'passed',messageToCardSpacing:'passed'}));
 } finally { await driver.close(); }

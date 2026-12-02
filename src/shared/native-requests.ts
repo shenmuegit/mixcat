@@ -1,5 +1,7 @@
 import type { NativeServerRequest } from './types.js';
 
+export const NATIVE_REQUEST_UNAVAILABLE = '原生请求已经结束或连接已断开，请刷新状态。';
+
 export type NativeRequestKind = 'approval' | 'question' | 'permissions' | 'elicitation-form' | 'elicitation-url' | 'host-time' | 'unsupported';
 export function classifyNativeRequest(request: NativeServerRequest): NativeRequestKind {
   switch (request.method) {

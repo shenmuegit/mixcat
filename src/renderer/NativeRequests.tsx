@@ -1,23 +1,49 @@
-import { useId, useState, type ChangeEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { NativeServerRequest } from '../shared/types';
 import { classifyNativeRequest, nativeApprovalDecisions } from '../shared/native-requests';
 import { Icon } from './Icon';
 
 export function QuestionOptions({ options, answer, onSelect }: { options: { label: string; description?: string }[]; answer?: string; onSelect: (answer: string) => void }) {
   if (!options.length) return null;
-  return <div className="question-options" role="group" aria-label="可选回答">{options.map(option => <button type="button" className="question-option" key={option.label} aria-pressed={answer === undefined ? undefined : answer === option.label} onClick={() => onSelect(option.label)}><span><strong>{option.label}</strong>{option.description && <span className="field-note">{option.description}</span>}</span></button>)}</div>;
+  return <div className="question-options" role="group" aria-label="可选回答">{options.map(option => <button type="button" className="question-option" key={option.label} aria-pressed={answer === undefined ? undefined : answer === option.label} onClick={() => onSelect(option.label)}><span><strong>{option.label}</strong>{option.description && <span className="field-note">{option.description}</span>}</span>
+    {answer === option.label && <Icon name="check" size={16} />}
+  </button>)}</div>;
 }
 
-export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl, answerDraft, onAnswerChange }: { request: NativeServerRequest & { key: string }; item?: unknown; onRespond: (result: unknown) => Promise<void>; onError: (error: string) => void; onOpenUrl?: (url: string) => void; answerDraft?: Record<string, string>; onAnswerChange?: (answers: Record<string, string>) => void }) {
+export type NativeQuestionFeedback = { state: 'sending' } | { state: 'failed' | 'unavailable'; message: string };
+
+export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl, answerDraft, onAnswerChange, questionFeedback }: { request: NativeServerRequest & { key: string }; item?: unknown; onRespond: (result: unknown) => Promise<void>; onError: (error: string) => void; onOpenUrl?: (url: string) => void; answerDraft?: Record<string, string>; onAnswerChange?: (answers: Record<string, string>) => void; questionFeedback?: NativeQuestionFeedback }) {
   const [localAnswers, setLocalAnswers] = useState<Record<string, string>>({});
   const answers = answerDraft ?? localAnswers;
   const setAnswers = onAnswerChange ?? setLocalAnswers;
   const optionsId = useId();
   const [raw, setRaw] = useState('{}');
   const [rawInvalid, setRawInvalid] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [localSending, setSending] = useState(false);
+  const sending = localSending || questionFeedback?.state === 'sending';
+  const responseLocked = sending || questionFeedback?.state === 'unavailable';
+  const requestCard = useRef<HTMLElement>(null);
+  const responseOrigin = useRef<HTMLElement | null>(null);
   const params = request.params ?? {};
-  async function respond(result: unknown) { setSending(true); try { await onRespond(result); } catch (error) { onError(error instanceof Error ? error.message : String(error)); } finally { setSending(false); } }
+  async function respond(result: unknown) {
+    if (responseLocked) return;
+    const active = document.activeElement;
+    if (isQuestion && active instanceof HTMLElement && requestCard.current?.contains(active)) responseOrigin.current = active;
+    setSending(true);
+    try { await onRespond(result); }
+    catch (error) { onError(error instanceof Error ? error.message : String(error)); }
+    finally { setSending(false); }
+  }
+  useLayoutEffect(() => {
+    if (sending || !responseOrigin.current) return;
+    const origin = responseOrigin.current;
+    responseOrigin.current = null;
+    if (!questionFeedback) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== requestCard.current?.closest('dialog')) return;
+    const target = questionFeedback.state === 'unavailable' ? requestCard.current?.querySelector<HTMLElement>('.question-response-error') : origin;
+    target?.focus({ preventScroll: true });
+  }, [sending, questionFeedback]);
   function submitAnswers(values: Record<string, string>) {
     if ((params.questions ?? []).every((question: any) => values[question.id]?.trim())) void respond({ answers: Object.fromEntries((params.questions ?? []).map((question: any) => [question.id, { answers: [values[question.id]] }])) });
   }
@@ -27,7 +53,7 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
   const isUrlElicitation = kind === 'elicitation-url';
   const decisions = nativeApprovalDecisions(request);
   const decisionLabel = (decision: unknown) => ['accept', 'approved'].includes(String(decision)) ? '批准这次操作' : ['acceptForSession', 'approved_for_session'].includes(String(decision)) ? '批准本会话' : decision === 'decline' || (decision && typeof decision === 'object' && 'denied' in decision) ? '拒绝' : ['cancel', 'abort'].includes(String(decision)) ? '取消' : '确认所列规则';
-  return <section className="native-request" aria-label="Codex 等待你的响应"><div className="native-request-heading"><Icon name="alert" size={18} /><strong>{isApproval || isPermissions ? 'Codex 请求批准' : isQuestion ? 'Codex 需要你的回答' : isElicitation ? '插件请求信息' : '原生请求'}</strong></div>
+  return <section ref={requestCard} className="native-request" data-question={isQuestion || undefined} aria-label="Codex 等待你的响应"><div className="native-request-heading"><Icon name="alert" size={18} /><strong>{isApproval || isPermissions ? 'Codex 请求批准' : isQuestion ? 'Codex 需要你的回答' : isElicitation ? '插件请求信息' : '原生请求'}</strong></div>
     {params.reason && <p>{params.reason}</p>}{params.command && <pre className="result-json">{typeof params.command === 'string' ? params.command : JSON.stringify(params.command, null, 2)}</pre>}
     {params.cwd && <p className="field-note">工作目录：{params.cwd}</p>}
     {request.method === 'item/fileChange/requestApproval' && <><p className="field-note">{params.grantRoot ? `请求写入目录：${params.grantRoot}` : '请求应用文件变更'}</p><pre className="result-json">{JSON.stringify(item ?? params, null, 2)}</pre></>}
@@ -37,7 +63,7 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
           id: `${optionsId}-${question.id}`, required: true, value: answers[question.id] ?? '',
           onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setAnswers({ ...answers, [question.id]: event.currentTarget.value })
         };
-        return <fieldset className="native-question" key={question.id} disabled={sending}><legend>{question.question}</legend>
+        return <fieldset className="native-question" key={question.id} disabled={responseLocked}><legend>{question.question}</legend>
           {question.options?.length ? <QuestionOptions options={question.options} answer={field.value} onSelect={answer => {
             const next = { ...answers, [question.id]: answer }; setAnswers(next); submitAnswers(next);
           }} /> : <label htmlFor={field.id}>你的回答{question.isSecret
@@ -46,9 +72,11 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
         </fieldset>;
       })}
       <div className="approval-actions">
-        {(params.questions ?? []).some((question: any) => !question.options?.length) && <button type="submit" className="button primary" disabled={sending || (params.questions ?? []).some((question: any) => !answers[question.id]?.trim())}>提交回答</button>}
-        <button type="button" className="button secondary" disabled={sending} onClick={() => void respond({ answers: {} })}>取消回答</button>
+        {questionFeedback?.state === 'sending' && <p className="question-response-status" role="status">正在提交回答…</p>}
+        {(params.questions ?? []).some((question: any) => !question.options?.length) && <button type="submit" className="button primary" disabled={responseLocked || (params.questions ?? []).some((question: any) => !answers[question.id]?.trim())}>提交回答</button>}
+        <button type="button" className="button secondary" disabled={responseLocked} onClick={() => void respond({ answers: {} })}>取消回答</button>
       </div>
+      {questionFeedback && questionFeedback.state !== 'sending' && <p className="inline-error question-response-error" tabIndex={-1} role="alert">{questionFeedback.message}</p>}
     </form>}
     {isApproval && <div className="approval-actions">{decisions.map((decision, index) => <div key={index}>{typeof decision === 'object' && <pre className="result-json">{JSON.stringify(decision, null, 2)}</pre>}<button className={`button ${decision === 'decline' || decision === 'cancel' ? 'secondary' : 'primary'}`} disabled={sending} onClick={() => void respond({ decision })}>{decisionLabel(decision)}</button></div>)}</div>}
     {isPermissions && <><pre className="result-json">{JSON.stringify(params.permissions, null, 2)}</pre><div className="approval-actions"><button className="button secondary" disabled={sending} onClick={() => void respond({ permissions: {}, scope: 'turn' })}>拒绝</button><button className="button primary" disabled={sending} onClick={() => void respond({ permissions: params.permissions, scope: 'turn' })}>批准本轮所列权限</button></div></>}

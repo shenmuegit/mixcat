@@ -85,6 +85,15 @@ async function releasePanel() {
 }
 const card = '[data-review-id="review-1"]';
 async function key(key, code, value) { await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: value, ...(key === 'Enter' ? { text: '\r' } : {}) }); await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: value }); }
+async function activateReviewAction(selector, label) {
+  await poll(() => evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find(element => element.textContent.trim().startsWith(${JSON.stringify(label)}) && !element.disabled && element.getClientRects().length);
+    button?.focus();
+    return button && document.activeElement === button;
+  })()`));
+  await key('Enter', 'Enter', 13);
+}
 try {
   await poll(() => evaluate("!!document.querySelector('.project-card')"));
   await evaluate('window.confirm=()=>true'); // This fixture explicitly accepts navigation away from its unsent composer draft.
@@ -94,7 +103,16 @@ try {
   await screenshot('node-review-marker.png');
   await click('.react-flow__node[data-id=product] .node-review-marker');
   assert.match(await evaluate("document.querySelector('dialog').textContent"), /需求方案/);
+  assert.equal(await evaluate("document.querySelector('dialog h2 .review-inbox-count').textContent"), '1');
+  await screenshot('pending-review-formal-renderer.png');
+  await click(`dialog ${card} button`, '打开附件：需求.md');
+  await poll(async () => (await inspect()).panels.some(e => e.visible && e.panel.path.endsWith('fixed.md')));
+  await poll(() => evaluate("!document.querySelector('dialog[open]')"));
+  assert.equal((await inspect()).selected.humanReviews[0].status, 'pending');
+  await click('.react-flow__node[data-id=product] .node-review-marker');
+  assert.equal(await evaluate("document.querySelector('dialog h2 .review-inbox-count').textContent"), '1');
   await click('dialog button[aria-label="关闭弹窗"]');
+  await click('#tab-conversation');
   await poll(() => evaluate(`!!document.querySelector('${card}')`));
   assert.equal(await evaluate('window.injected'), undefined);
   assert.equal(await evaluate(`document.querySelector('${card} .review-body').textContent`), review.content);
@@ -114,6 +132,11 @@ try {
   assert.match(await evaluate('document.activeElement.textContent'), /确认提出修改/);
   await key('Enter', 'Enter', 13);
   await poll(() => evaluate(`document.querySelector('${card}').textContent.includes('结果尚未确认')`));
+  await poll(() => evaluate(`document.activeElement?.matches('${card} .review-retry-action')`));
+  await click('.react-flow__node[data-id=product] .node-review-marker');
+  assert.equal(await evaluate("document.querySelector('dialog h2 .review-inbox-count').textContent"), '1');
+  assert.match(await evaluate(`document.querySelector('dialog ${card}').textContent`), /结果尚未确认/);
+  await click('dialog button[aria-label="关闭弹窗"]');
   await screenshot('unknown-decision.png');
   await click('nav[aria-label="工作空间"] > button', '项目');
   await click('.project-card', '核对 Fixture');
@@ -169,7 +192,11 @@ try {
   assert.equal((await inspect()).envelopes.some(e => e.command.type === 'cancel_review_task'), false);
   await click('.review-wait button', '取消等待任务'); await click('.review-wait button', '确认取消等待任务');
   await poll(() => evaluate('!document.querySelector(".review-wait")'));
-  await click('[data-review-id=review-3] button', '通过'); await click('[data-review-id=review-3] .review-confirm button', '确认通过');
+  await click('[data-review-id=review-3] button', '通过');
+  await poll(() => evaluate("document.activeElement?.matches('[data-review-id=review-3] .review-confirm textarea')"));
+  await key('Tab', 'Tab', 9); await key('Tab', 'Tab', 9);
+  assert.match(await evaluate('document.activeElement.textContent'), /确认通过/);
+  await key('Enter', 'Enter', 13);
   await poll(() => evaluate("document.querySelector('[data-review-id=review-3] .review-decision')?.textContent.includes('已通过')"));
   const approved = (await inspect()).envelopes.find(e => e.command.type === 'decide_review' && e.command.reviewId === 'review-3');
   assert.equal(approved.command.decision, 'approved'); assert.equal(approved.command.bundleHash, 'bundle-3');
@@ -179,9 +206,15 @@ try {
   await key('Enter', 'Enter', 13);
   await poll(() => evaluate("document.querySelector('[data-review-id=review-4]')?.textContent.includes('已撤回')"));
   await fixtureCall('version', 5);
-  await click('[data-review-id=review-5] button', '提出修改');
+  await poll(() => evaluate(`(() => {
+    const action = [...document.querySelectorAll('[data-review-id=review-5] button')].find(button => button.textContent === '提出修改');
+    action?.focus();
+    return action && document.activeElement === action;
+  })()`));
+  await key('Enter', 'Enter', 13);
   const rejectedComment = '  被拒绝的原始意见\n保留空格  ';
-  await fill('[data-review-id=review-5] textarea', rejectedComment);
+  await poll(() => evaluate("document.activeElement?.matches('[data-review-id=review-5] .review-confirm textarea')"));
+  await rpc('Input.insertText', { text: rejectedComment });
   await fixtureCall('rejectDecision', 'failed');
   await click('[data-review-id=review-5] .review-confirm button', '确认提出修改');
   await poll(() => evaluate("document.querySelector('[data-review-id=review-5] .review-failure')?.textContent.includes('fixture terminal validation failure')"));
@@ -212,8 +245,9 @@ try {
   const cancelled = (await inspect()).envelopes.find(e => e.command.reviewId === 'review-6');
   assert.equal(await evaluate(`window.mixcat.inspect(${JSON.stringify(cancelled.id)}).then(r=>r.status)`), 'cancelled');
   assert.equal(await evaluate("document.querySelector('[data-review-id=review-6] textarea').value"), rejectedComment);
-  await click('[data-review-id=review-6] .review-confirm button', '保留未决');
-  await click('[data-review-id=review-6] button', '撤回未决事项'); await click('[data-review-id=review-6] .review-confirm button', '确认撤回');
+  await activateReviewAction('[data-review-id=review-6] .review-confirm button', '保留未决');
+  await activateReviewAction('[data-review-id=review-6] button', '撤回未决事项');
+  await activateReviewAction('[data-review-id=review-6] .review-confirm button', '确认撤回');
   await poll(() => evaluate("document.querySelector('[data-review-id=review-6]')?.textContent.includes('已撤回')"));
   const withdrawal = (await inspect()).envelopes.filter(e => e.command.reviewId === 'review-6');
   assert.equal(withdrawal.length, 2); assert.notEqual(withdrawal[0].id, withdrawal[1].id); assert.equal(withdrawal[1].command.type, 'withdraw_review');

@@ -102,6 +102,8 @@ try {
   await evaluate("document.querySelector('.session-scroll').scrollTop=120");
   const latestButton = 'button[aria-label="回到最新"]';
   await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(latestButton)})`));
+  assert(await evaluate(`document.querySelector('${latestButton}').getBoundingClientRect().top
+    >= document.querySelector('.session-scroll').getBoundingClientRect().bottom`), 'Jump to latest leaves the message actions unobstructed');
   await evaluate('window.fixture.appendHistory(24, 2)');
   await poll(() => evaluate("!!document.querySelector('[data-entry-id=history-25]')"));
   assert.equal(await evaluate("document.querySelector('.session-scroll').scrollTop"), 120, 'New output leaves the history viewport in place');

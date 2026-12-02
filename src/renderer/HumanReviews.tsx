@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { AppCommand, AppReply, HumanReviewPolicy, HumanReviewView, ProjectSummary, TaskView } from '../shared/types';
 import { NodeSource, type NodeIdentityRecord } from './NodeAvatar';
 import { reviewDependencies, reviewGate } from '../shared/review-gate';
 import { QuestionOptions } from './NativeRequests';
+import { useArrivingRecords } from './ConversationProcess';
 
 function letteredChoices(content: unknown): { label: string }[] {
   if (typeof content !== 'string') return [];
@@ -14,13 +15,22 @@ function letteredChoices(content: unknown): { label: string }[] {
 }
 
 const reviewLabels = { pending: '待人工核对', approved: '已通过', changes_requested: '已提出修改', withdrawn: '已撤回', superseded: '已被替代' };
+export function pendingReviewItems(reviews: readonly HumanReviewView[], nodeId?: string) {
+  const latest = new Map<string, HumanReviewView>();
+  for (const review of reviews) {
+    const current = latest.get(review.checkpointId);
+    if (!current || current.version < review.version) latest.set(review.checkpointId, review);
+  }
+  return [...latest.values()].filter(review => review.status === 'pending' && (!nodeId || review.nodeId === nodeId));
+}
+
 export type ReviewAction = { id: string; command: AppCommand; state: 'sending' | 'unknown' | 'failed'; error?: string };
 export function HumanReviews({ project, policy, reviews, tasks, nodes, execute, onOpen, onError, nodeId, actionStore, answerDrafts, onAnswerChange, pendingKind }: {
   project: ProjectSummary; policy: HumanReviewPolicy; reviews: HumanReviewView[]; tasks: TaskView[]; nodes: NodeIdentityRecord[];
   execute: (command: AppCommand, actionId?: string) => Promise<AppReply | null>;
   onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void; onError: (error: string) => void; nodeId?: string; actionStore?: Map<string, ReviewAction>;
   answerDrafts?: Record<string, string>; onAnswerChange?: (reviewId: string, answer: string) => void;
-  pendingKind?: 'questions' | 'reviews';
+  pendingKind?: 'all' | 'questions' | 'reviews';
 }) {
   const localActions = useRef(new Map<string, ReviewAction>());
   const actions = actionStore ?? localActions.current;
@@ -48,6 +58,7 @@ export function HumanReviews({ project, policy, reviews, tasks, nodes, execute, 
     if (alive.current) refresh(value => value + 1);
   }
   const checkpoints = [...new Set([...policy.checkpoints.map(point => point.id), ...reviews.map(review => review.checkpointId)])];
+  const inboxArrivals = useArrivingRecords(reviews.filter(review => review.kind === 'question').map(review => review.id), nodeId ?? project.id, !!pendingKind);
   return <section className="human-reviews" aria-label="人工核对事项">
     {!pendingKind && tasks.filter(task => task.status === 'running' && (!nodeId || task.nodeId === nodeId)).map(task => <RunningReviewWarning key={task.id} task={task} policy={policy} reviews={reviews} />)}
     {checkpoints.map(checkpointId => {
@@ -55,11 +66,11 @@ export function HumanReviews({ project, policy, reviews, tasks, nodes, execute, 
       const current = versions[0];
       if (!current || nodeId && !versions.some(review => review.nodeId === nodeId)) return null;
       const older = versions.slice(1).filter(review => !nodeId || review.nodeId === nodeId);
-      const card = (review: HumanReviewView, latest: boolean) => <ReviewCard key={`${project.id}:${review.id}:${review.version}:${review.bundleHash}`} review={review} latest={latest} project={project} nodes={nodes} policy={policy} action={actions.get(actionKey(review.id))} onSend={command => void send(review.id, command)} onOpen={onOpen} answerDraft={answerDrafts?.[review.id]} onAnswerChange={onAnswerChange ? answer => onAnswerChange(review.id, answer) : undefined} />;
-      const hidden = !!pendingKind && (current.status !== 'pending' || (pendingKind === 'questions') !== (current.kind === 'question'));
+      const card = (review: HumanReviewView, latest: boolean) => <ReviewCard key={`${project.id}:${review.id}:${review.version}:${review.bundleHash}`} review={review} latest={latest} project={project} nodes={nodes} policy={policy} action={actions.get(actionKey(review.id))} onSend={command => void send(review.id, command)} onOpen={onOpen} answerDraft={answerDrafts?.[review.id]} onAnswerChange={onAnswerChange ? answer => onAnswerChange(review.id, answer) : undefined} arriving={inboxArrivals.has(review.id)} />;
+      const hidden = pendingKind != null && pendingKind !== 'all' && (pendingKind === 'questions') !== (current.kind === 'question');
       return <div key={checkpointId} hidden={hidden}>
         {(!nodeId || current.nodeId === nodeId) && card(current, true)}
-        {older.length > 0 && <details className="review-history" hidden={!!pendingKind}><summary>版本历史 · {older.length} 个旧版本</summary>{older.map(review => card(review, false))}</details>}
+        {!pendingKind && older.length > 0 && <details className="review-history"><summary>版本历史 · {older.length} 个旧版本</summary>{older.map(review => card(review, false))}</details>}
       </div>;
     })}
     {!pendingKind && tasks.filter(task => task.status === 'waiting_review' && (!nodeId || task.nodeId === nodeId)).map(task => <WaitingReviewTask key={task.id} task={task} action={actions.get(actionKey(task.id))} onSend={() => void send(task.id, { type: 'cancel_review_task', projectId: project.id, taskId: task.id })} />)}
@@ -86,12 +97,12 @@ function RunningReviewWarning({ task, policy, reviews }: { task: TaskView; polic
 }
 
 function ActionStatus({ action, onRetry }: { action: ReviewAction; onRetry: () => void }) {
-  return action.state === 'sending' ? <p role="status">正在确认结果…</p> : <div className="inline-warning" role="status">结果尚未确认。重试将查询或提交同一决定，不会自动通过。<button type="button" className="text-button" onClick={onRetry}>重试原操作</button></div>;
+  return action.state === 'sending' ? <p className="review-action-status" role="status">正在确认结果…</p> : <div className="inline-warning" role="status">结果尚未确认。重试将查询或提交同一决定，不会自动通过。<button type="button" className="text-button review-retry-action" onClick={onRetry}>重试原操作</button></div>;
 }
-function ReviewCard({ review, latest, project, nodes, policy, action, onSend, onOpen, answerDraft, onAnswerChange }: {
+function ReviewCard({ review, latest, project, nodes, policy, action, onSend, onOpen, answerDraft, onAnswerChange, arriving }: {
   review: HumanReviewView; latest: boolean; project: ProjectSummary; nodes: NodeIdentityRecord[]; policy: HumanReviewPolicy; action?: ReviewAction;
   onSend: (command: AppCommand) => void; onOpen: (nodeId: string, resource: { path?: string; url?: string }) => void;
-  answerDraft?: string; onAnswerChange?: (answer: string) => void;
+  answerDraft?: string; onAnswerChange?: (answer: string) => void; arriving: boolean;
 }) {
   const [choice, setChoice] = useState<'approved' | 'changes_requested' | 'withdraw' | null>(() => action?.state === 'failed' && action.command.type === 'decide_review' ? action.command.decision : null);
   const [localComment, setLocalComment] = useState(() => action?.command.type === 'decide_review' ? action.command.comment : '');
@@ -99,16 +110,37 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
   const setComment = onAnswerChange ?? setLocalComment;
   const question = review.kind === 'question', answer = comment;
   const options = question ? letteredChoices(review.content) : [];
-  const submitAnswer = (comment: string) => onSend({ type: 'decide_review', projectId: project.id, reviewId: review.id, version: review.version, bundleHash: review.bundleHash, decision: 'approved', comment });
+  const submitAnswer = (comment: string) => submit({ type: 'decide_review', projectId: project.id, reviewId: review.id, version: review.version, bundleHash: review.bundleHash, decision: 'approved', comment });
   const commentError = comment.length > 20000 ? `意见不能超过 20000 个字符（当前 ${comment.length} 个），请修改后再提交。` : null;
   const commentErrorId = useId();
   const button = useRef<HTMLButtonElement>(null);
   const pending = latest && review.status === 'pending';
   const resolved = action && (review.decision?.commandId === action.id || action.command.type === 'withdraw_review' && review.status === 'withdrawn');
-  return <article className="review-card" data-review-id={review.id} aria-label={`${review.title} · 版本 ${review.version}`}>
+  const card = useRef<HTMLElement>(null);
+  const restoreFocus = useRef(false);
+  function submit(command: AppCommand) {
+    restoreFocus.current = !!card.current?.contains(document.activeElement);
+    onSend(command);
+  }
+  useLayoutEffect(() => {
+    const container = card.current;
+    if (!restoreFocus.current || !container || !action || action.state === 'sending') return;
+    restoreFocus.current = false;
+    const active = document.activeElement;
+    if (resolved || active && active !== document.body && active !== container.closest('dialog')) return;
+    const command = action.command;
+    const answerOption = action.state === 'failed' && command.type === 'decide_review'
+      ? [...container.querySelectorAll<HTMLButtonElement>('.question-option')].find(option => option.querySelector('strong')?.textContent === command.comment) : undefined;
+    const target = answerOption ?? container.querySelector<HTMLElement>('.review-retry-action, textarea, .review-confirm .primary');
+    target?.focus();
+  }, [action, resolved]);
+  const time = new Date(review.createdAt);
+  return <article ref={card} className="review-card" data-review-id={review.id} data-pending-question={question && pending || undefined} data-arriving={arriving || undefined} aria-label={`${review.title} · 版本 ${review.version}`}>
     <div className="feed-meta"><strong>{question ? 'Codex 向你提问' : `${policy.checkpoints.find(point => point.id === review.checkpointId)?.name ?? review.checkpointId} · 版本 ${review.version}`}</strong><span>{question && review.status === 'approved' ? '已回答' : question && review.status === 'pending' ? '待回答' : reviewLabels[review.status]}</span></div>
     <h3 tabIndex={-1}>{review.title}</h3>
-    <p className="review-source field-note"><span className="feed-visually-hidden">来源 </span><NodeSource nodes={nodes} nodeId={review.nodeId} fallback="节点" /><time dateTime={review.createdAt}>{review.createdAt}</time></p>
+    <div className="review-source field-note"><span className="feed-visually-hidden">来源 </span><NodeSource nodes={nodes} nodeId={review.nodeId} fallback="节点" />
+      {Number.isFinite(time.getTime()) && <time dateTime={review.createdAt} title={review.createdAt}>{time.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</time>}
+    </div>
     <pre className="review-body">{typeof review.content === 'string' ? review.content : JSON.stringify(review.content, null, 2)}</pre>
     {!!review.itemMaterials?.length && <section className="review-materials"><strong>关联工作项（提交时版本）</strong>{review.itemMaterials.map(item => <details key={`${item.id}:${item.commentId ?? "body"}`}><summary>{item.title}{item.commentId ? ` · 评论 · ${item.createdAt}` : ` · 版本 ${item.revision}`}</summary>{item.commentId && <small>评论 {item.commentId} · {item.author?.kind === "user" ? "我" : item.author?.nodeId ?? "节点"}</small>}<pre className="review-body">{item.body}</pre>{item.acceptance && <><strong>验收说明</strong><pre className="review-body">{item.acceptance}</pre></>}</details>)}{review.materialsCurrent === false && <p className="inline-error">关联工作项的材料已更新，需要提交新版本。</p>}</section>}
     {!!review.attachments.length && <div className="review-materials"><strong>固定材料</strong>{review.attachments.map(attachment => <div key={attachment.artifact_id}><button type="button" className="text-button" onClick={() => onOpen(review.nodeId, { path: `${project.root.replace(/[\\/]+$/, '')}/${attachment.relativePath}` })}>打开附件：{attachment.name}</button><small>SHA256 {attachment.sha256} · {attachment.size} 字节</small></div>)}</div>}
@@ -116,7 +148,7 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
     {review.decision && <div className="review-decision"><strong>{question ? '你的回答' : `用户决定：${reviewLabels[review.decision.decision]}`}</strong><time>{review.decision.createdAt}</time><pre className="review-body">{review.decision.comment}</pre>{!question && <small>决定 {review.decision.commandId} · 续接任务 {review.decision.continuationTaskId}</small>}</div>}
     {review.supersededBy && <p className="field-note">替代事项：{review.supersededBy}。旧版本决定保留，不适用于新版本。</p>}
     {action?.state === 'failed' && !resolved && <pre className="inline-error review-failure review-body" role="alert">{action.error}{'\n'}{question && options.length ? '点击选项可重新发送。' : '可修正问题后重新提交，或返回并撤回未决事项。'}</pre>}
-    {action && action.state !== 'failed' && !resolved ? <ActionStatus action={action} onRetry={() => onSend(action.command)} /> : pending && (question ? options.length ? <QuestionOptions options={options} onSelect={submitAnswer} /> : <form className="form-stack question-answer" onSubmit={event => {
+    {action && action.state !== 'failed' && !resolved ? <ActionStatus action={action} onRetry={() => submit(action.command)} /> : pending && (question ? options.length ? <QuestionOptions options={options} onSelect={submitAnswer} /> : <form className="form-stack question-answer" onSubmit={event => {
       event.preventDefault();
       if (answer.trim() && answer.length <= 20000) submitAnswer(answer);
     }}><label>你的回答<textarea className="response-textarea" required aria-label="你的回答" aria-invalid={answer.length > 20000 || undefined}
@@ -128,7 +160,7 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
         event.preventDefault();
         if (choice !== 'withdraw' && (commentError || choice === 'changes_requested' && !comment.trim())) return;
         const identity = { projectId: project.id, reviewId: review.id, version: review.version, bundleHash: review.bundleHash };
-        onSend(choice === 'withdraw' ? { type: 'withdraw_review', ...identity } : { type: 'decide_review', ...identity, decision: choice, comment });
+        submit(choice === 'withdraw' ? { type: 'withdraw_review', ...identity } : { type: 'decide_review', ...identity, decision: choice, comment });
       }}>
         <p>确认{choice === 'approved' ? '通过' : choice === 'withdraw' ? '撤回' : '提出修改'}版本 {review.version}？仅对当前固定包生效。</p>
         {choice !== 'withdraw' && <><label>原始用户意见{choice === 'changes_requested' ? '（必填）' : '（可选）'}<textarea className="response-textarea" autoFocus aria-label="原始用户意见" aria-invalid={!!commentError} aria-describedby={commentError ? commentErrorId : undefined} required={choice === 'changes_requested'} value={comment} onChange={event => setComment(event.target.value)} rows={3} /></label>{commentError && <p id={commentErrorId} className="inline-error" role="alert">{commentError}</p>}</>}

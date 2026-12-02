@@ -10,10 +10,10 @@ import { NodeConfig, nodeConfigLockReason, nodeConfigModel, type DraftNode } fro
 import { useDocumentAutosave } from './document-autosave';
 import { ConversationFeed, isCurrentActivity } from './Conversation';
 import { MessageCopyFeedback, type MessageCopyFeedbackHandle } from './MessageCopyFeedback';
-import { NativeRequestCard } from './NativeRequests';
+import { NativeRequestCard, type NativeQuestionFeedback } from './NativeRequests';
 import { NodePanels } from './NodePanels';
-import { HumanReviews, type ReviewAction } from './HumanReviews';
-import { classifyNativeRequest } from '../shared/native-requests';
+import { HumanReviews, pendingReviewItems, type ReviewAction } from './HumanReviews';
+import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/native-requests';
 import { ReferenceEditor } from './ReferenceEditor';
 import { referencesIn, type WorkContext } from '../shared/project-items';
 import { attachmentPreviewMime } from '../shared/attachment-preview';
@@ -23,12 +23,16 @@ import type { WorkbenchRequest } from './ProjectManagement';
 import type { Execute } from './execute-command';
 const sessionTabs = [['conversation', '会话'], ['config', '配置'], ['panels', '工作面板']] as const;
 const reviewFilters = [['all', '全部'], ['questions', '待回答'], ['reviews', '待核对']] as const;
+function ReviewCount({ count }: { count: number }) {
+  return <span className="review-inbox-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>;
+}
 const nodeStatusLabels: Record<NodeView['status'], string> = {
   idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接',
   paused: '已暂停', queued: '排队中', blocked: '需处理', completed: '已完成'
 };
 export interface SessionPaneHandle { history(): void; reviews(nodeId?: string): void; config(): void; conversation(): void; latest(nodeId?: string): void; reset(): void; discard(nodeId: string): void; open(path: string): void; }
 type SessionDrafts = Record<string, { text: string; attachments: NativeInput[]; context?: WorkContext }>;
+type NativeAnswer = { answers: Record<string, string>; feedback?: NativeQuestionFeedback };
 type DepartingAttachment = { nodeId: string; item: NativeInput; index: number };
 export interface SessionPaneProps {
   snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; nodeId: string; busy: boolean; error: string | null; onError(error: string): void;
@@ -170,7 +174,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     return node && draft.revision === node.revision && draft.name.trim() && nodeConfigModel(node, snapshot.tasks, draft) && !nodeConfigLockReason(node.id, snapshot.tasks);
   }).map(draft => ({ id: draft.id, fingerprint: JSON.stringify(draft) })), busy, saveConfig);
   const configFailure = selected && configAutosave.failure(selected.id);
-  const [nativeAnswers, setNativeAnswers] = useState<Record<string, Record<string, string>>>({});
+  const [nativeAnswers, setNativeAnswers] = useState<Record<string, NativeAnswer>>({});
   const [reviewAnswers, setReviewAnswers] = useState<Record<string, string>>({});
   useEffect(() => {
     setNativeAnswers(current => {
@@ -183,7 +187,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     });
   }, [snapshot.requests, snapshot.humanReviews]);
   const dirty = attaching || Object.keys(configDrafts).length > 0 || Object.values(drafts).some(draft => !!draft.text || draft.attachments.length > 0 || !!draft.context)
-    || (snapshot.requests ?? []).some(request => Object.values(nativeAnswers[request.key] ?? {}).some(Boolean))
+    || (snapshot.requests ?? []).some(request => Object.values(nativeAnswers[request.key]?.answers ?? {}).some(Boolean))
     || (snapshot.humanReviews ?? []).some(review => review.status === 'pending' && !!reviewAnswers[review.id]);
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
   const draft = drafts[selected?.id ?? ''] ?? { text: '', attachments: [] };
@@ -231,19 +235,40 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     setReviewFilter(filter);
   }
   const questions = (snapshot.requests ?? []).filter(request => classifyNativeRequest(request) === 'question' && (!reviewNodeId || request.nodeId === reviewNodeId));
-  const pendingReviews = (snapshot.humanReviews ?? []).filter(review => review.status === 'pending' && (!reviewNodeId || review.nodeId === reviewNodeId));
+  const inboxArrivals = useArrivingRecords(questions.map(request => request.key), reviewNodeId ?? project.id, reviewsOpen);
+  const pendingReviews = pendingReviewItems(snapshot.humanReviews ?? [], reviewNodeId);
   const questionCount = questions.length + pendingReviews.filter(review => review.kind === 'question').length;
   const reviewCount = questions.length + pendingReviews.length - questionCount;
+  const reviewTotal = questionCount + reviewCount;
+  const reviewSource = reviewNodeId ? snapshot.nodes.find(node => node.id === reviewNodeId)?.name : undefined;
+  const reviewTitle = reviewSource ? `${reviewSource} · 待人工核对` : '待人工核对';
   const nativeResponses = useRef(new Set<string>());
+  function setQuestionFeedback(key: string, feedback?: NativeQuestionFeedback) {
+    setNativeAnswers(current => current[key] || feedback?.state === 'sending'
+      ? { ...current, [key]: { answers: current[key]?.answers ?? {}, feedback } } : current);
+  }
   function renderNativeRequest(request: PendingNativeRequest) {
-    return <NativeRequestCard key={request.key} request={request} answerDraft={nativeAnswers[request.key] ?? {}} onAnswerChange={answers => setNativeAnswers(current => ({ ...current, [request.key]: answers }))}
+    const question = classifyNativeRequest(request) === 'question';
+    const key = JSON.stringify([project.id, request.key]);
+    const answer = nativeAnswers[request.key];
+    return <NativeRequestCard key={request.key} request={request} questionFeedback={answer?.feedback} answerDraft={answer?.answers ?? {}}
+      onAnswerChange={answers => setNativeAnswers(current => ({ ...current, [request.key]: { ...current[request.key], answers } }))}
       item={snapshot.conversation?.find(entry => entry.nodeId === request.nodeId && entry.itemId === request.params?.itemId)?.content}
       onOpenUrl={url => { if (request.nodeId ?? selected?.id) void openResource((request.nodeId ?? selected?.id)!, { url }); }}
       onRespond={async result => {
-        const key = JSON.stringify([project.id, request.key]);
         if (nativeResponses.current.has(key)) return;
         nativeResponses.current.add(key);
-        try { await execute({ type: 'respond_native', projectId: project.id, requestKey: request.key, result }); }
+        if (question) setQuestionFeedback(request.key, { state: 'sending' });
+        try {
+          const reply = await execute({ type: 'respond_native', projectId: project.id, requestKey: request.key, result },
+            undefined, question ? { handleFailure: 'caller' } : undefined);
+          if (question) setQuestionFeedback(request.key, reply ? undefined : { state: 'failed', message: '回答结果尚未确认。' });
+        } catch (error) {
+          if (!question) throw error;
+          const message = error instanceof Error ? error.message : String(error);
+          const unavailable = message.includes(NATIVE_REQUEST_UNAVAILABLE);
+          setQuestionFeedback(request.key, { state: unavailable ? 'unavailable' : 'failed', message: unavailable ? NATIVE_REQUEST_UNAVAILABLE : message });
+        }
         finally { nativeResponses.current.delete(key); }
       }} onError={onError} />;
   }
@@ -300,6 +325,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     : selected?.status === 'resuming' ? '新消息将在节点续接后处理' : '';
   const showActivity = selected && ['starting', 'running', 'pausing', 'paused', 'resuming'].includes(selected.status);
   const copyFeedback = useRef<MessageCopyFeedbackHandle>(null);
+  const [jumpTarget, setJumpTarget] = useState<HTMLDivElement | null>(null);
   const [windowFocused, setWindowFocused] = useState(false);
   useEffect(() => {
     const updateFocus = () => setWindowFocused(document.hasFocus() && !document.hidden);
@@ -588,6 +614,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
                 {reviewWaits.map(task => <p key={task.id}>{task.error}{task.reviewDependencies?.map(dependency => `${snapshot.reviewPolicy?.checkpoints.find(point => point.id === dependency.checkpointId)?.name ?? dependency.checkpointId} · ${dependency.reviewId === null ? '等待首次提交' : `版本 ${dependency.version} 待通过或依据已过期`}`).join('；')}</p>)}
               </div>}
               <ConversationFeed entries={nodeEntries.filter(entry => entry.id === locatedNodeEntryId || !queuedInputIds.has(entry.id))} selectedNodeId={selected.id} latestRequest={latestConversation?.nodeId === selected.id ? latestConversation : undefined}
+                jumpTarget={jumpTarget}
                 animateLive={windowFocused && visible && tab === 'conversation' && !modalOpen}
                 nodes={snapshot.nodes} tasks={snapshot.tasks} messages={snapshot.messages} projectRoot={project.root}
                 locatedEntryId={locatedNodeEntryId}
@@ -619,6 +646,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           <div className="composer-header">
             <label htmlFor="task-instruction" onClick={() => composer.current?.querySelector<HTMLElement>('#task-instruction')?.focus()}>发送给 <strong title={selected.name}>{selected.name}</strong></label>
             {pendingTasks > 0 && <span>{pendingTasks} 条排队中</span>}
+            <div className="session-jump-slot" ref={setJumpTarget} />
           </div>
           {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}
           <SessionMessageQueue messages={queuedMessages} active={runningTask} paused={['paused', 'pausing', 'resuming'].includes(selected.status)} busy={busy}
@@ -655,7 +683,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         closeAttachmentPreview();
         void attach(activeAttachmentPreview);
       }} />}
-    {reviewsOpen && <Dialog title={`${reviewNodeId && selected?.id === reviewNodeId ? `${selected.name} · ` : ''}待人工核对 ${questionCount + reviewCount}`} onClose={() => setReviewScope(null)}>
+    {reviewsOpen && <Dialog title={`${reviewTitle} ${reviewTotal}`}
+      titleContent={<span className="review-inbox-title"><span>{reviewTitle}</span><ReviewCount count={reviewTotal} /></span>}
+      onClose={() => setReviewScope(null)}>
       <div className="review-inbox">
         <div className="review-inbox-filters" role="group" aria-label="核对事项筛选" data-filter={reviewFilter}>
           {reviewFilters.map(([value, label], index) => {
@@ -664,7 +694,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
               aria-label={count == null ? undefined : `${label} ${count}`}
               onKeyDown={event => { const target = focusChoice(event, index, reviewFilters.length); if (target !== undefined) filterReviews(reviewFilters[target][0]); }}
               onClick={() => filterReviews(value)}>
-              {label}{count != null && <span className="review-inbox-count" aria-hidden="true">{count > 99 ? '99+' : count}</span>}
+              {label}{count != null && <ReviewCount count={count} />}
             </button>;
           })}
         </div>
@@ -673,17 +703,16 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           {(reviewFilter === 'all' ? !(questionCount + reviewCount) : reviewFilter === 'questions' ? !questionCount : !reviewCount) &&
             <p className="review-inbox-empty" role="status">{reviewFilter === 'questions' ? '当前没有待回答的问题。' : reviewFilter === 'reviews' ? '当前没有待核对的材料。' : '当前没有待处理的事项。'}</p>}
           <div hidden={reviewFilter === 'reviews'}>
-            {questions.map(request => <div className="review-inbox-question" key={request.key}>
+            {questions.map(request => <div className="review-inbox-question" key={request.key} data-arriving={inboxArrivals.has(request.key) || undefined}>
               <header>
                 <NodeSource nodes={historyNodes} nodeId={request.nodeId ?? undefined} fallback={request.nodeId ? '节点' : '项目会话'} />
                 <strong>待回答</strong>
-                <span>原生请求未提供时间</span>
               </header>
               {renderNativeRequest(request)}
             </div>)}
           </div>
-          <HumanReviews nodeId={reviewNodeId} pendingKind={reviewFilter === 'all' ? undefined : reviewFilter} actionStore={actionStore} project={project}
-            policy={snapshot.reviewPolicy ?? { revision: 0, checkpoints: [] }} reviews={snapshot.humanReviews ?? []} tasks={snapshot.tasks} nodes={historyNodes}
+          <HumanReviews nodeId={reviewNodeId} pendingKind={reviewFilter} actionStore={actionStore} project={project}
+            policy={snapshot.reviewPolicy ?? { revision: 0, checkpoints: [] }} reviews={pendingReviews} tasks={snapshot.tasks} nodes={historyNodes}
             execute={execute} onOpen={openResource} onError={onError} answerDrafts={reviewAnswers} onAnswerChange={(id, answer) => setReviewAnswers(current => ({ ...current, [id]: answer }))} />
         </div>
       </div>
