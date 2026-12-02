@@ -1,11 +1,14 @@
-.modal.project-dialog.node-create-dialog[open] {
-  --project-dialog-width: 440px;
+.modal.project-dialog:is(.node-create-dialog, .node-create-discard-dialog)[open] {
   padding: 16px;
   border-radius: 12px;
 }
 
-.modal.node-create-dialog > .modal-heading { align-items: center; margin-bottom: 12px; }
-.node-create-dialog > .modal-heading h2 { margin: 0; font-size: 18px; line-height: 24px; }
+.node-create-dialog { --project-dialog-width: 440px; }
+.modal.project-dialog.node-create-discard-dialog[open] { --project-dialog-width: 360px; overflow: auto; }
+.modal:is(.node-create-dialog, .node-create-discard-dialog) > .modal-heading { align-items: center; margin-bottom: 12px; }
+:is(.node-create-dialog, .node-create-discard-dialog) > .modal-heading h2 { margin: 0; font-size: 18px; line-height: 24px; }
+.node-create-discard-dialog > p { margin: 0; font-size: 14px; line-height: 22px; color: var(--theme-muted); }
+.node-create-discard-dialog > .modal-actions { margin-top: 16px; }
 
 .node-create-form { display: flex; flex-direction: column; min-height: 0; }
 .node-settings-form.node-config { gap: 16px; }
@@ -45,8 +48,9 @@
 
 .node-create-footer { flex: none; border-top: 1px solid var(--theme-line); padding-top: 12px; margin-top: 12px; }
 .node-create-footer .node-create-error { margin: 0 0 8px; max-height: 72px; overflow: auto; overflow-wrap: anywhere; }
-.node-create-footer .modal-actions { gap: 8px; margin: 0; padding: 0; border: 0; }
-.node-create-footer .modal-actions .button {
+.node-create-footer .modal-actions { margin: 0; padding: 0; border: 0; }
+:is(.node-create-footer, .node-create-discard-dialog) .modal-actions { gap: 8px; }
+:is(.node-create-footer, .node-create-discard-dialog) .modal-actions .button {
   min-height: 32px;
   padding: 0 12px;
   border-radius: 8px;
@@ -58,5 +62,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .node-ability-fields .capability-group .capability-list:not([hidden]) { animation: none; }
-  .node-create-footer .modal-actions .button { transition: none; }
+  :is(.node-create-footer, .node-create-discard-dialog) .modal-actions .button { transition: none; }
 }

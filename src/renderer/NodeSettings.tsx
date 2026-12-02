@@ -1,6 +1,7 @@
 import { COMFY_TOOLS } from '../shared/comfy';
+import { Dialog } from './Dialog';
 import { PersonalCapabilityFields } from './PersonalCapabilityFields';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { WORKFLOW_TOOLS, type CapabilityCatalog, type NodeDefinition, type NodeView, type ProjectSummary, type TaskView } from '../shared/types';
 
 export type DraftNode = Omit<NodeDefinition, 'revision'> & { revision?: number };
@@ -69,39 +70,105 @@ export function NodeConfig({ project, node, draft: editedDraft, tasks, saving, s
   </form>;
 }
 
-export function NewNodeForm({ project, position, relatedName, catalog, catalogError, loading, busy, creating = false, error, onReload, onCancel, onSave, comfy }: { project: NodeProject; position: NodeDefinition['position']; relatedName?: string; comfy?: boolean; catalog: CapabilityCatalog | null; catalogError?: string; loading: boolean; busy: boolean; creating?: boolean; error: string | null; onReload: () => void; onCancel: () => void; onSave: (node: DraftNode, condition: string) => Promise<void> }) {
-  const [draft, setDraft] = useState<DraftNode>(() => ({ id: crypto.randomUUID(), name: '', instructions: '根据用户消息完成工作，按需要使用已配置的能力。', position, revision: 0, tools: ['get_project_context', 'complete_task', 'update_workflow', 'request_review', 'get_review', 'search_project_items', 'get_project_item', 'update_project_item'], resultSchema: {}, model: null, skills: [], plugins: [] }));
+export function NewNodeDialog({ title, project, position, relatedName, catalog, catalogError, loading, busy, onReload, onClose, onSave, comfy }: {
+  title: string; project: NodeProject; position: NodeDefinition['position']; relatedName?: string; comfy?: boolean;
+  catalog: CapabilityCatalog | null; catalogError?: string; loading: boolean; busy: boolean;
+  onReload: () => void; onClose: () => void; onSave: (node: DraftNode, condition: string) => Promise<void>;
+}) {
+  const [initialDraft] = useState<DraftNode>(() => ({ id: crypto.randomUUID(), name: '', instructions: '根据用户消息完成工作，按需要使用已配置的能力。', position, revision: 0, tools: ['get_project_context', 'complete_task', 'update_workflow', 'request_review', 'get_review', 'search_project_items', 'get_project_item', 'update_project_item'], resultSchema: {}, model: null, skills: [], plugins: [] }));
+  const [draft, setDraft] = useState(initialDraft);
   const [condition, setCondition] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const inFlight = useRef(false);
   const submit = useRef<HTMLButtonElement>(null);
   const failure = useRef<HTMLParagraphElement>(null);
+  const keepEditing = useRef<HTMLButtonElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const discardDescriptionId = useId();
   useEffect(() => {
     if (error && !creating) (submit.current?.disabled ? failure.current : submit.current)?.focus({ preventScroll: true });
   }, [error, creating]);
   function change(patch: Partial<DraftNode>) { setDraft(current => ({ ...current, ...patch })); }
   const canCreate = !busy && !creating && !!draft.name.trim();
-  return <form className="node-settings-form node-create-form" aria-busy={creating} onSubmit={event => {
+
+  function requestClose() {
+    if (inFlight.current || confirmDiscard) return;
+    const dirty = draft.name !== initialDraft.name || draft.instructions !== initialDraft.instructions || !!condition
+      || draft.model !== initialDraft.model || !!draft.reasoningEffort || !!draft.skills?.length || !!draft.plugins?.length
+      || draft.tools.length !== initialDraft.tools.length || !initialDraft.tools.every(tool => draft.tools.includes(tool));
+    if (!dirty) { onClose(); return; }
+    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConfirmDiscard(true);
+  }
+
+  function continueEditing() {
+    setConfirmDiscard(false);
+    const target = previousFocus.current;
+    requestAnimationFrame(() => target?.focus({ preventScroll: true }));
+  }
+
+  function handleEscape(event: KeyboardEvent<HTMLDialogElement>, dismiss: () => void) {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    // Chromium can make a subsequent native dialog cancel event non-cancelable.
     event.preventDefault();
-    if (canCreate) void onSave({ ...draft, model: draft.model ?? null }, condition);
-  }}>
-    <div className="node-create-scroll">
-      <fieldset className="form-stack node-create-fields" aria-label="节点字段" disabled={creating}>
-        <div className="form-stack node-role-fields">
-          <label>节点名称<input autoFocus required maxLength={80} placeholder="给这个会话起一个名字" value={draft.name} onChange={e => change({ name: e.target.value })} /></label>
-          <label>职责与指令<textarea aria-label="职责与指令" rows={3} value={draft.instructions} onChange={e => change({ instructions: e.target.value })} /></label>
+    event.stopPropagation();
+    if (!event.repeat) dismiss();
+  }
+
+  async function createNode() {
+    if (!canCreate || inFlight.current || confirmDiscard) return;
+    inFlight.current = true;
+    setCreating(true);
+    setError(null);
+    try {
+      await onSave({ ...draft, model: draft.model ?? null }, condition);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      inFlight.current = false;
+      setCreating(false);
+    }
+  }
+
+  return <>
+    <Dialog title={title} className="project-dialog node-create-dialog" onClose={requestClose} closeDisabled={creating}
+      onKeyDown={event => handleEscape(event, requestClose)}>
+      <form className="node-settings-form node-create-form" aria-busy={creating} onSubmit={event => {
+        event.preventDefault();
+        void createNode();
+      }}>
+        <div className="node-create-scroll">
+          <fieldset className="form-stack node-create-fields" aria-label="节点字段" disabled={creating}>
+            <div className="form-stack node-role-fields">
+              <label>节点名称<input autoFocus required maxLength={80} placeholder="给这个会话起一个名字" value={draft.name} onChange={e => change({ name: e.target.value })} /></label>
+              <label>职责与指令<textarea aria-label="职责与指令" rows={3} value={draft.instructions} onChange={e => change({ instructions: e.target.value })} /></label>
+            </div>
+            <div className="node-ability-fields">
+              <CapabilityFields comfy={comfy} node={draft} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} modelSource="Codex 模型目录" />
+            </div>
+            {relatedName && <label>关联条件 <span className="field-note">从「{relatedName}」到这个节点</span><textarea aria-label="关联条件" rows={3} placeholder="例如：成果需要独立审查时，交给此节点" value={condition} onChange={e => setCondition(e.target.value)} /><span className="field-note">保存条件说明，条件如何参与自动选择将在后续确定。</span></label>}
+            <NodeProjectLocation project={project} />
+          </fieldset>
         </div>
-        <div className="node-ability-fields">
-          <CapabilityFields comfy={comfy} node={draft} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} modelSource="Codex 模型目录" />
+        <div className="node-create-footer">
+          {error && <p ref={failure} className="inline-error node-create-error" role="alert" tabIndex={-1}>{error}</p>}
+          <div className="modal-actions">
+            <button className="button secondary" type="button" disabled={creating} onClick={requestClose}>取消</button>
+            <button ref={submit} className="button primary" type="submit" disabled={!canCreate}>{creating ? '创建中…' : relatedName ? '创建关联节点' : '创建节点'}</button>
+          </div>
         </div>
-        {relatedName && <label>关联条件 <span className="field-note">从「{relatedName}」到这个节点</span><textarea aria-label="关联条件" rows={3} placeholder="例如：成果需要独立审查时，交给此节点" value={condition} onChange={e => setCondition(e.target.value)} /><span className="field-note">保存条件说明，条件如何参与自动选择将在后续确定。</span></label>}
-        <NodeProjectLocation project={project} />
-      </fieldset>
-    </div>
-    <div className="node-create-footer">
-      {error && <p ref={failure} className="inline-error node-create-error" role="alert" tabIndex={-1}>{error}</p>}
+      </form>
+    </Dialog>
+    {confirmDiscard && <Dialog title="放弃未保存的输入？" className="project-dialog node-create-discard-dialog"
+      onClose={continueEditing} onKeyDown={event => handleEscape(event, continueEditing)}
+      initialFocus={keepEditing} descriptionId={discardDescriptionId} closeLabel="关闭确认">
+      <p id={discardDescriptionId}>关闭后，本次填写的内容会丢失。</p>
       <div className="modal-actions">
-        <button className="button secondary" type="button" disabled={creating} onClick={onCancel}>取消</button>
-        <button ref={submit} className="button primary" type="submit" disabled={!canCreate}>{creating ? '创建中…' : relatedName ? '创建关联节点' : '创建节点'}</button>
+        <button ref={keepEditing} type="button" className="button primary" onClick={continueEditing}>继续编辑</button>
+        <button type="button" className="button secondary danger-button" onClick={onClose}>放弃输入</button>
       </div>
-    </div>
-  </form>;
+    </Dialog>}
+  </>;
 }

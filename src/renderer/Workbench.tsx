@@ -9,7 +9,7 @@ import { NodeDetailsButton } from './NodeDetailsButton';
 import { arrangeWorkflow, workflowBounds } from '../shared/workflow-layout';
 import { groupBounds, projectEdgeBounds } from '../shared/group-geometry';
 import { GroupNode, GroupEditor, type GroupCanvasNode } from './WorkflowGroups';
-import { NewNodeForm, nodeConfigModel } from './NodeSettings';
+import { NewNodeDialog, nodeConfigModel } from './NodeSettings';
 import { classifyNativeRequest } from '../shared/native-requests';
 import { pendingReviewItems, type ReviewAction } from './HumanReviews';
 import type { WorkbenchRequest } from './ProjectManagement';
@@ -150,8 +150,6 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const menuTrigger = useRef<HTMLElement | null>(null);
   useActionMenuPosition(menuRef, menu);
   const [creation, setCreation] = useState<{ position: NodeDefinition['position']; relatedTo?: string } | null>(null);
-  const [creatingNode, setCreatingNode] = useState(false);
-  const [creationError, setCreationError] = useState<string | null>(null);
   useEffect(() => { if (creation) void reloadCatalog(); return () => { catalogRequest.current++; }; }, [!!creation]);
   useEffect(() => { if (workRequest) { setSelectedId(workRequest.nodeId); setDetailsOpen(true); } }, [workRequest?.id]);
   const [edgeDraft, setEdgeDraft] = useState<WorkflowEdge | null>(null);
@@ -279,13 +277,11 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     } finally { resetInFlight.current = false; setResetting(false); }
   }
   function create(position: NodeDefinition['position'], relatedTo?: string) {
-    setCreationError(null);
     setCreationCatalogError('');
     setCreation({ position: relatedTo ? relatedNodePosition(position, nodes) : position, relatedTo });
     setMenu(null);
   }
   function closeNodeCreation() {
-    if (creatingNode) return;
     setCreation(null);
     requestAnimationFrame(focusMenuTrigger);
   }
@@ -449,25 +445,16 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       setGroupSaving(true); try { if (await execute({ type: 'save_group', projectId: project.id, group: groupDraft })) setGroupDraft(null); } finally { setGroupSaving(false); }
     }} onDelete={groupDraft.revision ? async () => { setGroupSaving(true); try { if (await execute({ type: 'delete_group', projectId: project.id, groupId: groupDraft.id, revision: groupDraft.revision })) setGroupDraft(null); } finally { setGroupSaving(false); } } : undefined} /></Dialog>}
     {deletingNode && <Dialog title="删除节点" onClose={closeNodeDeletion}><div className="form-stack"><p>确认从画布移除「{deletingNode.name}」？</p><p className="muted">该节点的配置和关联线会一并删除，清除未发送的消息和未保存的输入。可在画布空白处右键打开「项目会话历史」。</p>{deletionBlockReason(deletingNode.id) && <p className="inline-warning" role="alert">{deletionBlockReason(deletingNode.id)}</p>}{error && <p className="inline-error" role="alert">{error}</p>}<div className="modal-actions"><button className="button secondary" onClick={closeNodeDeletion}>取消</button><button className="button primary danger-button" disabled={busy || !!deletionBlockReason(deletingNode.id)} onClick={async () => { if (deletionBlockReason(deletingNode.id)) return; if (await execute({ type: 'delete_node', projectId: project.id, nodeId: deletingNode.id })) { session.current?.discard(deletingNode.id); setDeletingId(null); } }}>确认删除</button></div></div></Dialog>}
-    {creation && <Dialog title={creation.relatedTo ? '新增关联节点' : '新增节点'} className="project-dialog node-create-dialog"
-      onClose={closeNodeCreation} closeDisabled={creatingNode}>
-      <NewNodeForm comfy={project.template === 'comfyui'} project={project} position={creation.position}
-        relatedName={snapshot.nodes.find(node => node.id === creation.relatedTo)?.name} catalog={catalog} catalogError={creationCatalogError} loading={loadingCatalog}
-        busy={busy} creating={creatingNode} error={creationError} onCancel={closeNodeCreation} onReload={() => void reloadCatalog()} onSave={async (node, condition) => {
-          setCreatingNode(true);
-          setCreationError(null);
-          try {
-            const reply = await execute({ type: 'save_node', projectId: project.id, node, relatedTo: creation.relatedTo, condition }, undefined, { handleFailure: 'caller' });
-            if (!reply) { setCreationError('创建节点尚未确认。'); return; }
-            setSelectedId(node.id);
-            setCreation(null);
-            session.current?.conversation();
-            setDetailsOpen(true);
-          } catch (caught) {
-            setCreationError(caught instanceof Error ? caught.message : String(caught));
-          } finally { setCreatingNode(false); }
-        }} />
-    </Dialog>}
+    {creation && <NewNodeDialog title={creation.relatedTo ? '新增关联节点' : '新增节点'} comfy={project.template === 'comfyui'} project={project} position={creation.position}
+      relatedName={snapshot.nodes.find(node => node.id === creation.relatedTo)?.name} catalog={catalog} catalogError={creationCatalogError} loading={loadingCatalog}
+      busy={busy} onClose={closeNodeCreation} onReload={() => void reloadCatalog()} onSave={async (node, condition) => {
+        const reply = await execute({ type: 'save_node', projectId: project.id, node, relatedTo: creation.relatedTo, condition }, undefined, { handleFailure: 'caller' });
+        if (!reply) throw Error('创建节点尚未确认。');
+        setSelectedId(node.id);
+        setCreation(null);
+        session.current?.conversation();
+        setDetailsOpen(true);
+      }} />}
     {edgeDraft && <Dialog title="关联条件" onClose={() => setEdgeDraft(null)}><form className="form-stack" onSubmit={async event => { event.preventDefault(); if (await execute({ type: 'save_edge', projectId: project.id, edge: edgeDraft })) setEdgeDraft(null); }}>{error && <p className="inline-error" role="alert">{error}</p>}<p>{snapshot.nodes.find(n => n.id === edgeDraft.sourceNodeId)?.name} → {snapshot.nodes.find(n => n.id === edgeDraft.targetNodeId)?.name}</p><label>条件<textarea aria-label="条件" rows={5} value={edgeDraft.condition} onChange={e => setEdgeDraft(current => current && { ...current, condition: e.target.value })} /></label><p className="field-note">条件说明保存在关联边上，自动选择规则待后续确定。</p><div className="modal-actions"><button type="button" className="button secondary" disabled={busy} onClick={async () => { if (await execute({ type: 'delete_edge', projectId: project.id, edgeId: edgeDraft.id })) setEdgeDraft(null); }}>移除关联</button><button className="button primary" disabled={busy}>保存条件</button></div></form></Dialog>}
     {resetOpen && <Dialog title="重置工作流" className="project-dialog" closeLabel="取消重置" closeDisabled={resetting}
       initialFocus={resetCancel} descriptionId={resetDescriptionId} onClose={() => { if (!resetInFlight.current) closeReset(); }}>

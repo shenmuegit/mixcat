@@ -3,6 +3,20 @@ import test from 'node:test';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
 
+const creationDialog = 'dialog.node-create-dialog[open]';
+const discardDialog = 'dialog[open][aria-label="放弃未保存的输入？"]';
+
+async function pressKey(app, key, code, windowsVirtualKeyCode) {
+  for (const type of ['keyDown', 'keyUp']) await app.rpc('Input.dispatchKeyEvent', {
+    type, key, code, windowsVirtualKeyCode, ...(type === 'keyDown' && key === 'Enter' ? { text: '\r' } : {}),
+  });
+}
+
+async function assertDiscardConfirmation(app) {
+  await app.poll(() => app.evaluate(`document.activeElement.closest(${JSON.stringify(discardDialog)}) && document.activeElement.textContent === '继续编辑'`));
+  assert(await app.evaluate(`!!document.querySelector(${JSON.stringify(creationDialog)})`));
+}
+
 async function openNodeMenu(app, selector) {
   await app.poll(() => app.evaluate(`(() => {
     const target = document.querySelector(${JSON.stringify(selector)});
@@ -97,15 +111,25 @@ test('node creation keeps its actions visible while roles and capabilities scrol
   await creation.arrived;
   assert.deepEqual(await widths(), idleWidths);
   assert(await evaluate("[...document.querySelectorAll('dialog[open] :is(input, textarea, select)')].every(field => field.matches(':disabled'))"));
+  assert(await evaluate("[...document.querySelectorAll('dialog[open] :is(.dialog-close, .modal-actions button)')].every(button => button.disabled)"));
+  await pressKey(app, 'Escape', 'Escape', 27);
+  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"), 1);
   creation.release();
   await poll(() => evaluate(`document.querySelector('dialog[open] [role=alert]')?.textContent.includes('模拟创建失败') && document.activeElement.matches(${JSON.stringify(submit)})`));
   assert.equal(await evaluate("document.querySelector('dialog[open] input[placeholder=给这个会话起一个名字]').value"), '交接资料核对');
   await click('dialog[open] .modal-actions button', '取消');
-  await openNodeMenu(app, '.flow-wrap');
-  await click('[role=menuitem]', '新增节点');
-  assert(!await evaluate("document.querySelector('dialog[open]')?.textContent.includes('模拟创建失败')"));
-  await nameNode(app, '交接资料核对');
+  await assertDiscardConfirmation(app);
+  await click(`${discardDialog} .modal-actions button`, '继续编辑');
+  assert(await evaluate("document.querySelector('dialog[open]').textContent.includes('模拟创建失败')"));
+  const retry = app.hold(command => command.type === 'save_node', { before: true });
   await click('dialog[open] .modal-actions button', '创建节点');
+  const retryCommand = await retry.arrived;
+  assert.equal(retryCommand.node.id, creates[0].node.id);
+  await pressKey(app, 'Enter', 'Enter', 13);
+  await pressKey(app, 'Escape', 'Escape', 27);
+  assert.equal(await evaluate("document.querySelectorAll('dialog[open]').length"), 1);
+  assert.equal(creates.length, 2);
+  retry.release();
   await poll(() => evaluate("!document.querySelector('dialog[open]') && document.querySelector('.session-node-title h2')?.textContent === '交接资料核对'"));
   assert.equal(creates.length, 2);
   assert.equal(creates[1].projectId, project.id);
@@ -131,4 +155,160 @@ test('node creation keeps its actions visible while roles and capabilities scrol
   await click('dialog[open] .modal-actions button', '取消');
   await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.dataset.id === '${creates[1].node.id}'`));
   assert.equal(creates.length, 2);
+});
+
+test('both node creation entry points protect edited input on cancel, close and Escape', async t => {
+  let project, source;
+  const writes = [];
+  const app = await openFeedFixture(t, {
+    onCommand(command) { if (['save_node', 'save_edge'].includes(command.type)) writes.push(command); },
+    async prepare(engine, fixture) {
+      project = (await engine.command({ type: 'create_project', name: '新增节点退出验收',
+        root: projectDirectory(fixture, 'node-create-discard-workspace') })).snapshot.selected.project;
+      source = { id: crypto.randomUUID(), name: '提供原始资料', instructions: '交付给核对节点。',
+        position: { x: 0, y: 0 }, tools: [], resultSchema: {}, model: 'fixture-model', skills: [], plugins: [] };
+      await engine.command({ type: 'save_node', projectId: project.id, node: source });
+    },
+  });
+  const { click, evaluate, fill, poll, rpc, screenshot } = app;
+  const graph = () => evaluate("['.react-flow__node', '.react-flow__edge'].map(selector => document.querySelectorAll(selector).length)");
+  const name = `${creationDialog} input[placeholder="给这个会话起一个名字"]`;
+  const instructions = `${creationDialog} textarea[aria-label="职责与指令"]`;
+  const model = `${creationDialog} select[aria-label="模型"]`;
+  const effort = `${creationDialog} select[aria-label="思考强度"]`;
+  const tool = `${creationDialog} input[aria-label="read_history"]`;
+  const condition = `${creationDialog} textarea[aria-label="关联条件"]`;
+  const footerCancel = `${creationDialog} .node-create-footer button[type=button]`;
+  const headerClose = `${creationDialog} button[aria-label="关闭弹窗"]`;
+  const value = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
+  const scroll = () => evaluate("document.querySelector('.node-create-scroll').scrollTop");
+  const clickDiscardAction = label => click(`${discardDialog} .modal-actions button`, label);
+  const waitForSelection = (selector, value) => poll(() => evaluate(`document.querySelector(${JSON.stringify(selector)}).value === ${JSON.stringify(value)}`));
+  const setFirstSelectChoice = async (selector, expected) => {
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    await pressKey(app, 'ArrowDown', 'ArrowDown', 40);
+    await waitForSelection(selector, expected);
+  };
+  const focused = selector => evaluate(`document.activeElement.matches(${JSON.stringify(selector)})`);
+  const escape = () => pressKey(app, 'Escape', 'Escape', 27);
+  await click('.icon-rail button', '项目');
+  await click('#sidebar-project-list button', project.name);
+  await poll(() => evaluate(`!!document.querySelector('.react-flow__node[data-id="${source.id}"]')`));
+  const initialGraph = await graph();
+
+  for (const { trigger, menuItem, related } of [
+    { trigger: '.flow-wrap', menuItem: '新增节点', related: false },
+    { trigger: `.react-flow__node[data-id="${source.id}"]`, menuItem: '新增关联节点', related: true },
+  ]) {
+    const openCreation = async () => {
+      await openNodeMenu(app, trigger);
+      await click('[role=menuitem]', menuItem);
+      await poll(() => evaluate(`document.querySelector(${JSON.stringify(creationDialog)})?.getAttribute('aria-label') === ${JSON.stringify(menuItem)}`));
+    };
+    const waitForClose = () => poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.matches(${JSON.stringify(trigger)})`));
+
+    await openCreation();
+    const defaultInstructions = await value(instructions);
+    await click(headerClose);
+    await waitForClose();
+
+    await openCreation();
+    if (related) {
+      await fill(condition, '只修改关联条件');
+    } else {
+      await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(model + ' option[value=fixture-model]')})`));
+      await setFirstSelectChoice(model, 'fixture-model');
+    }
+    await click(footerCancel);
+    await assertDiscardConfirmation(app);
+    await clickDiscardAction('放弃输入');
+    await waitForClose();
+
+    await openCreation();
+    assert.equal(await value(name), '');
+    assert.equal(await value(model), '');
+    if (related) assert.equal(await value(condition), '');
+    await fill(name, '这个节点尚未提交');
+    await fill(name, '');
+    await fill(instructions, '试改职责');
+    await fill(instructions, defaultInstructions);
+    const defaultTool = `${creationDialog} input[aria-label="get_project_context"]`;
+    await click(defaultTool);
+    await click(defaultTool);
+    if (related) {
+      await fill(condition, '试改条件');
+      await fill(condition, '');
+    }
+    await escape();
+    await waitForClose();
+
+    await openCreation();
+    if (related) await rpc('Emulation.setDeviceMetricsOverride', { width: 420, height: 620, deviceScaleFactor: 1.25, mobile: false });
+    await fill(name, '交付资料审阅');
+    await fill(instructions, '核对材料并汇报发现。');
+    await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(model + ' option[value=fixture-model]')})`));
+    await setFirstSelectChoice(model, 'fixture-model');
+    await setFirstSelectChoice(effort, 'medium');
+    await click(tool);
+    if (related) await fill(condition, '成果需要独立核对时交给此节点');
+    const lastField = related ? condition : tool;
+    const scrollBefore = await scroll();
+    assert(scrollBefore > 0);
+    const assertInputs = async () => {
+      assert.equal(await value(name), '交付资料审阅');
+      assert.equal(await value(instructions), '核对材料并汇报发现。');
+      assert.equal(await value(model), 'fixture-model');
+      assert.equal(await value(effort), 'medium');
+      assert(await evaluate(`document.querySelector(${JSON.stringify(tool)}).checked`));
+      if (related) assert.equal(await value(condition), '成果需要独立核对时交给此节点');
+      assert.equal(await scroll(), scrollBefore);
+    };
+
+    await click(footerCancel);
+    await assertDiscardConfirmation(app);
+    await clickDiscardAction('继续编辑');
+    await poll(() => focused(footerCancel));
+    await assertInputs();
+    await click(headerClose);
+    await assertDiscardConfirmation(app);
+    await escape();
+    await poll(() => focused(headerClose));
+    await assertInputs();
+    await evaluate(`document.querySelector(${JSON.stringify(lastField)}).focus({ preventScroll: true })`);
+    if (related) await evaluate(`document.querySelector(${JSON.stringify(condition)}).setSelectionRange(2, 7)`);
+    await escape();
+    await assertDiscardConfirmation(app);
+    assert(await evaluate(`(() => {
+      const prompt = document.querySelector(${JSON.stringify(discardDialog)}).getBoundingClientRect();
+      const footer = document.querySelector('.node-create-footer .modal-actions').getBoundingClientRect();
+      return prompt.left >= 0 && prompt.right <= innerWidth && prompt.top >= 0 && prompt.bottom <= innerHeight && footer.bottom <= innerHeight;
+    })()`));
+    await poll(() => evaluate(`document.querySelector(${JSON.stringify(discardDialog)}).getAnimations().every(animation => animation.playState !== 'running')`));
+    await screenshot(related ? 'node-create-discard-related-narrow.png' : 'node-create-discard-normal.png');
+    await pressKey(app, 'Enter', 'Enter', 13);
+    await poll(() => focused(lastField));
+    await assertInputs();
+    if (related) {
+      assert.deepEqual(await evaluate(`[document.activeElement.selectionStart, document.activeElement.selectionEnd]`), [2, 7]);
+      await screenshot('node-create-continue-related-narrow.png');
+    }
+
+    await escape();
+    await assertDiscardConfirmation(app);
+    await clickDiscardAction('放弃输入');
+    await waitForClose();
+    assert.deepEqual(await graph(), initialGraph);
+    assert.deepEqual(writes, []);
+    if (related) await rpc('Emulation.clearDeviceMetricsOverride');
+    await openCreation();
+    assert.equal(await value(name), '');
+    assert.equal(await value(instructions), defaultInstructions);
+    assert.equal(await value(model), '');
+    assert.equal(await value(effort), '');
+    assert(!await evaluate(`document.querySelector(${JSON.stringify(tool)}).checked`));
+    if (related) assert.equal(await value(condition), '');
+    await click(footerCancel);
+    await waitForClose();
+  }
+  assert.deepEqual(writes, []);
 });
