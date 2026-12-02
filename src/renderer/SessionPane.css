@@ -501,6 +501,19 @@ dialog.modal:has(> .review-inbox) .modal-heading .icon-button { width: 24px; hei
 .session-pane .native-request .approval-actions { flex-wrap: wrap; }
 .native-request .question-response-status { margin-inline-end: auto; color: var(--theme-accent); }
 .review-card .review-action-status { color: var(--theme-accent); }
+.review-card :is(.question-option, .question-answer textarea, .question-answer button) { scroll-margin-block: 4px; }
+.review-card :is(.question-option, .question-answer button, .review-retry-action)[aria-disabled=true] {
+  color: var(--theme-muted);
+  cursor: default;
+}
+.review-card .question-option[aria-disabled=true]:not([aria-pressed=true]):hover {
+  background: var(--theme-surface);
+  border-color: var(--theme-line);
+}
+.review-card .question-answer .primary[aria-disabled=true] {
+  background: var(--theme-subtle);
+  border-color: var(--theme-line);
+}
 .native-request .question-response-error { margin: 0; }
 @keyframes review-question-arrive { from { opacity: 0; } }
 

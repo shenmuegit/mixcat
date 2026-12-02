@@ -24,7 +24,7 @@ export function pendingReviewItems(reviews: readonly HumanReviewView[], nodeId?:
   return [...latest.values()].filter(review => review.status === 'pending' && (!nodeId || review.nodeId === nodeId));
 }
 
-export type ReviewAction = { id: string; command: AppCommand; state: 'sending' | 'unknown' | 'failed'; error?: string };
+export type ReviewAction = { id: string; command: AppCommand; state: 'sending' | 'unknown' | 'failed'; error?: string; retrying?: boolean };
 export function HumanReviews({ project, policy, reviews, tasks, nodes, execute, onOpen, onError, nodeId, actionStore, answerDrafts, onAnswerChange, pendingKind }: {
   project: ProjectSummary; policy: HumanReviewPolicy; reviews: HumanReviewView[]; tasks: TaskView[]; nodes: NodeIdentityRecord[];
   execute: (command: AppCommand, actionId?: string) => Promise<AppReply | null>;
@@ -43,7 +43,8 @@ export function HumanReviews({ project, policy, reviews, tasks, nodes, execute, 
     const previous = actions.get(key);
     if (previous?.state === 'sending') return;
     const action = previous && previous.state !== 'failed' ? previous : { id: crypto.randomUUID(), command, state: 'sending' as const };
-    actions.set(key, { ...action, state: 'sending' }); refresh(value => value + 1);
+    actions.set(key, { ...action, state: 'sending', ...(previous?.state === 'unknown' ? { retrying: true } : {}) });
+    refresh(value => value + 1);
     let reply: AppReply | null = null;
     try { reply = await execute(action.command, action.id); }
     catch (error) { if (alive.current) onError(error instanceof Error ? error.message : String(error)); }
@@ -96,8 +97,19 @@ function RunningReviewWarning({ task, policy, reviews }: { task: TaskView; polic
   </div>;
 }
 
-function ActionStatus({ action, onRetry }: { action: ReviewAction; onRetry: () => void }) {
-  return action.state === 'sending' ? <p className="review-action-status" role="status">正在确认结果…</p> : <div className="inline-warning" role="status">结果尚未确认。重试将查询或提交同一决定，不会自动通过。<button type="button" className="text-button review-retry-action" onClick={onRetry}>重试原操作</button></div>;
+const confirmingResult = '正在确认结果…';
+
+function ActionStatus({ action, onRetry, inlineConfirmation = false }: {
+  action: ReviewAction; onRetry: () => void; inlineConfirmation?: boolean;
+}) {
+  const sending = action.state === 'sending';
+  if (sending && !inlineConfirmation) return <p className="review-action-status" role="status">{confirmingResult}</p>;
+  if (sending && !action.retrying) return null;
+  return <div className="inline-warning" role="status">
+    {sending ? confirmingResult : '结果尚未确认。重试将查询或提交同一决定，不会自动通过。'}
+    <button type="button" className="text-button review-retry-action" aria-disabled={sending || undefined}
+      tabIndex={sending ? -1 : undefined} onClick={() => { if (!sending) onRetry(); }}>重试原操作</button>
+  </div>;
 }
 function ReviewCard({ review, latest, project, nodes, policy, action, onSend, onOpen, answerDraft, onAnswerChange, arriving }: {
   review: HumanReviewView; latest: boolean; project: ProjectSummary; nodes: NodeIdentityRecord[]; policy: HumanReviewPolicy; action?: ReviewAction;
@@ -116,24 +128,38 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
   const button = useRef<HTMLButtonElement>(null);
   const pending = latest && review.status === 'pending';
   const resolved = action && (review.decision?.commandId === action.id || action.command.type === 'withdraw_review' && review.status === 'withdrawn');
+  const awaiting = action && action.state !== 'failed' && !resolved ? action : undefined;
+  const submittedAnswer = awaiting?.command.type === 'decide_review' ? awaiting.command.comment : undefined;
+  const inlineConfirmation = awaiting?.state === 'sending' && !awaiting.retrying;
   const card = useRef<HTMLElement>(null);
-  const restoreFocus = useRef(false);
+  const submittedFrom = useRef<HTMLElement | null>(null);
   function submit(command: AppCommand) {
-    restoreFocus.current = !!card.current?.contains(document.activeElement);
+    const active = document.activeElement;
+    submittedFrom.current = active instanceof HTMLElement && card.current?.contains(active) ? active : null;
     onSend(command);
   }
   useLayoutEffect(() => {
-    const container = card.current;
-    if (!restoreFocus.current || !container || !action || action.state === 'sending') return;
-    restoreFocus.current = false;
+    const container = card.current, source = submittedFrom.current;
+    if (!source || !container || !action) return;
     const active = document.activeElement;
-    if (resolved || active && active !== document.body && active !== container.closest('dialog')) return;
+    if (resolved) {
+      submittedFrom.current = null;
+      return;
+    }
+    if (question && (action.state === 'sending' || action.state === 'failed') && active === source) {
+      source.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (action.state === 'sending') return;
+    submittedFrom.current = null;
+    if (active && active !== document.body && active !== container.closest('dialog')) return;
     const command = action.command;
-    const answerOption = action.state === 'failed' && command.type === 'decide_review'
+    const failedAnswer = question && action.state === 'failed' && command.type === 'decide_review';
+    const answerOption = failedAnswer
       ? [...container.querySelectorAll<HTMLButtonElement>('.question-option')].find(option => option.querySelector('strong')?.textContent === command.comment) : undefined;
-    const target = answerOption ?? container.querySelector<HTMLElement>('.review-retry-action, textarea, .review-confirm .primary');
+    const target = answerOption ?? container.querySelector<HTMLElement>(failedAnswer
+      ? '.question-answer button[type=submit]:not(:disabled)' : '.review-retry-action, textarea, .review-confirm .primary');
     target?.focus();
-  }, [action, resolved]);
+  }, [action, question, resolved]);
   const time = new Date(review.createdAt);
   return <article ref={card} className="review-card" data-review-id={review.id} data-pending-question={question && pending || undefined} data-arriving={arriving || undefined} aria-label={`${review.title} · 版本 ${review.version}`}>
     <div className="feed-meta"><strong>{question ? 'Codex 向你提问' : `${policy.checkpoints.find(point => point.id === review.checkpointId)?.name ?? review.checkpointId} · 版本 ${review.version}`}</strong><span>{question && review.status === 'approved' ? '已回答' : question && review.status === 'pending' ? '待回答' : reviewLabels[review.status]}</span></div>
@@ -148,14 +174,21 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
     {review.decision && <div className="review-decision"><strong>{question ? '你的回答' : `用户决定：${reviewLabels[review.decision.decision]}`}</strong><time>{review.decision.createdAt}</time><pre className="review-body">{review.decision.comment}</pre>{!question && <small>决定 {review.decision.commandId} · 续接任务 {review.decision.continuationTaskId}</small>}</div>}
     {review.supersededBy && <p className="field-note">替代事项：{review.supersededBy}。旧版本决定保留，不适用于新版本。</p>}
     {action?.state === 'failed' && !resolved && <pre className="inline-error review-failure review-body" role="alert">{action.error}{'\n'}{question && options.length ? '点击选项可重新发送。' : '可修正问题后重新提交，或返回并撤回未决事项。'}</pre>}
-    {action && action.state !== 'failed' && !resolved ? <ActionStatus action={action} onRetry={() => submit(action.command)} /> : pending && (question ? options.length ? <QuestionOptions options={options} onSelect={submitAnswer} /> : <form className="form-stack question-answer" onSubmit={event => {
+    {pending && question && (options.length ? <QuestionOptions options={options} answer={submittedAnswer} disabled={!!awaiting}
+      selectedStatus={inlineConfirmation ? confirmingResult : undefined} onSelect={submitAnswer} /> : <form className="form-stack question-answer" onSubmit={event => {
       event.preventDefault();
-      if (answer.trim() && answer.length <= 20000) submitAnswer(answer);
+      if (!awaiting && answer.trim() && answer.length <= 20000) submitAnswer(answer);
     }}><label>你的回答<textarea className="response-textarea" required aria-label="你的回答" aria-invalid={answer.length > 20000 || undefined}
-      aria-describedby={answer.length > 20000 ? commentErrorId : undefined} value={answer} onChange={event => setComment(event.target.value)} rows={3} /></label>
+      aria-describedby={answer.length > 20000 ? commentErrorId : undefined} value={answer} onChange={event => setComment(event.target.value)} rows={3}
+      readOnly={!!awaiting} tabIndex={awaiting ? -1 : undefined} /></label>
       {answer.length > 20000 && <p id={commentErrorId} className="inline-error" role="alert">回答不能超过 20000 个字符。</p>}
       <p className="field-note">提交后将回到提问节点的原会话；节点暂停时，回答会排队等待启用。</p>
-      <div className="review-actions"><button type="submit" className="button primary" disabled={!answer.trim() || answer.length > 20000}>提交回答</button></div></form> : <>
+      <div className="review-actions">
+        {inlineConfirmation && <span className="review-action-status" role="status">{confirmingResult}</span>}
+        <button type="submit" className="button primary" disabled={!answer.trim() || answer.length > 20000}
+          aria-disabled={!!awaiting || undefined} tabIndex={awaiting ? -1 : undefined}>提交回答</button>
+      </div></form>)}
+    {awaiting ? <ActionStatus action={awaiting} inlineConfirmation={question} onRetry={() => submit(awaiting.command)} /> : pending && !question && <>
       {!choice ? <div className="review-actions"><button type="button" ref={button} className="button primary" onClick={() => setChoice('approved')}>通过</button><button type="button" className="button secondary" onClick={() => setChoice('changes_requested')}>提出修改</button><button type="button" className="text-button" onClick={() => setChoice('withdraw')}>撤回未决事项</button></div> : <form className="form-stack review-confirm" onSubmit={event => {
         event.preventDefault();
         if (choice !== 'withdraw' && (commentError || choice === 'changes_requested' && !comment.trim())) return;
@@ -166,7 +199,7 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
         {choice !== 'withdraw' && <><label>原始用户意见{choice === 'changes_requested' ? '（必填）' : '（可选）'}<textarea className="response-textarea" autoFocus aria-label="原始用户意见" aria-invalid={!!commentError} aria-describedby={commentError ? commentErrorId : undefined} required={choice === 'changes_requested'} value={comment} onChange={event => setComment(event.target.value)} rows={3} /></label>{commentError && <p id={commentErrorId} className="inline-error" role="alert">{commentError}</p>}</>}
         <div className="review-actions"><button type="button" className="button secondary" onClick={() => { setChoice(null); requestAnimationFrame(() => button.current?.focus()); }}>保留未决，返回</button><button autoFocus={choice === 'withdraw'} className="button primary" disabled={choice !== 'withdraw' && (!!commentError || choice === 'changes_requested' && !comment.trim())}>确认{choice === 'approved' ? '通过' : choice === 'withdraw' ? '撤回' : '提出修改'}版本 {review.version}</button></div>
       </form>}
-    </>)}
+    </>}
   </article>;
 }
 function WaitingReviewTask({ task, action, onSend }: { task: TaskView; action?: ReviewAction; onSend: () => void }) {
