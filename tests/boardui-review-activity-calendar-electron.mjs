@@ -55,12 +55,18 @@ test('099 reviews collection activity by local date, original schedule and run h
   const layout = await evaluate(`(() => {
     const table = document.querySelector(${JSON.stringify(grid)});
     const cell = document.querySelector(${JSON.stringify(cell(march8))});
+    const clipped = [...table.tBodies[0].querySelectorAll('button')].filter(button => {
+      const { left, top, right, bottom, width, height } = button.getBoundingClientRect();
+      const points = [[left + 6, top + 6], [left + width / 2, top + height / 2], [right - 6, bottom - 6]];
+      return width < 24 || height < 24 || points.some(([x, y]) => !button.contains(document.elementFromPoint(x, y)));
+    }).map(button => button.getAttribute('aria-label'));
     return {
       columns: [...table.tHead.rows[0].cells].map(header => header.getBoundingClientRect().width),
       headerHeight: table.tHead.getBoundingClientRect().height,
       weeks: [...table.tBodies[0].rows].map(row => row.getBoundingClientRect().height),
       chips: [...cell.querySelectorAll('button[aria-haspopup="dialog"]:not([aria-label*="另有"])')]
         .map(button => button.getBoundingClientRect().height),
+      clipped,
     };
   })()`);
   assert.equal(layout.columns.length, 7);
@@ -72,6 +78,7 @@ test('099 reviews collection activity by local date, original schedule and run h
   await today();
   await animationSettled();
   await screenshot('review-099-activity-calendar-wide.png');
+  assert.deepEqual(layout.clipped, [], 'every date and activity action must have an unobstructed target in the wide calendar');
 
   await click('main button[aria-label="上月"]');
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(grid)})?.ariaLabel.includes('2 月')`));
@@ -133,7 +140,7 @@ test('099 reviews collection activity by local date, original schedule and run h
   await key('Home', 36);
   assert.match(await contents(cell(march8)), /跨时区巡检.*竞品动态.*另有 1 条/s);
 
-  await resize(390, 960);
+  await resize(320, 960);
   await poll(() => visible(dayPanel));
   assert.equal(await visible(dstPlan), false);
   assert.match(await contents(dayPanel), /2026 年 3 月 8 日.*跨时区巡检.*竞品动态.*行业简报/s);
@@ -145,6 +152,9 @@ test('099 reviews collection activity by local date, original schedule and run h
   await today();
   await evaluate("document.querySelector('main').scrollTop = 0");
   await screenshot('review-099-activity-calendar-narrow.png');
+  await click(`${dayPanel} button`, '跨时区巡检');
+  assert.match(await contents(dialog), /2026-03-08 03:15 GMT-4.*2026-03-08T07:15:00Z/s);
+  await closeWithEscape(`${dayPanel} button:has([data-activity-status="planned"])`);
   await focus(day(march8));
   await key('ArrowRight', 39);
   await hasFocus(day('2026-03-09'));

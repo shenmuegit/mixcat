@@ -67,7 +67,7 @@ function exactTime(timestamp: string, timeZone: string) {
 }
 
 function StatusMark({ status }: { status: ActivityStatus }) {
-  return <span className="review-activity-marker" data-activity-status={status} aria-hidden="true">
+  return <span className="review-collection-calendar-marker" data-activity-status={status} aria-hidden="true">
     {status === 'failed' && <Icon name="alert" size={13} />}
   </span>;
 }
@@ -106,7 +106,7 @@ function ActivityMonth({ month, activeDate, selectedDate, dayEvents, activeButto
         const active = !fading && date === activeDate;
         return <td key={column} role={fading ? undefined : 'gridcell'} aria-selected={date === selectedDate}
           data-outside-month={!day}>
-          <button type="button" className="review-activity-day" aria-label={date} aria-description={description || undefined}
+          <button type="button" className="review-collection-calendar-day" aria-label={date} aria-description={description || undefined}
             aria-current={date === sampleToday ? 'date' : undefined} tabIndex={active ? 0 : -1} ref={active ? activeButton : undefined}
             onFocus={() => { if (day) onFocusDay(date); }} onKeyDown={event => onDateKey(event, date)}
             onClick={event => onSelectDay(date, event.currentTarget)}>
@@ -286,10 +286,10 @@ function ActivityCalendar({ reducedMotion }: { reducedMotion: boolean }) {
 
   const monthProps = { activeDate, selectedDate, dayEvents, onFocusDay: setActiveDate, onDateKey: handleDateKey,
     onSelectDay: selectDay, onOpenDay: openDay, onEvent: openActivity };
-  return <div className="review-activity-calendar">
+  return <div className="review-collection-calendar">
     <header className="review-activity-toolbar">
       <h2 aria-live="polite" aria-atomic="true">{labelForMonth(month)}</h2>
-      <div className="review-activity-controls">
+      <div className="review-collection-calendar-controls">
         <div className="review-activity-navigation" role="group" aria-label="月份操作">
           <button type="button" className="review-button" aria-label="上月" title="上月" disabled={month === '0001-01-01'}
             onClick={() => moveTo(shiftMonth(activeDate, -1))}><Icon name="chevron" size={16} /></button>
@@ -313,7 +313,7 @@ function ActivityCalendar({ reducedMotion }: { reducedMotion: boolean }) {
         </li>)}
       </ul>
     </div>
-    <div className="review-activity-month" data-changing={Boolean(fadingMonth)}>
+    <div className="review-collection-calendar-month" data-changing={Boolean(fadingMonth)}>
       <ActivityMonth key={month} month={month} {...monthProps} activeButton={activeButton} />
       {fadingMonth && <div key={fadingMonth} className="review-activity-previous" inert aria-hidden="true"
         onAnimationEnd={() => setPreviousMonth(null)}>
