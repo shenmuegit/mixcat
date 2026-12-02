@@ -85,6 +85,15 @@ async function releasePanel() {
 }
 const card = '[data-review-id="review-1"]';
 async function key(key, code, value) { await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: value, ...(key === 'Enter' ? { text: '\r' } : {}) }); await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: value }); }
+async function activateReviewAction(selector, label) {
+  await poll(() => evaluate(`(() => {
+    const button = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find(element => element.textContent.trim().startsWith(${JSON.stringify(label)}) && !element.disabled && element.getClientRects().length);
+    button?.focus();
+    return button && document.activeElement === button;
+  })()`));
+  await key('Enter', 'Enter', 13);
+}
 try {
   await poll(() => evaluate("!!document.querySelector('.project-card')"));
   await evaluate('window.confirm=()=>true'); // This fixture explicitly accepts navigation away from its unsent composer draft.
@@ -236,8 +245,9 @@ try {
   const cancelled = (await inspect()).envelopes.find(e => e.command.reviewId === 'review-6');
   assert.equal(await evaluate(`window.mixcat.inspect(${JSON.stringify(cancelled.id)}).then(r=>r.status)`), 'cancelled');
   assert.equal(await evaluate("document.querySelector('[data-review-id=review-6] textarea').value"), rejectedComment);
-  await click('[data-review-id=review-6] .review-confirm button', '保留未决');
-  await click('[data-review-id=review-6] button', '撤回未决事项'); await click('[data-review-id=review-6] .review-confirm button', '确认撤回');
+  await activateReviewAction('[data-review-id=review-6] .review-confirm button', '保留未决');
+  await activateReviewAction('[data-review-id=review-6] button', '撤回未决事项');
+  await activateReviewAction('[data-review-id=review-6] .review-confirm button', '确认撤回');
   await poll(() => evaluate("document.querySelector('[data-review-id=review-6]')?.textContent.includes('已撤回')"));
   const withdrawal = (await inspect()).envelopes.filter(e => e.command.reviewId === 'review-6');
   assert.equal(withdrawal.length, 2); assert.notEqual(withdrawal[0].id, withdrawal[1].id); assert.equal(withdrawal[1].command.type, 'withdraw_review');
