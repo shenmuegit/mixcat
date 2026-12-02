@@ -23,6 +23,7 @@ import type { AppCommand, NativeInput, ProjectSnapshot } from '../shared/types';
 import type { Execute } from './execute-command';
 export interface WorkbenchRequest { id: string; nodeId: string; taskId?: string; messageId?: string; text?: string; context?: WorkContext; attachments?: NativeInput[]; }
 interface Draft { item: ProjectItem; hash: string | null; dirty: boolean; reason: string; path: string; }
+interface DocumentSaveFailure { message: string; time: string; locationError?: string; }
 interface ItemTableRow { item: ItemSummary; depth: number; children: boolean; expanded: boolean; }
 interface IssueEditorHandle { leave(): boolean; busy(): boolean; }
 type ProjectView = 'workflow' | 'issue' | 'document';
@@ -148,7 +149,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const projectId = snapshot.project.id, [drafts, setDrafts] = useState<Record<string, Draft>>({}), [comments, setComments] = useState<Record<string, string>>({});
   const [detail, setDetail] = useState<ItemDetail | null>(null), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const [documentReadFailure, setDocumentReadFailure] = useState<{ id: string; message: string }>();
-  const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, { message: string; time: string }>>({});
+  const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, DocumentSaveFailure>>({});
   const [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState(new Set<string>());
   const [matches, setMatches] = useState<{ text: string; items: ItemSummary[] } | null>(null);
   const [searchFailure, setSearchFailure] = useState('');
@@ -354,6 +355,16 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       return next;
     });
   }
+  function locateDocumentEditor(id: string) {
+    const editor = detailRef.current?.querySelector<HTMLElement>('.document-editing .cm-content[contenteditable=true]');
+    editor?.focus();
+    const locationError = editor && document.activeElement === editor ? undefined : '暂时无法定位到编辑位置，请在编辑器可用后重试。';
+    setDocumentSaveFailures(current => {
+      const failure = current[id];
+      if (!failure || failure.locationError === locationError) return current;
+      return { ...current, [id]: { ...failure, locationError } };
+    });
+  }
   async function mutate(input: Omit<ItemMutation, 'request_id'>, key = selectedId ?? input.id ?? 'action') {
     if (pendingRef.current) return null;
     const documentSave = savingDocument.current;
@@ -381,7 +392,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       if ((documentSave || input.operation === 'delete') && selectionRef.current === key) await loadDetail(key);
       if (time) {
         const reason = detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
-        setDocumentSaveFailures(current => ({ ...current, [key]: { message: reason || failure, time } }));
+        setDocumentSaveFailures(current => ({ ...current, [key]: { ...current[key], message: reason || failure, time } }));
         return;
       }
       setFailure(input.operation === 'delete' && detail ? `文档删除未完成。${detail}` : failure);
@@ -725,7 +736,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       </div>}
       {documentItem && documentSaveFailure && documentEditing && !conflicted && !couldNotReadDocument && <ImportantNotice kind="document"
         title={documentItem.title} time={documentSaveFailure.time} detail={documentSaveFailure.message}
-        onLocate={() => detailRef.current?.querySelector<HTMLElement>('.document-editing .cm-content[contenteditable=true]')?.focus()}>
+        locationError={documentSaveFailure.locationError} onLocate={() => locateDocumentEditor(documentItem.id)}>
         <button type="button" className="button secondary compact" disabled={pending || mediaPending} onClick={() => void save()}>重试保存</button>
       </ImportantNotice>}
       {!item || (kind === 'document' ? item.kind !== 'document' : item.kind === 'document') ? kind !== 'document' ? !error && <p role="status" className="management-empty">正在读取{itemKinds[kind]}…</p>

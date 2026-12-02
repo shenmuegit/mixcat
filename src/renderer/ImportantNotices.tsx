@@ -21,24 +21,38 @@ export type ReviewNotice = {
   unavailableReason?: string;
 };
 
-export function ImportantNotice({ kind, title, time, detail, onLocate, children }: {
-  kind: keyof typeof kinds; title: string; time?: string; detail?: string; onLocate(): void; children?: ReactNode;
+export function ImportantNotice({ kind, title, time, detail, locationError, onLocate, children }: {
+  kind: keyof typeof kinds; title: string; time?: string; detail?: string; locationError?: string; onLocate(): void; children?: ReactNode;
 }) {
-  const labelId = useId(), detailId = useId();
+  const labelId = useId(), detailId = `${labelId}-detail`, locationErrorId = `${labelId}-location-error`;
+  const description = [labelId, detail && detailId, locationError && locationErrorId].filter(Boolean).join(' ');
   const type = kinds[kind], timestamp = timeValue(time);
   const Row = kind === 'document' ? 'div' : 'li';
   return <Row className={`important-notice${kind === 'document' ? ' document-save-notice' : ''}`} data-kind={kind}>
     <span className="important-notice-icon"><Icon name={type.icon} size={17} /></span>
-    <div className="important-notice-content" role={kind === 'document' ? 'alert' : undefined}>
+    <div className="important-notice-content">
       <div className="important-notice-label" id={labelId}><span>{type.label}</span><strong>{title}</strong></div>
-      {detail && <p id={detailId} role={kind === 'document' ? undefined : 'status'}>{detail}</p>}
+      {detail && <p id={detailId} role="alert">{detail}</p>}
+      {locationError && <p id={locationErrorId} role="status">{locationError}</p>}
     </div>
     <div className="important-notice-actions">
       {timestamp === -Infinity ? <span>时间未知</span> : <time dateTime={time} title={time}>{formatNoticeTime.format(timestamp)}</time>}
-      <button type="button" className="important-notice-location" aria-describedby={detail ? `${labelId} ${detailId}` : labelId} onClick={onLocate}>打开原位置<Icon name="arrow" size={13} /></button>
+      <button type="button" className="important-notice-location" aria-describedby={description} onClick={onLocate}>打开原位置<Icon name="arrow" size={13} /></button>
       {children}
     </div>
   </Row>;
+}
+
+function revealFocusedNotice(list: HTMLUListElement) {
+  const focused = document.activeElement;
+  if (!focused || !list.contains(focused)) return;
+  const row = focused.closest('li');
+  if (!row) return;
+  const rowBounds = row.getBoundingClientRect();
+  const bounds = rowBounds.height <= list.clientHeight ? rowBounds : focused.getBoundingClientRect();
+  const top = list.getBoundingClientRect().top + list.clientTop, bottom = top + list.clientHeight;
+  if (bounds.top < top) list.scrollTop -= Math.ceil(top - bounds.top);
+  else if (bounds.bottom > bottom) list.scrollTop += Math.ceil(bounds.bottom - bottom);
 }
 
 export function ImportantNotices({ notices, onLocate }: { notices: ReviewNotice[]; onLocate(notice: ReviewNotice): string | undefined }) {
@@ -49,16 +63,22 @@ export function ImportantNotices({ notices, onLocate }: { notices: ReviewNotice[
   const [failures, setFailures] = useState<Record<string, string>>({});
   const visible = notices.length > 0;
   const ordered = [...notices].sort((a, b) => kinds[a.kind].priority - kinds[b.kind].priority || timeValue(b.time) - timeValue(a.time) || `${a.source}:${a.id}`.localeCompare(`${b.source}:${b.id}`));
+  const order = JSON.stringify(ordered.map(notice => [notice.source, notice.id]));
+  const previousOrder = useRef(order);
 
   function measure(element: HTMLUListElement) {
     setShaded(element.scrollHeight - element.clientHeight - element.scrollTop > 1);
   }
   useLayoutEffect(() => {
     const element = list.current;
+    const orderChanged = previousOrder.current !== order;
+    previousOrder.current = order;
     if (!element) return;
     if (restoreScroll.current != null) {
       element.scrollTop = restoreScroll.current;
       restoreScroll.current = null;
+    } else if (orderChanged) {
+      revealFocusedNotice(element);
     }
     measure(element);
   });
@@ -77,7 +97,7 @@ export function ImportantNotices({ notices, onLocate }: { notices: ReviewNotice[
       <ul ref={list} aria-labelledby={headingId} tabIndex={0} onScroll={event => measure(event.currentTarget)}>
         {ordered.map(notice => {
           const key = `${notice.source}:${notice.id}`;
-          return <ImportantNotice key={key} kind={notice.kind} title={notice.title} time={notice.time} detail={failures[key]} onLocate={() => {
+          return <ImportantNotice key={key} kind={notice.kind} title={notice.title} time={notice.time} locationError={failures[key]} onLocate={() => {
             const reason = onLocate(notice) ?? '';
             if ((failures[key] ?? '') === reason) return;
             restoreScroll.current = list.current?.scrollTop ?? null;

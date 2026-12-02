@@ -820,7 +820,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       onClose={closeReviews}>
       <div className="review-inbox" onFocusCapture={event => {
         const target = event.target;
-        lastReviewFocus.current = target.closest('.important-notice, .review-inbox-question, .review-card') ? target : null;
+        lastReviewFocus.current = target.closest('.important-notices, .review-inbox-question, .review-card') ? target : null;
       }}>
         <div className="review-inbox-filters" role="group" aria-label="核对事项筛选" data-filter={reviewFilter}>
           {reviewFilters.map(([value, label], index) => {

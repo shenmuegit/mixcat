@@ -329,11 +329,22 @@ try {
   await poll(() => evaluate("document.activeElement.matches('[data-native-request-key=known-time] legend')"));
   await evaluate(`document.querySelector('${locate(4)}').focus()`);
   const newest = nativeQuestion('new-time', '先回答新增问题？', '2026-10-24T10:00:00Z');
-  await fixtureCall('notices', { requests: [...requests, newest] });
-  await poll(async () => (await titles())[0] === '先回答新增问题？');
+  const arrivals = Array.from({ length: 6 }, (_, index) => nativeQuestion(`arrival-${index}`, `批量新增问题 ${index + 1}`, `2026-10-24T${11 + index}:00:00Z`));
+  const outerScroll = await evaluate("document.querySelector('.review-inbox-body').scrollTop");
+  await fixtureCall('notices', { requests: [...requests, newest, ...arrivals] });
+  await poll(async () => (await titles())[0] === '批量新增问题 6');
   assert.match(await evaluate("document.activeElement.closest('li')?.textContent"), /核对最终发布说明/);
+  assert(await evaluate(`(() => {
+    const row = document.activeElement.closest('li'), list = row.closest('ul'), bounds = row.getBoundingClientRect();
+    const top = list.getBoundingClientRect().top + list.clientTop;
+    return bounds.top >= top - 1 && bounds.bottom <= top + list.clientHeight + 1;
+  })()`), 'A burst of newer requests leaves the focused row visible inside the scrolling list');
+  assert.equal(await evaluate("document.querySelector('.review-inbox-body').scrollTop"), outerScroll);
+  await screenshot('important-notices-after-arrival.png');
   await key('Enter', 'Enter', 13);
   await poll(() => evaluate("document.activeElement.matches('dialog [data-review-id=newer-material] h3')"));
+  await fixtureCall('notices', { requests: [...requests, newest] });
+  await poll(async () => (await titles())[0] === '先回答新增问题？');
   await click('dialog .review-inbox-filters button', '待核对');
   assert.deepEqual(await titles(), ['核对最终发布说明', '核对初版发布说明']);
   await click('dialog .review-inbox-filters button', '待回答');
@@ -370,8 +381,10 @@ try {
   await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.matches('${productMarker}')`));
   await click('.react-flow__node[data-id=design] .node-review-marker');
   assert.deepEqual(await titles(), ['另一个同名节点的材料']);
+  await evaluate("document.querySelector('dialog .important-notices ul').focus()");
   await fixtureCall('notices', { humanReviews: humanReviews.filter(item => item.nodeId === 'product') });
   await poll(() => evaluate("!document.querySelector('.react-flow__node[data-id=design] .node-review-marker') && !!document.querySelector('dialog .review-inbox-empty')"));
+  assert(await evaluate("document.activeElement.matches('dialog .review-inbox-filters [aria-pressed=true]')"));
   await click('dialog button[aria-label="关闭弹窗"]');
   await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement.matches('.react-flow__node[data-id=design]')"));
   console.log('Node reminders verified in the production renderer');
