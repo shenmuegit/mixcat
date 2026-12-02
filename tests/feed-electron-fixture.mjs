@@ -7,7 +7,7 @@ import { CommandDispatcher } from '../src/core/commands.ts';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openRendererFixture } from './human-review-electron-fixture.mjs';
 export async function openFeedFixture(t, options = {}) {
-  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, subscribeApp = false, inspectCommands = false, comfyWorkspace, ...engineOptions } = options;
+  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, subscribeApp = false, inspectCommands = false, comfyWorkspace, attachments, ...engineOptions } = options;
   const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'feed'), 'races-'));
   process.env.MIXCAT_HOST_CODEX_HOME ??= join(fixture, 'host');
   await seed?.(fixture);
@@ -51,6 +51,12 @@ export async function openFeedFixture(t, options = {}) {
           response.end(JSON.stringify(await comfyWorkspace(envelope.comfyWorkspace)));
           return;
         }
+        if (attachments && envelope.attachment) {
+          const { action, args } = envelope.attachment;
+          const result = action === 'choose' ? await attachments.choose(...args) : await attachments.preview(...args);
+          response.end(JSON.stringify(result));
+          return;
+        }
         onCommand?.(command, envelope.id);
         if (hold?.before && hold.match(command)) { const gate = hold; hold = null; gate.entered(command); await gate.promise; }
         if (rejectBefore?.match(command)) { const { error } = rejectBefore; rejectBefore = null; throw Error(error); }
@@ -80,6 +86,8 @@ export async function openFeedFixture(t, options = {}) {
       subscribeFeed: callback => subscribe('feed', callback),
       setFeedUnsaved: async () => {}, setUnsaved: async () => {},
       chooseDirectory: async () => ${JSON.stringify(chooseDirectory)},
+      ${attachments ? `chooseAttachments: (...args) => ipcRenderer.invoke('command', { attachment: { action: 'choose', args } }),
+      previewAttachment: (...args) => ipcRenderer.invoke('command', { attachment: { action: 'preview', args } }),` : ''}
       panel: async () => ({ panels: [], activePanelId: null }), subscribePanels: () => () => {},
     });
   `);
