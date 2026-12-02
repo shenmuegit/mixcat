@@ -138,6 +138,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
   const followingLatest = useRef(true);
   const pausedAtLocation = useRef(false);
   const executionGroupKeys = useRef({ entries: new Map<string, string>(), nextId: 0 });
+  const openHistoryTools = useRef(new Set<string>());
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const arrivals = useArrivingRecords(ordered.map(entry => entry.id), selectedNodeId, animateLive && !projectTimeline);
   useLayoutEffect(() => {
@@ -292,7 +293,13 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
                 animate={animateLive && !entry.fromHistory} reveal={reveal} locateLabel={entry.taskId ? '定位原任务' : '定位原消息'}
                 onLocate={original ? () => { focusEntry(original.id); } : undefined} />
               : type === 'plan' && typeof item.text === 'string' ? <ProjectMarkdown text={item.text} historical />
-              : entry.direction === 'event' ? <details className={`native-tool${historicalTool ? ' workspace-disclosure' : ''}`} data-tool-state={toolState}>
+              : entry.direction === 'event' ? <details className={`native-tool${historicalTool ? ' workspace-disclosure' : ''}`} data-tool-state={toolState}
+                open={projectTimeline ? openHistoryTools.current.has(entry.id) : undefined}
+                onToggle={projectTimeline ? event => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.currentTarget.open) openHistoryTools.current.add(entry.id);
+                  else openHistoryTools.current.delete(entry.id);
+                } : undefined}>
                 <summary aria-label={`执行记录 · ${toolName ?? '活动'}${toolStatus ? ` · ${toolStatus}` : ''}`}
                   onKeyDown={historicalTool ? toggleDisclosureWithSpace : undefined}>
                   <span className={projectTimeline ? 'native-tool-caption' : undefined}>
@@ -351,15 +358,12 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const state = visibleEntries.some(isFailedExecution) ? 'failed' : active ? 'active' : undefined;
       const historical = projectTimeline && visibleEntries.every(entry => !isExecutingEvent(entry) && !isCurrentTurn(entry, task));
       const title = task?.instruction?.split('\n')[0].trim();
-      let groupKey = first.id;
-      if (!projectTimeline) {
-        // Keep an existing disclosure mounted as records arrive or the preceding message changes.
-        const previous = visibleEntries.map(entry => executionGroupKeys.current.entries.get(entry.id))
-          .find(key => key !== undefined && !usedGroupKeys.has(key));
-        groupKey = previous ?? `execution-group:${nextGroupId++}`;
-        usedGroupKeys.add(groupKey);
-        for (const entry of visibleEntries) nextGroupKeys.set(entry.id, groupKey);
-      }
+      // Keep an existing disclosure mounted as live or saved records arrive.
+      const previous = visibleEntries.map(entry => executionGroupKeys.current.entries.get(entry.id))
+        .find(key => key !== undefined && !usedGroupKeys.has(key));
+      const groupKey = previous ?? `execution-group:${nextGroupId++}`;
+      usedGroupKeys.add(groupKey);
+      for (const entry of visibleEntries) nextGroupKeys.set(entry.id, groupKey);
       return <ExecutionRecordGroup key={groupKey} state={state} title={title} historical={historical} count={visibleEntries.length}>{rows}</ExecutionRecordGroup>;
     })}
     {tasks.filter(task => (task.status === 'failed' || task.status === 'needs_reconciliation' && task.steering !== 'sending') && entries.some(entry => entry.taskId === task.id)).map(task => (

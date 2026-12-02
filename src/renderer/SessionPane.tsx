@@ -23,7 +23,7 @@ import { ImageAttachmentPreview, type ImagePreviewItem } from './ImageAttachment
 import { useArrivingRecords } from './ConversationProcess';
 import { SessionMessageQueue } from './SessionMessageQueue';
 import type { WorkbenchRequest } from './ProjectManagement';
-import type { Execute } from './execute-command';
+import { commandMessage, type Execute } from './execute-command';
 const sessionTabs = [['conversation', '会话'], ['config', '配置'], ['panels', '工作面板']] as const;
 const reviewFilters = [['all', '全部'], ['questions', '待回答'], ['reviews', '待核对']] as const;
 type ReviewFilter = (typeof reviewFilters)[number][0];
@@ -391,6 +391,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const sessionRequest = useRef(0);
   const historyRequest = useRef(0);
   const historyReturnFocus = useRef<HTMLElement | null>(null);
+  const historyStatus = useRef<HTMLParagraphElement>(null);
+  const historyFeedbackId = useId();
+  useEffect(() => () => { historyRequest.current++; }, []);
   const resourceRequest = useRef(0);
   useEffect(() => { resourceRequest.current++; return () => { resourceRequest.current++; }; }, [project.id, selected?.id, tab, detailsOpen, historyOpen, reviewsOpen, obscured]);
   const [resourceIntent, setResourceIntent] = useState<{ nodeId: string; path: string } | null>(null);
@@ -398,8 +401,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     if (!resourceIntent || obscured || !visible) return;
     setResourceIntent(null); void openResource(resourceIntent.nodeId, { path: resourceIntent.path });
   }, [resourceIntent, obscured, visible]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyFailures, setHistoryFailures] = useState<string[]>([]);
+  const [historyLoading, setHistoryLoading] = useState<'initial' | 'retry' | null>(null);
+  const [historyFailures, setHistoryFailures] = useState<{ nodeId: string; reason: string }[]>([]);
+  const loadingInitialHistory = historyLoading === 'initial';
   const [location, setLocation] = useState<{ messageId: string; sourceNodeId?: string; history: boolean } | null>(null);
   useEffect(() => {
     if (!workRequest) return;
@@ -475,11 +479,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }, []);
   const loadedHistory = useRef(new Set<string>());
   useEffect(() => {
-    if (selected?.threadId && !selected.historyPending && nativeConnected && !loadedHistory.current.has(selected.threadId)) {
+    if (!historyOpen && selected?.threadId && !selected.historyPending && nativeConnected && !loadedHistory.current.has(selected.threadId)) {
       loadedHistory.current.add(selected.threadId);
       void execute({ type: 'read_history', projectId: project.id, nodeId: selected.id }).then(reply => { if (!reply || reply.historyPending) loadedHistory.current.delete(selected.threadId!); });
     }
-  }, [selected?.id, selected?.threadId, selected?.historyPending, nativeConnected]);
+  }, [historyOpen, selected?.id, selected?.threadId, selected?.historyPending, nativeConnected]);
   useEffect(() => {
     setCatalog(null);
     setCatalogError('');
@@ -512,19 +516,34 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     setHistoryOpen(false);
     if (restoreFocus && trigger) requestAnimationFrame(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); });
   }
-  async function openProjectHistory() {
+  async function readProjectHistory(nodeIds: string[], retryButton?: HTMLButtonElement) {
     const request = ++historyRequest.current;
-    if (!historyOpen && document.activeElement instanceof HTMLElement) historyReturnFocus.current = document.activeElement;
-    setHistoryOpen(true); setHistoryLoading(true); setHistoryFailures([]);
-    const failed: string[] = [];
+    setHistoryLoading(retryButton ? 'retry' : 'initial');
+    const failed: typeof historyFailures = [];
     try {
-      for (const node of historyNodes.filter(node => node.threadId && !node.threadId.startsWith('demo-'))) {
-        const reply = await execute({ type: 'read_history', projectId: project.id, nodeId: node.id });
-        if (!reply || reply.historyPending) failed.push(node.name);
+      for (const nodeId of nodeIds) {
+        let reason: string | undefined;
+        try {
+          const reply = await execute({ type: 'read_history', projectId: project.id, nodeId }, undefined, { handleFailure: 'caller' });
+          if (!reply) reason = '未收到原生历史读取结果。';
+          else if (reply.historyPending) {
+            const runtime = reply.snapshot.selected?.project.id === project.id ? reply.snapshot.runtime : null;
+            reason = (runtime?.connected === false && runtime.error) || '等待原生历史可用，可稍后重试。';
+          }
+        } catch (error) { reason = commandMessage(error) || '原生历史读取失败。'; }
         if (request !== historyRequest.current) return;
+        if (reason) failed.push({ nodeId, reason });
+      }
+      if (!failed.length && retryButton && document.activeElement === retryButton) {
+        historyStatus.current?.focus({ preventScroll: true });
       }
       setHistoryFailures(failed);
-    } finally { if (request === historyRequest.current) setHistoryLoading(false); }
+    } finally { if (request === historyRequest.current) setHistoryLoading(null); }
+  }
+  function openProjectHistory() {
+    if (!historyOpen && document.activeElement instanceof HTMLElement) historyReturnFocus.current = document.activeElement;
+    setHistoryOpen(true); setHistoryFailures([]);
+    void readProjectHistory(historyNodes.filter(node => node.threadId && !node.threadId.startsWith('demo-')).map(node => node.id));
   }
   function locateMessage(messageId: string) {
     const sourceNodeId = snapshot.messages?.find(message => message.message_id === messageId)?.fromNodeId
@@ -533,7 +552,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     setLatestConversation(null);
     setLocation({ messageId, sourceNodeId, history: !inNode });
     if (inNode) openNodeConversation(sourceNodeId!);
-    else void openProjectHistory();
+    else if (!historyOpen) openProjectHistory();
   }
   function openNodeConversation(id: string) {
     setSelectedId(id); setTab('conversation'); setDetailsOpen(true); closeProjectHistory();
@@ -653,8 +672,16 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       return;
     }
     const request = ++resourceRequest.current;
-    try { await window.mixcat.panel({ type: 'open', projectId: project.id, nodeId: targetNode.id, target: resource.path ? { type: 'file', path: resource.path } : { type: 'url', url: resource.url! } }); if (request !== resourceRequest.current) return; setSelectedId(targetNode.id); setTab('panels'); setHistoryOpen(false); setReviewScope(null); setDetailsOpen(true); }
-    catch (error) { if (request === resourceRequest.current) onError(error instanceof Error ? error.message : String(error)); }
+    try {
+      await window.mixcat.panel({ type: 'open', projectId: project.id, nodeId: targetNode.id,
+        target: resource.path ? { type: 'file', path: resource.path } : { type: 'url', url: resource.url! } });
+      if (request !== resourceRequest.current) return;
+      setSelectedId(targetNode.id);
+      setTab('panels');
+      closeProjectHistory();
+      setReviewScope(null);
+      setDetailsOpen(true);
+    } catch (error) { if (request === resourceRequest.current) onError(error instanceof Error ? error.message : String(error)); }
   }
   const modalOpen = obscured || historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview;
   const foregroundConversation = windowFocused && visible && tab === 'conversation' && !modalOpen;
@@ -782,7 +809,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         sessionRequest.current++; resourceRequest.current++;
         setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null);
         setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory();
-        setHistoryLoading(false); setHistoryFailures([]); setReviewScope(null); setTab('conversation');
+        setHistoryLoading(null); setHistoryFailures([]); setReviewScope(null); setTab('conversation');
       };
     },
     discard: id => {
@@ -951,11 +978,23 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       </div>
     </Dialog>}
     {historyOpen && !obscured && createPortal(<Dialog title="项目会话历史" className="project-history-modal" onClose={() => closeProjectHistory(true)}>
-      <p className="field-note">{entries.length} 条记录{historyLoading ? ' · 正在补齐原生历史…' : ''}</p>
-      {historyFailures.length > 0 && <p className="inline-warning">以下节点的原生历史暂未完整载入：{historyFailures.join('、')}。当前展示已保存记录。</p>}
-      {location?.history && !historyLoading && <p className="field-note" role="status">{locatedSource ? (snapshot.nodes.some(node => node.id === location.sourceNodeId) ? '已在项目历史定位原消息。' : '来源节点已移除，已在项目历史定位原消息。') : locatedEntry ? '来源节点的原始发送记录缺失，已定位保留的接收记录。' : '未找到原消息记录，当前已保存历史及可读取的原生历史中均无此条目。'}</p>}
+      <p className="field-note project-history-status" ref={historyStatus} role="status" tabIndex={-1}>{entries.length} 条记录{historyLoading ? ' · 正在补齐原生历史…' : ''}</p>
+      {historyFailures.length > 0 && <div className="inline-warning project-history-feedback">
+        <div id={historyFeedbackId} role="alert">
+          <p>部分原生历史暂未补齐，已保存的记录仍可查看。</p>
+          <ul>{historyFailures.map(({ nodeId, reason }) => <li key={nodeId}>
+            <NodeSource nodes={historyNodes} nodeId={nodeId} fallback="节点" />
+            <span>{reason}</span>
+          </li>)}</ul>
+        </div>
+        <button className="button secondary" type="button" aria-describedby={historyFeedbackId} aria-disabled={!!historyLoading || undefined}
+          onClick={event => { if (!historyLoading) void readProjectHistory(historyFailures.map(({ nodeId }) => nodeId), event.currentTarget); }}>
+          {historyLoading ? '正在重试…' : '重试补齐'}
+        </button>
+      </div>}
+      {location?.history && !loadingInitialHistory && <p className="field-note" role="status">{locatedSource ? (snapshot.nodes.some(node => node.id === location.sourceNodeId) ? '已在项目历史定位原消息。' : '来源节点已移除，已在项目历史定位原消息。') : locatedEntry ? '来源节点的原始发送记录缺失，已定位保留的接收记录。' : '未找到原消息记录，当前已保存历史及可读取的原生历史中均无此条目。'}</p>}
       <ConversationFeed entries={entries} nodes={historyNodes} tasks={snapshot.tasks} messages={snapshot.messages} projectRoot={project.root}
-        locatedEntryId={historyLoading ? undefined : location?.history ? locatedEntry?.id : taskLocationEntryId} locationRequest={historyLocationRequest}
+        locatedEntryId={loadingInitialHistory ? undefined : location?.history ? locatedEntry?.id : taskLocationEntryId} locationRequest={historyLocationRequest}
         onLocateMessage={locateMessage} onReturnToNode={returnToNodeConversation} projectTimeline onOpen={openResource} />
     </Dialog>, document.body)}
     {retry && <Dialog title="核对任务后重试" onClose={() => setRetry(null)}><div className="form-stack"><p className="inline-warning">请核对上次执行和已有成果，避免重复操作。</p><p>{retry.instruction}</p><label className="confirm-choice"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />我已核对，确认可以重试</label><button className="button primary" disabled={!confirmed || busy} onClick={async () => { if (await execute({ type: 'retry_task', projectId: project.id, taskId: retry.id, confirmed: true })) setRetry(null); }}>确认重试</button></div></Dialog>}

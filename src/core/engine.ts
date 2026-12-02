@@ -1025,7 +1025,8 @@ export class WorkflowEngine {
     if (this.templateSetups.has(state.project.id) && state.project.mode !== 'codex') return true;
     const before = new Map(state.conversation.map(entry => [entry.id, JSON.stringify(entry)]));
     const runtime = await this.runtime(state, state.project.mode);
-    if (!this.currentRuntime(state.project.id, runtime)) return;
+    // An invalidated connection cannot confirm that the history was read.
+    if (!this.currentRuntime(state.project.id, runtime)) return true;
     // Fresh Threads may have no durable history until the first turn finishes.
     if (runtime.freshThreads?.has(threadId)) return true;
     let confirmedSteering = false;
@@ -1045,7 +1046,7 @@ export class WorkflowEngine {
     try {
       do {
         const page = await runtime.client.rpc('thread/items/list', { threadId, sortDirection: 'asc', limit: 100, ...(cursor ? { cursor } : {}) });
-        if (!this.currentRuntime(state.project.id, runtime)) return;
+        if (!this.currentRuntime(state.project.id, runtime)) return true;
         if (!Array.isArray(page.data)) throw Object.assign(new Error('历史分页不可用。'), { code: -32601 });
         for (const entry of page.data) importItem(entry.turnId, entry.item, entry.startedAtMs, entry.completedAtMs);
         cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : undefined;
@@ -1053,10 +1054,10 @@ export class WorkflowEngine {
         if (cursor) seen.add(cursor);
       } while (cursor);
     } catch (error) {
-      if (!this.currentRuntime(state.project.id, runtime)) return;
+      if (!this.currentRuntime(state.project.id, runtime)) return true;
       if ((error as any).code !== -32601 && !String(error).includes('Unsupported deterministic demo method')) throw error;
       const result = await runtime.client.rpc('thread/read', { threadId, includeTurns: true });
-      if (!this.currentRuntime(state.project.id, runtime)) return;
+      if (!this.currentRuntime(state.project.id, runtime)) return true;
       for (const turn of result.thread?.turns ?? []) for (const item of turn.items ?? []) importItem(turn.id, item, turn.startedAt == null ? null : turn.startedAt * 1000, turn.completedAt == null ? null : turn.completedAt * 1000);
     }
     this.persist(state);
