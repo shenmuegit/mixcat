@@ -36,6 +36,16 @@ try {
   assert.equal(goal.objective, accepted.instruction); assert.deepEqual(goal.schedule, accepted.schedule);
   assert.equal((await browser.command({ type: 'list_feed_results', collectionId: primary.collectionId })).results.items.length, 0);
   await browser.poll(() => browser.evaluate('document.querySelector(".feed-plan")?.textContent.includes("每天关注公开技术动态")'), 'accepted goal rendered');
+  await browser.click('.feed-plan summary', '目标与计划');
+  const displayedSchedule = await browser.evaluate(`(() => {
+    const plan = document.querySelector('.feed-plan');
+    return [plan.open, plan.querySelector('summary span').textContent, plan.querySelector('p.muted').textContent];
+  })()`);
+  const nextDue = new Date(accepted.nextDueAt);
+  assert.deepEqual(displayedSchedule, [true, `每日 ${accepted.schedule.time} · UTC · 定时已启用`,
+    `下次 ${nextDue.toLocaleString('zh-CN', { hourCycle: 'h23', timeZone: 'UTC' })}`]);
+  await browser.screenshot('00-accepted-schedule.png');
+  await browser.click('.feed-plan summary', '目标与计划');
   await browser.evaluate('window.feedPushes=[]; window.stopFeedObservation=window.mixcat.subscribeFeed(value=>window.feedPushes.push(value))');
   release(primary.collectionId, 2);
   console.log(`Waiting for real scheduler boundary ${accepted.nextDueAt}; no manual run command.`);

@@ -60,13 +60,15 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   await poll(() => evaluate("document.querySelectorAll('.issue-table [data-issue-row]').length===3"));
   await screenshot('issue-controls.png');
   const toolbar = await evaluate(`(() => {
-    const search = document.querySelector('.issue-search').getBoundingClientRect();
     const filters = [...document.querySelectorAll('.issue-filter-controls select')];
-    return { below: filters[0].getBoundingClientRect().top >= search.bottom + 7,
-      sameRow: filters[0].getBoundingClientRect().top === filters[1].getBoundingClientRect().top,
+    const positions = ['.issue-search', '.issue-filter-controls', '.management-actions']
+      .map(selector => document.querySelector('.issue-workspace ' + selector).getBoundingClientRect());
+    const centers = positions.map(rect => rect.top + rect.height / 2);
+    return { aligned: Math.max(...centers) - Math.min(...centers) <= 1,
+      ordered: positions[0].right + 7 <= positions[1].left && positions[1].right + 7 <= positions[2].left,
       sizes: filters.map(field=>[field.getBoundingClientRect().height, getComputedStyle(field).borderRadius]) };
   })()`);
-  assert.deepEqual(toolbar, { below: true, sameRow: true, sizes: [[36, '8px'], [36, '8px']] });
+  assert.deepEqual(toolbar, { aligned: true, ordered: true, sizes: [[36, '8px'], [36, '8px']] });
   assert(await evaluate("(() => { const e=[...document.querySelectorAll('.issue-status')].find(e=>e.textContent==='阻塞');const s=getComputedStyle(e);return e.tabIndex===-1&&s.borderRadius==='6px'&&s.backgroundColor!=='rgba(0, 0, 0, 0)'; })()"));
   const rows = () => evaluate("[...document.querySelectorAll('.issue-title strong')].map(title=>title.textContent)");
   await select(status, 'open');
@@ -105,12 +107,20 @@ test('Issue filters and node status keep their layout, keyboard controls and ori
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await select(status, '');
   await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 720, deviceScaleFactor: 1.25, mobile: false });
-  assert(await evaluate(`document.querySelector(${JSON.stringify(owner)}).getBoundingClientRect().right <= innerWidth`));
+  await poll(() => evaluate('innerWidth === 880 && !!document.querySelector(".app-shell-compact")'));
+  assert(await evaluate(`(() => {
+    const search = document.querySelector('.issue-search').getBoundingClientRect();
+    const status = document.querySelector(${JSON.stringify(status)}).getBoundingClientRect();
+    const owner = document.querySelector(${JSON.stringify(owner)}).getBoundingClientRect();
+    const actions = document.querySelector('.management-actions').getBoundingClientRect();
+    return status.top >= search.bottom + 7 && status.top === owner.top && owner.right < actions.left && actions.right <= innerWidth;
+  })()`), 'the narrow toolbar places both filters and actions below the search');
+  await screenshot('issue-controls-compact.png');
   await evaluate("document.querySelector('.issue-workspace .management-list').style.inlineSize='360px'");
   await poll(() => evaluate(`(() => {
     const a=document.querySelector(${JSON.stringify(status)}).getBoundingClientRect();
     const b=document.querySelector(${JSON.stringify(owner)}).getBoundingClientRect();
-    return b.top>=a.bottom+7&&b.right<=document.querySelector('.issue-filter-bar').getBoundingClientRect().right;
+    return b.top>=a.bottom+7&&b.right<=document.querySelector('.management-filters').getBoundingClientRect().right;
   })()`));
   assert(await evaluate(`(() => {
     const row = document.querySelector('[data-issue-row="${blocked.id}"]');

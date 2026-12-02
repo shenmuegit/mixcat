@@ -47,18 +47,24 @@ export function calendarWeeks(month: string): (string | null)[][] {
 }
 
 type Execution = { name: string; timestamp: string };
+type LocalTime = { date: string; time: string; offset: string };
 
-export type LocalExecution = Execution & { date: string; time: string; offset: string };
+export type LocalExecution = Execution & LocalTime;
 
-export function localExecutions(executions: Execution[], timeZone: string): LocalExecution[] {
+export function localTimeFormatter(timeZone: string, timeZoneName: 'shortOffset' | 'longOffset' = 'shortOffset') {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-    hourCycle: 'h23', timeZoneName: 'shortOffset',
+    hourCycle: 'h23', timeZoneName,
   });
-  return executions.map(execution => {
-    const parts = Object.fromEntries(formatter.formatToParts(new Date(execution.timestamp)).map(part => [part.type, part.value]));
-    return { ...execution, date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`, offset: parts.timeZoneName };
-  });
+  return (timestamp: string): LocalTime => {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(timestamp)).map(part => [part.type, part.value]));
+    return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}`, offset: parts.timeZoneName };
+  };
+}
+
+export function localExecutions(executions: Execution[], timeZone: string): LocalExecution[] {
+  const formatLocalTime = localTimeFormatter(timeZone);
+  return executions.map(execution => ({ ...execution, ...formatLocalTime(execution.timestamp) }));
 }
 
 export function executionsBetween(executions: LocalExecution[], start: string, end = start): LocalExecution[] {

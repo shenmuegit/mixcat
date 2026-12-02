@@ -571,25 +571,23 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           className={kind === 'document' ? 'document-tree-search' : 'issue-search'}
           placeholder={kind === 'document' ? '搜索文档' : '搜索 Issue 标题、编号或正文'}
           clearLabel={kind === 'document' ? '清除文档搜索' : '清除 Issue 搜索'} busy={searchPending} />
+        {kind === 'issue' && <div className="issue-filter-controls" role="group" aria-label="Issue 筛选">
+          <IssueSelect ref={statusFilterRef} aria-label="筛选 Issue 状态" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <option value="">全部状态</option>
+            {issueFilterStatuses.map(status => <option key={status} value={status}>{itemStatuses[status]}</option>)}
+          </IssueSelect>
+          <IssueSelect ref={ownerFilterRef} aria-label="筛选 Issue 负责人" title={ownerFilter ? ownerLabel(ownerFilter) : undefined} value={ownerFilter} onChange={event => setOwnerFilter(event.target.value)}>
+            <option value="">全部负责人</option>
+            <option value={unassignedOwner}>未分配</option>
+            <option value="user">我</option>
+            {[...ownerIds].map(id => <option key={id} value={id}>{ownerLabel(id)}</option>)}
+          </IssueSelect>
+        </div>}
         {actions}
-        {kind === 'issue' && <div className="issue-filter-bar">
-          <div className="issue-filter-controls" role="group" aria-label="Issue 筛选">
-            <IssueSelect ref={statusFilterRef} aria-label="筛选 Issue 状态" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
-              <option value="">全部状态</option>
-              {issueFilterStatuses.map(status => <option key={status} value={status}>{itemStatuses[status]}</option>)}
-            </IssueSelect>
-            <IssueSelect ref={ownerFilterRef} aria-label="筛选 Issue 负责人" title={ownerFilter ? ownerLabel(ownerFilter) : undefined} value={ownerFilter} onChange={event => setOwnerFilter(event.target.value)}>
-              <option value="">全部负责人</option>
-              <option value={unassignedOwner}>未分配</option>
-              <option value="user">我</option>
-              {[...ownerIds].map(id => <option key={id} value={id}>{ownerLabel(id)}</option>)}
-            </IssueSelect>
-          </div>
-          {filtering && <div className="issue-filter-chips" aria-label="已应用筛选" role="group">
-            {searching && <RemovableTag removeLabel="清除关键词筛选" title={searchText} onRemove={clearIssueSearch}><span>关键词</span><strong>{searchText}</strong></RemovableTag>}
-            {statusFilter && <RemovableTag removeLabel="清除状态筛选" onRemove={() => { setStatusFilter(''); statusFilterRef.current?.focus(); }}><span>状态</span><strong>{itemStatuses[statusFilter]}</strong></RemovableTag>}
-            {ownerFilter && <RemovableTag removeLabel="清除负责人筛选" title={ownerLabel(ownerFilter)} onRemove={() => { setOwnerFilter(''); ownerFilterRef.current?.focus(); }}><span>负责人</span><strong>{ownerLabel(ownerFilter)}</strong></RemovableTag>}
-          </div>}
+        {kind === 'issue' && filtering && <div className="issue-filter-chips" aria-label="已应用筛选" role="group">
+          {searching && <RemovableTag removeLabel="清除关键词筛选" title={searchText} onRemove={clearIssueSearch}><span>关键词</span><strong>{searchText}</strong></RemovableTag>}
+          {statusFilter && <RemovableTag removeLabel="清除状态筛选" onRemove={() => { setStatusFilter(''); statusFilterRef.current?.focus(); }}><span>状态</span><strong>{itemStatuses[statusFilter]}</strong></RemovableTag>}
+          {ownerFilter && <RemovableTag removeLabel="清除负责人筛选" title={ownerLabel(ownerFilter)} onRemove={() => { setOwnerFilter(''); ownerFilterRef.current?.focus(); }}><span>负责人</span><strong>{ownerLabel(ownerFilter)}</strong></RemovableTag>}
         </div>}
       </div>
       {searchFailed && <div className={kind === 'document' ? 'document-search-feedback' : 'issue-search-feedback'} role="alert"><span>{kind === 'document' ? '文档搜索失败。' : 'Issue 搜索失败。'}</span><button type="button" className="text-button" onClick={() => { setSearchFailure(''); setSearchRetry(current => current + 1); filterSearchRef.current?.focus(); }}>重试搜索</button></div>}
