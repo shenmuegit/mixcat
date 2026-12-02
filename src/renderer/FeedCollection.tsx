@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionDetail, FeedCommand, FeedConversationEntry, FeedEntry, FeedRun, FeedRunResult, FeedSchedule } from '../shared/feed';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
 import { NativeRequestCard } from './NativeRequests';
-import { submitFeedOnEnter, useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
+import { feedErrorMessage, submitFeedOnEnter, useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
 import type { FeedExecute } from './FeedWorkspace';
 import { Icon } from './Icon';
 import { FeedModelPicker } from './FeedModelPicker';
 import { FeedNotion, type FeedNotionDirectory } from './FeedNotion';
-import { ReadingPlaceholder, updateScrollEdge } from './ReadingFeedback';
+import { ReadingFailure, ReadingPlaceholder, ReadingStatus, updateScrollEdge } from './ReadingFeedback';
 export const feedRunLabel = (run: Pick<FeedRun, 'status'>) => ({ queued: '已排队', waiting_account: '等待连接', starting: '正在启动', running: '执行中', stopping: '正在停止', stopped: '已停止', completed: '执行完成', failed: '执行失败', needs_reconciliation: '执行结果未知，需核对', cancelled: '已撤回', steered: '已插队' }[run.status]);
 export function feedTime(value?: string | null, timeZone?: string) { if (!value || !Number.isFinite(Date.parse(value))) return '时间未确认'; try { return new Date(value).toLocaleString('zh-CN', { hourCycle: 'h23', ...(timeZone ? { timeZone } : {}) }); } catch { return value; } }
 export function scheduleLabel(schedule: FeedSchedule) { return schedule.frequency === 'manual' ? '尚未设置定时' : `${schedule.frequency === 'daily' ? '每日' : `每周${['日','一','二','三','四','五','六'][schedule.weekday]}`} ${schedule.time} · ${schedule.timeZone} · ${schedule.enabled ? '定时已启用' : '定时已暂停'}`; }
 export function FeedResult({ entry, collectedAt }: { entry: FeedEntry; collectedAt: string }) {
-  return <article className="feed-result feed-results" aria-label="执行结果"><p className="feed-result-label">执行结果 · {feedTime(collectedAt)}</p><h3>{entry.title}</h3><ReferenceNavigation.Provider value={null}><ProjectMarkdown text={entry.body} /></ReferenceNavigation.Provider></article>;
+  return <FeedResultContent title={entry.title} collectedAt={collectedAt}><ProjectMarkdown text={entry.body} /></FeedResultContent>;
+}
+
+function FeedResultContent({ title, collectedAt, children }: { title: string; collectedAt: string; children: ReactNode }) {
+  return <article className="feed-result feed-results" aria-label="执行结果">
+    <p className="feed-result-label">执行结果 · {feedTime(collectedAt)}</p>
+    <h3>{title}</h3>
+    <ReferenceNavigation.Provider value={null}>{children}</ReferenceNavigation.Provider>
+  </article>;
 }
 type FeedPageState = Pick<ReturnType<typeof useFeedPage>, 'cursor' | 'loading' | 'more' | 'moreError'>;
 
@@ -61,11 +69,21 @@ function restoreRecordOffset(viewport: HTMLElement, row: HTMLElement, offset: nu
   viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
 }
 
-function FeedResultDrawer({ id, page, execute, revision, error, active, overlay, onRetry, onClose }: { id: string; page: ReturnType<typeof useFeedPage<FeedRunResult>>; execute: FeedExecute; revision: string; error: string; active: boolean; overlay: boolean; onRetry(): void; onClose(): void }) {
+function FeedResultDrawer({ id, page, execute, revision, active, overlay, onRetry, onClose }: { id: string; page: ReturnType<typeof useFeedPage<FeedRunResult>>; execute: FeedExecute; revision: string; active: boolean; overlay: boolean; onRetry(): void; onClose(): void }) {
   const results = page.items;
   const [selected, select] = useState<FeedRunResult | undefined>(results[0]);
   const [entry, setEntry] = useState<FeedEntry | null>(null), [failure, setFailure] = useState<{ id: string; message: string }>(), [retry, setRetry] = useState(0);
   const readError = failure?.id === selected?.entryId ? failure?.message : undefined;
+  const openedEntry = entry?.id === selected?.entryId ? entry : null;
+  const readFeedback = readError ? { message: readError, retryLabel: '重试读取结果', onRetry: () => setRetry(value => value + 1) } : null;
+  const listFeedback = page.readError ? { message: page.readError, retryLabel: '重试读取列表', onRetry } : null;
+  const loadedBodyFeedback = openedEntry ? readFeedback : null;
+  const loadedListFeedback = page.loaded ? listFeedback : null;
+  const headerFeedback = loadedBodyFeedback && loadedListFeedback
+    ? { message: `${loadedListFeedback.message} · ${loadedBodyFeedback.message}`, retryLabel: '重试读取列表和正文', onRetry }
+    : loadedBodyFeedback ?? loadedListFeedback;
+  const readingList = !listFeedback && !results.length && !selected && !page.loaded;
+  const readingBody = !!selected && !openedEntry && !readFeedback;
   const missing = useRef(new Set<string>());
   const heading = useRef<HTMLHeadingElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -99,25 +117,33 @@ function FeedResultDrawer({ id, page, execute, revision, error, active, overlay,
         setEntry(null);
         missing.current.add(selected.entryId);
         select(undefined);
-      } else setFailure({ id: selected.entryId, message: String(caught) });
+      } else setFailure({ id: selected.entryId, message: feedErrorMessage(caught) });
     });
     return () => { cancelled = true; };
   }, [selected?.entryId, revision, retry]);
   return <dialog id={id} ref={drawer} className="feed-result-drawer" data-overlay={overlay ? '' : undefined}
     aria-labelledby={`${id}-heading`} onCancel={event => { event.preventDefault(); onClose(); }}
     onKeyDown={event => { if (!overlay && event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); onClose(); } }}>
-    <header><h2 id={`${id}-heading`} ref={heading} tabIndex={-1}>执行结果</h2><button type="button" className="icon-button" aria-label="关闭执行结果" onClick={onClose}><Icon name="close" size={18} /></button></header>
-    {error && <p className="inline-error" role="alert">{error}<button className="text-button" onClick={onRetry}>重试读取列表</button></p>}
+    <header>
+      <h2 id={`${id}-heading`} ref={heading} tabIndex={-1}>执行结果</h2>
+      {headerFeedback && <ReadingFailure compact {...headerFeedback} />}
+      <button type="button" className="icon-button" aria-label="关闭执行结果" onClick={onClose}><Icon name="close" size={18} /></button>
+    </header>
+    {listFeedback && !page.loaded && <ReadingFailure {...listFeedback} />}
     <nav ref={resultsList} className="feed-result-list scroll-edge" aria-label="已保存成果" tabIndex={0} onScroll={updateScrollEdge}>
-      {!error && !results.length && !selected && !page.loaded && <ReadingPlaceholder label="正在读取结果…" list />}
+      <ReadingStatus label={readingList ? '正在读取结果…' : ''} />
+      {readingList && <ReadingPlaceholder kind="list" />}
       {results.filter(result => !missing.current.has(result.entryId)).map(result => <button type="button" key={result.discoveryId} data-result-id={result.entryId} aria-pressed={selected?.discoveryId === result.discoveryId} onClick={() => select(result)}><span title={result.title}>{result.title}</span><time dateTime={result.collectedAt}>{feedTime(result.collectedAt)}</time></button>)}
       <FeedPageControl page={page} region={resultsList} label="加载更多结果" retryLabel="重试加载更多结果" />
     </nav>
-    {!error && !results.length && !selected && page.loaded && <p className="muted" role="status">暂无已保存的执行结果</p>}
+    {!listFeedback && !results.length && !selected && page.loaded && <p className="muted" role="status">暂无已保存的执行结果</p>}
     <div className="feed-result-drawer-content" aria-label="结果正文" tabIndex={0}>
-      {selected && readError && <p className="inline-error" role="alert">{readError}<button type="button" className="text-button" onClick={() => setRetry(value => value + 1)}>重试读取结果</button></p>}
-      {selected && !readError && entry?.id !== selected.entryId && <ReadingPlaceholder label="正在读取结果…" />}
-      {selected && entry?.id === selected.entryId && <FeedResult key={entry.id} entry={entry} collectedAt={selected.collectedAt} />}
+      <ReadingStatus label={readingBody ? '正在读取结果…' : ''} />
+      {selected && <FeedResultContent key={selected.entryId} title={openedEntry?.title ?? selected.title} collectedAt={selected.collectedAt}>
+        {openedEntry ? <ProjectMarkdown text={openedEntry.body} />
+          : readFeedback ? <ReadingFailure {...readFeedback} />
+          : <ReadingPlaceholder kind="body" />}
+      </FeedResultContent>}
     </div>
   </dialog>;
 }
@@ -161,6 +187,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   const c = detail.collection;
   const [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
   const [entries, setEntries] = useState<Record<string, FeedEntry>>({});
+  const [entryErrors, setEntryErrors] = useState<Record<string, string>>({});
   const [resultsOpen, setResultsOpen] = useState(false), resultsTrigger = useRef<HTMLButtonElement>(null);
   const [compactResults, setCompactResults] = useState(false), collectionBody = useRef<HTMLDivElement>(null);
   const [notionOpen, setNotionOpen] = useState(false);
@@ -209,7 +236,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   const history = useFeedPage<FeedConversationEntry>({ type: 'read_feed_history', collectionId: c.id }, 'history', execute, version, fail, {
     localMoreError: true, beforeMoreCommit: rememberVisibleRecord,
   });
-  const results = useFeedPage<FeedRunResult>({ type: 'list_feed_results', collectionId: c.id }, 'results', execute, version, fail, { localMoreError: true });
+  const results = useFeedPage<FeedRunResult>({ type: 'list_feed_results', collectionId: c.id }, 'results', execute, version, fail, { localMoreError: true, localReadError: true });
   const runs = useFeedPage<FeedRun>({ type: 'list_feed_runs', collectionId: c.id }, 'runs', execute, version, fail);
   useEffect(() => {
     if (!error && runs.cursor && !runs.loading && history.items.some(item => item.id.startsWith('input:') && item.runId && !runs.items.some(run => run.id === item.runId))) runs.more();
@@ -217,9 +244,22 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   const resultIds = JSON.stringify(results.items.map(item => item.entryId));
   useEffect(() => {
     let cancelled = false;
-    void Promise.all((JSON.parse(resultIds) as string[]).map(async entryId => (await execute({ type: 'get_feed_entry', entryId })).entry!)).then(values => {
-      if (!cancelled) setEntries(Object.fromEntries(values.map(entry => [entry.id, entry])));
-    }).catch(caught => { if (!cancelled) fail(String(caught)); });
+    void Promise.all((JSON.parse(resultIds) as string[]).map(async entryId => {
+      try {
+        const { entry } = await execute({ type: 'get_feed_entry', entryId });
+        if (!entry) throw new Error('采集结果未返回正文。');
+        return { entryId, entry };
+      } catch (error) {
+        return { entryId, error: feedErrorMessage(error) };
+      }
+    })).then(values => {
+      if (cancelled) return;
+      setEntries(previous => Object.fromEntries(values.flatMap(({ entryId, entry, error }) => {
+        const availableEntry = entry ?? (error?.includes('信息条目不存在') ? undefined : previous[entryId]);
+        return availableEntry ? [[entryId, availableEntry]] : [];
+      })));
+      setEntryErrors(Object.fromEntries(values.flatMap(({ entryId, error }) => error ? [[entryId, error]] : [])));
+    });
     return () => { cancelled = true; };
   }, [c.id, resultIds, version]);
   const message = useFeedForm(`collection:${c.id}:message`, emptyMessage, memory);
@@ -305,6 +345,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     {detail.runtime?.error && <p className="inline-error" role="status">{detail.runtime.error}</p>}
     {detail.attention.filter(run => run.status === 'failed').map(run => <p className="inline-error" role="status" key={run.id}>{run.error || '执行失败，请在对话中重试。'}</p>)}
     {error && <p className="inline-error" role="alert">{error}<button className="text-button" onClick={refreshed}>重试读取</button></p>}
+    {!resultsOpen && results.readError && <ReadingFailure message={results.readError} retryLabel="重试读取列表" onRetry={refreshed} />}
     <div className="feed-actions">
       {action.value.pending && !action.busy && <button className="button secondary" disabled={disabled} onClick={() => void perform(action.value.pending!.command)}>重试原操作</button>}
       {detail.activeRun && <button className="button secondary" disabled={disabled || action.busy} onClick={() => void perform({ type: detail.activeRun!.status === 'needs_reconciliation' ? 'reconcile_feed_run' : 'stop_feed_run', runId: detail.activeRun!.id, requestId: crypto.randomUUID() })}>{detail.activeRun.status === 'needs_reconciliation' ? '核对原生执行' : '停止本次运行'}</button>}
@@ -319,7 +360,12 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
           const { id, item, result } = group[0];
           const run = item ? runs.items.find(run => run.id === item.runId) : undefined;
           const groupKey = groupKeys[index];
-          return group.length > 1 ? <FeedActivityGroup key={groupKey} recordId={groupKey} items={group.map(entry => entry.item!)} run={run} /> : item ? <FeedMessage key={id} item={item} run={run} /> : <div key={id} data-feed-item={id}>{result && entries[result.entryId] ? <FeedResult entry={entries[result.entryId]} collectedAt={result.collectedAt} /> : <p role="status">正在读取结果…</p>}</div>;
+          const entry = result && entries[result.entryId], entryError = result && entryErrors[result.entryId];
+          return group.length > 1 ? <FeedActivityGroup key={groupKey} recordId={groupKey} items={group.map(entry => entry.item!)} run={run} /> : item ? <FeedMessage key={id} item={item} run={run} /> : <div key={id} data-feed-item={id}>
+            {result && entry ? <FeedResult entry={entry} collectedAt={result.collectedAt} />
+              : entryError ? <ReadingFailure message={entryError} retryLabel="重试读取结果" onRetry={refreshed} />
+              : <p role="status">正在读取结果…</p>}
+          </div>;
         })}</ReferenceNavigation.Provider>
         {!transcript.length && <p className="muted">和 Codex 沟通你想持续关注的内容。</p>}
         </div>
@@ -342,7 +388,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
           </div>
         </form>
       </section>
-      {resultsOpen && <FeedResultDrawer id={`feed-results-${c.id}`} page={results} execute={execute} revision={version} error={error} active={active} overlay={compactResults && !notionOpen} onRetry={refreshed} onClose={closeResults} />}
+      {resultsOpen && <FeedResultDrawer id={`feed-results-${c.id}`} page={results} execute={execute} revision={version} active={active} overlay={compactResults && !notionOpen} onRetry={refreshed} onClose={closeResults} />}
     </div>
   </section>;
 }

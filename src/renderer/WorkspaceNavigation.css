@@ -407,24 +407,44 @@ body:has(.app-shell-settings) { min-width: 0; }
 .item-detail-actions > .item-path { flex: 1; margin-inline-end: auto; }
 
 .reading-placeholder {
-  padding: 16px 2px;
   min-width: 0;
   width: 100%;
 }
-.reading-placeholder-lines { display: grid; gap: 12px; max-width: 65ch; }
+.reading-placeholder-lines { display: grid; gap: 12px; }
 .reading-placeholder-lines > span {
   display: block;
-  min-height: 14px;
+  height: 14px;
   background: var(--theme-subtle);
-  border-radius: 4px;
+  border-radius: 6px;
 }
-.reading-placeholder-lines > :first-child { width: min(240px, 72%); min-height: 24px; }
-.reading-placeholder-lines > :nth-child(3) { width: 88%; }
-.reading-placeholder-lines > :nth-child(4) { width: 69%; }
-.reading-placeholder-list { padding: 4px; }
-.reading-placeholder-list .reading-placeholder-lines { gap: 4px; max-width: none; }
-.reading-placeholder-list .reading-placeholder-lines > span { min-height: 32px; width: 100%; }
-.document-form, .feed-result-drawer-content > .feed-result { animation: workspace-content-enter 120ms ease-out; }
+.reading-placeholder-lines > .reading-placeholder-title {
+  width: min(240px, 100%);
+  height: 24px;
+  margin-block-end: 16px;
+  border-radius: 8px;
+}
+.reading-placeholder-lines > :nth-last-child(2) { width: 88%; }
+.reading-placeholder-lines > :last-child { width: 69%; }
+.reading-placeholder[data-kind=list] .reading-placeholder-lines { gap: 4px; }
+.reading-placeholder[data-kind=list] .reading-placeholder-lines > span { height: 32px; width: 100%; }
+.reading-failure {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--theme-subtle);
+  color: var(--theme-danger);
+  font-size: 12px;
+  line-height: 18px;
+}
+.reading-failure > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.reading-failure > button { flex: none; padding: 3px 6px; white-space: nowrap; }
+.reading-failure[data-compact] { gap: 4px; padding: 0; background: transparent; }
+.reading-failure[data-compact] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reading-failure[data-compact] > button { block-size: 24px; padding-block: 0; line-height: 18px; }
+.document-form, .feed-result-drawer-content > .feed-result > .project-markdown { animation: workspace-content-enter 120ms ease-out; }
 
 .scroll-edge::before {
   content: '';
@@ -461,7 +481,7 @@ body:has(.app-shell-settings) { min-width: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .theme-choice { transition: none; }
-  .settings-layout > section, .item-path-parents, .document-form, .feed-result-drawer-content > .feed-result,
+  .settings-layout > section, .item-path-parents, .document-form, .feed-result-drawer-content > .feed-result > .project-markdown,
   .modal:has(> .provider-connection-form)[open] { animation: none; }
   .scroll-edge::before {
     opacity: 0;

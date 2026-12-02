@@ -90,9 +90,10 @@
 @keyframes feed-result-backdrop{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){.feed-result-drawer::backdrop{animation:none}}
 .feed-result-drawer>header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:12px 0}
-.feed-result-drawer>header h2{font-size:16px;margin:0}
+.feed-result-drawer>header h2{font-size:16px;margin:0;flex:none}
+.feed-result-drawer>header .reading-failure{flex:1}
 .feed-result-drawer>.muted{padding:16px 0}
-.feed-result-drawer>.inline-error{flex:none;max-height:25%;overflow:auto}
+.feed-result-drawer>.reading-failure{flex:none;max-height:25%;overflow:auto}
 .feed-result-list{display:flex;flex-direction:column;flex:none;max-height:30%;min-height:0;overflow:auto;overscroll-behavior:contain;padding:4px}
 .feed-result-list>button{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;flex:none;min-height:32px;text-align:left;border:0;border-radius:6px;padding:4px 8px;background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}
 .feed-result-list>button+button{margin-top:4px}

@@ -3,7 +3,7 @@ import type { FeedCommand, FeedCommandResult, FeedPage } from '../shared/feed';
 import { COMMAND_JSON_LIMIT } from '../shared/commands';
 import type { FeedExecute } from './FeedWorkspace';
 
-function feedErrorMessage(error: unknown) {
+export function feedErrorMessage(error: unknown) {
   const detail = error instanceof Error ? error.message : String(error);
   return detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
 }
@@ -101,12 +101,13 @@ export function useFeedForm<T>(key: string, initial: T, memory?: FeedFormMemory)
 
 type FeedPagePresentation = {
   localMoreError: boolean;
+  localReadError?: boolean;
   beforeMoreCommit?: () => void;
 };
 
 export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' | 'results' | 'failures' | 'collectionPage', execute: FeedExecute, revision: string | number, onError: (error: string) => void, presentation?: FeedPagePresentation) {
   const [items, setItems] = useState<T[]>([]), [cursor, setCursor] = useState<string | null>(null), [loading, setLoading] = useState(false);
-  const [moreError, setMoreError] = useState('');
+  const [moreError, setMoreError] = useState(''), [readError, setReadError] = useState('');
   const [pageRequest, requestPage] = useState(0);
   const cache = useRef(new Map<string, { items: T[]; cursor: string | null; pages: number; revision: string | number }>());
   const loadingRef = useRef(false);
@@ -123,6 +124,7 @@ export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' |
       loadingRef.current = false;
       setLoading(false);
       setMoreError('');
+      setReadError('');
       setItems(saved?.items ?? []);
       setCursor(saved?.cursor ?? null);
     }
@@ -152,11 +154,14 @@ export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' |
       cache.current.set(scope, { items: rows, cursor: next, pages: pages.current, revision });
       setItems(rows);
       setCursor(next);
+      setReadError('');
     })().catch(error => {
       if (token !== sequence.current) return;
       pages.current = cache.current.get(scope)?.pages ?? 1;
       if (loadingRef.current && presentationRef.current?.localMoreError) {
         setMoreError(feedErrorMessage(error) || '读取失败，请重试。');
+      } else if (presentationRef.current?.localReadError) {
+        setReadError(feedErrorMessage(error) || '读取失败，请重试。');
       } else errorRef.current(String(error));
     }).finally(() => {
       if (token === sequence.current) { loadingRef.current = false; setLoading(false); }
@@ -172,5 +177,5 @@ export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' |
     setLoading(true);
     requestPage(value => value + 1);
   }
-  return { items, cursor, more, loading, moreError, loaded: cache.current.has(scope) };
+  return { items, cursor, more, loading, moreError, readError, loaded: cache.current.has(scope) };
 }
