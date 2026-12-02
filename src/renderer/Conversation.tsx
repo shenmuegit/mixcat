@@ -79,12 +79,6 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const arrivals = useArrivingRecords(ordered.map(entry => entry.id), selectedNodeId, animateLive && !projectTimeline);
   useLayoutEffect(() => {
-    const element = feed.current;
-    if (!selectedNodeId || !element?.getClientRects().length || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const fade = element.animate([{ opacity: 0.8 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
-    return () => fade.cancel();
-  }, [selectedNodeId]);
-  useLayoutEffect(() => {
     const content = feed.current, viewport = content?.closest<HTMLElement>('.session-scroll');
     if (!content || !viewport) return;
     pausedAtLocation.current = false;

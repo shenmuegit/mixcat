@@ -159,6 +159,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const setSelectedId = (id: string) => onSelect?.(id), setDetailsOpen = (value: boolean) => { if (value) onOpen?.(); };
   const [latestConversation, setLatestConversation] = useState<{ nodeId: string } | null>(null);
   const [tab, setTab] = useState<(typeof sessionTabs)[number][0]>('conversation');
+  const messageStack = useRef<HTMLDivElement>(null);
+  const previousConversationNode = useRef(selected?.id);
   const localReviewActions = useRef(new Map<string, ReviewAction>());
   const actionStore = reviewActions ?? localReviewActions.current;
   const [drafts, setDrafts] = useState<SessionDrafts>({});
@@ -541,8 +543,21 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     catch (error) { if (request === resourceRequest.current) onError(error instanceof Error ? error.message : String(error)); }
   }
   const modalOpen = obscured || historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview;
-  const foregroundActivity = windowFocused && visible && tab === 'conversation' && !modalOpen && nativeConnected
-    && selected?.status === 'running' && !!runningTask?.turnId;
+  const foregroundConversation = windowFocused && visible && tab === 'conversation' && !modalOpen;
+  useLayoutEffect(() => {
+    const previous = previousConversationNode.current;
+    previousConversationNode.current = selected?.id;
+    const stack = messageStack.current;
+    if (!stack || !previous || !selected?.id || previous === selected.id) return;
+    // Existing questions move with the message region. Only new questions animate on their own.
+    for (const animation of stack.getAnimations({ subtree: true })) {
+      if (animation instanceof CSSAnimation && animation.animationName === 'review-question-arrive') animation.cancel();
+    }
+    if (!foregroundConversation || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const fade = stack.animate([{ opacity: 0.8 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+    return () => fade.cancel();
+  }, [selected?.id, foregroundConversation]);
+  const foregroundActivity = foregroundConversation && nativeConnected && selected?.status === 'running' && !!runningTask?.turnId;
   useLayoutEffect(() => {
     const previous = previousActivity.current;
     const sameNode = previous.projectId === project.id && previous.nodeId === selected?.id;
@@ -563,7 +578,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     return () => cancelAnimationFrame(frame);
   }, [selected?.id, tab, visible, modalOpen]);
   const arrivingAttachments = useArrivingRecords(draft.attachments.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []), selected?.id,
-    windowFocused && visible && tab === 'conversation' && !modalOpen);
+    foregroundConversation);
   function renderAttachments() {
     if (!selected || !tiles.length) return null;
     const nodeId = selected.id;
@@ -647,14 +662,14 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         </div>
         <div id="node-conversation-panel" role="tabpanel" aria-labelledby="tab-conversation" className="session-conversation" hidden={tab !== 'conversation'}>
           <div className="detail-scroll session-scroll scroll-edge" tabIndex={0} role="region" aria-label="节点会话消息" onScroll={updateScrollEdge}>
-            <div className="session-message-stack">
+            <div className="session-message-stack" ref={messageStack}>
               {reviewWaits.length > 0 && <div className="field-note" role="status">
                 {reviewWaits.length} 条任务等待人工核对。输入会保存，通过后才执行。
                 {reviewWaits.map(task => <p key={task.id}>{task.error}{task.reviewDependencies?.map(dependency => `${snapshot.reviewPolicy?.checkpoints.find(point => point.id === dependency.checkpointId)?.name ?? dependency.checkpointId} · ${dependency.reviewId === null ? '等待首次提交' : `版本 ${dependency.version} 待通过或依据已过期`}`).join('；')}</p>)}
               </div>}
               <ConversationFeed entries={nodeEntries.filter(entry => entry.id === locatedNodeEntryId || !queuedInputIds.has(entry.id))} selectedNodeId={selected.id} latestRequest={latestConversation?.nodeId === selected.id ? latestConversation : undefined}
                 jumpTarget={jumpTarget}
-                animateLive={windowFocused && visible && tab === 'conversation' && !modalOpen}
+                animateLive={foregroundConversation}
                 nodes={snapshot.nodes} tasks={snapshot.tasks} messages={snapshot.messages} projectRoot={project.root}
                 locatedEntryId={locatedNodeEntryId}
                 locationRequest={nodeLocationRequest}

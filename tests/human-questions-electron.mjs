@@ -175,6 +175,8 @@ try {
   await click('.react-flow__node[data-id=design]');
   await evaluate('window.fixture.ask()');
   await poll(()=>evaluate("(()=>{const c=[...document.querySelectorAll('.session-detail .native-request')].find(e=>e.textContent.includes('新提问'));if(!c)return false;const a=c.getBoundingClientRect(),v=document.querySelector('.session-scroll').getBoundingClientRect();return a.top>=v.top-1&&a.bottom<=v.bottom+1;})()"));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.session-detail .native-request[data-question]')).animationName"),
+    'review-question-arrive');
   assert(!await evaluate("!!document.querySelector('.session-detail .native-question input')"));
   await screenshot('latest-direct-after-history.png');
   await click('.session-detail .native-request .question-option','继续');
