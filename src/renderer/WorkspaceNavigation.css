@@ -398,7 +398,6 @@ body:has(.app-shell-settings) { min-width: 0; }
   white-space: nowrap;
 }
 .item-detail-actions > .item-path { flex: 1; margin-inline-end: auto; }
-.document-form > .item-path { margin: 0 0 4px; }
 
 .reading-placeholder {
   padding: 16px 2px;

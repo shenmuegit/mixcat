@@ -339,6 +339,152 @@ test('standard project entry points keep document and issue navigation, read ret
   await f.screenshot('document-path.png');
 });
 
+test('project document titles align with the outline while the path remains navigable', async t => {
+  const projectName = '文档标题对齐验收';
+  const title = '跨部门发布与联调验收文档';
+  const parents = ['项目资料与验收归档', '跨部门发布交接及验收记录', '联调验证与保存回归记录', '提交资料'];
+  const parentPath = `docs/${parents[0]}`;
+  const path = `docs/${parents.join('/')}/handoff.md`;
+  const body = Array.from({ length: 36 }, (_, index) => `## 验收段落 ${index + 1}\n\n项目文档正文。`).join('\n\n');
+  let documentId;
+  const f = await openFeedFixture(t, {
+    async prepare(engine, fixture) {
+      const root = projectDirectory(fixture, 'document-layout');
+      const { project } = (await engine.command({ type: 'create_project', root, name: projectName })).snapshot.selected;
+      const { item } = (await engine.command({ type: 'update_project_item', projectId: project.id, input: {
+        request_id: crypto.randomUUID(), operation: 'create', kind: 'document', title, path, body,
+      } })).projectItem;
+      documentId = item.id;
+    },
+  });
+  const { click, evaluate, poll, rpc, screenshot } = f;
+  const breadcrumb = 'nav[aria-label="文档路径"]';
+  const rail = '[aria-label="调整大纲宽度"]';
+  const thumb = '[role="scrollbar"][aria-label="滚动文档正文"]';
+  const mode = label => click('.document-workspace .item-detail-heading button', label);
+  const frame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  const key = async (name, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', {
+      type, key: name, code: name, windowsVirtualKeyCode,
+      ...(name === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}),
+    });
+  };
+  async function assertAligned(label, capture) {
+    await frame();
+    const geometry = await evaluate(`(() => {
+      const pane = document.querySelector('.document-workspace .management-detail');
+      const toolbar = pane.querySelector('.item-detail-heading');
+      const outline = document.querySelector('[aria-label="大纲与引用"]');
+      const path = document.querySelector('${breadcrumb}');
+      const current = path.querySelector('[aria-current="page"]');
+      return {
+        viewport: innerWidth, detailWidth: pane.clientWidth, toolbarBottom: toolbar.getBoundingClientRect().bottom,
+        outlineTop: outline.getBoundingClientRect().top,
+        railTop: document.querySelector('${rail}').getBoundingClientRect().top,
+        outlineTitle: outline.querySelector('h2').getBoundingClientRect().top,
+        contentTitle: pane.querySelector('.document-title').getBoundingClientRect().top,
+        pathBottom: path.getBoundingClientRect().bottom, pathHeight: path.getBoundingClientRect().height,
+        currentWidth: current.getBoundingClientRect().width,
+        currentTitle: current.title,
+      };
+    })()`);
+    if (capture) await screenshot(capture);
+    t.diagnostic(`${label}: ${JSON.stringify(geometry)}`);
+    assert(Math.abs(geometry.outlineTitle - geometry.contentTitle) <= 1, `${label}: both titles start on the same row`);
+    assert(Math.abs(geometry.outlineTop - geometry.toolbarBottom) <= 1 && Math.abs(geometry.railTop - geometry.toolbarBottom) <= 1,
+      `${label}: outline and rail start at the toolbar edge`);
+    assert(geometry.pathBottom <= geometry.toolbarBottom && geometry.pathHeight <= 25 && geometry.contentTitle > geometry.toolbarBottom,
+      `${label}: path stays on one line inside the toolbar and the document title starts below it`);
+    assert(geometry.currentWidth > 0 && geometry.currentTitle === title, `${label}: current path item is visible and has its full title`);
+  }
+  const scroll = () => evaluate(`(() => {
+    const pane = document.querySelector('.document-workspace .management-detail');
+    const thumb = document.querySelector('${thumb}');
+    return {
+      body: pane.scrollTop, thumb: thumb ? Number(thumb.getAttribute('aria-valuenow')) : null,
+      outline: document.querySelector('.document-sidebar')?.scrollTop,
+      tree: document.querySelector('.document-workspace .management-list').scrollTop,
+    };
+  })()`);
+  async function returnToTop() {
+    await click(thumb);
+    await key('Home', 36);
+    await poll(async () => { const current = await scroll(); return current.body === 0 && current.thumb === 0; });
+  }
+
+  await click('.icon-rail [aria-label="项目"]');
+  await click('.project-card', projectName);
+  await click('.project-view-nav button', '文档');
+  await click(`[data-document-key="file:${documentId}"]`);
+  await poll(() => evaluate('!!document.querySelector(".document-reading .document-title")'));
+  await assertAligned('wide reading', 'document-alignment-wide-reading.png');
+  await mode('编辑');
+  await poll(() => evaluate('!!document.querySelector(".document-editing .document-title")'));
+  await assertAligned('wide editing', 'document-alignment-wide-editing.png');
+  await mode('阅读');
+
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('${rail}').focus({ preventScroll: true })`);
+  await key('End', 35);
+  await poll(() => evaluate(`innerWidth === 1100 && Number(document.querySelector('${rail}').getAttribute('aria-valuenow')) >= 300`));
+  await evaluate(`document.querySelector('[aria-label="调整文件树宽度"]').focus({ preventScroll: true })`);
+  await key('End', 35);
+  await poll(() => evaluate("document.querySelector('.document-workspace .management-detail').clientWidth <= 300"));
+  await returnToTop();
+  await assertAligned('narrow reading', 'document-alignment-narrow-reading.png');
+  await mode('编辑');
+  await poll(() => evaluate('!!document.querySelector(".document-editing .document-title")'));
+  await assertAligned('narrow editing', 'document-alignment-narrow-editing.png');
+  await mode('阅读');
+
+  await poll(() => evaluate(`!!document.querySelector('${breadcrumb} summary')`));
+  await evaluate(`document.querySelector('${breadcrumb} button').focus({ preventScroll: true })`);
+  await key('Tab', 9);
+  assert(await evaluate(`document.activeElement.matches('${breadcrumb} summary')`));
+  await key('Enter', 13);
+  await poll(() => evaluate(`!!document.querySelector('${breadcrumb} details[open]')`));
+  await evaluate(`Promise.all(document.querySelector('${breadcrumb} .item-path-parents').getAnimations().map(animation => animation.finished))`);
+  await screenshot('document-alignment-narrow-parents.png');
+  assert(await evaluate(`(() => {
+    const menu = document.querySelector('${breadcrumb} details[open] button').parentElement;
+    const bounds = menu.getBoundingClientRect();
+    const pane = menu.closest('.management-detail').getBoundingClientRect();
+    return bounds.width > 0 && bounds.left >= pane.left && bounds.right <= pane.right;
+  })()`), 'folded parents menu fits the narrow pane');
+  await key('Escape', 27);
+  assert(await evaluate(`document.activeElement.matches('${breadcrumb} summary') && !document.querySelector('${breadcrumb} details[open]')`));
+  await key('Enter', 13);
+  await key('Tab', 9);
+  assert.equal(await evaluate('document.activeElement.title'), parents[0]);
+  await key('Enter', 13);
+  await poll(() => evaluate(`document.activeElement.dataset.documentPath === ${JSON.stringify(parentPath)}`));
+  assert.equal(await evaluate(`document.querySelector('${breadcrumb} [aria-current="page"]').title`), title);
+
+  const initial = await scroll();
+  const wheel = await evaluate(`(() => { const bounds = document.querySelector('${thumb}').getBoundingClientRect(); return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }; })()`);
+  await rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...wheel, deltaX: 0, deltaY: 160 });
+  const scrolled = await poll(async () => { const current = await scroll(); return current.body > 0 && Math.abs(current.body - current.thumb) <= 1 && current; });
+  assert.equal(scrolled.outline, initial.outline);
+  assert.equal(scrolled.tree, initial.tree);
+  await mode('收起大纲');
+  assert.equal((await scroll()).thumb, null);
+  await mode('展开大纲');
+  await poll(async () => { const current = await scroll(); return current.thumb !== null && Math.abs(current.body - current.thumb) <= 1; });
+  await returnToTop();
+  await assertAligned('narrow after outline restoration and return to top');
+  await click('[aria-label="文档大纲"] button', '验收段落 18');
+  await poll(() => evaluate("document.activeElement.textContent === '验收段落 18'"));
+  const jump = await evaluate(`({ headingTop: document.activeElement.getBoundingClientRect().top,
+    toolbarBottom: document.querySelector('.document-workspace .item-detail-heading').getBoundingClientRect().bottom })`);
+  assert(jump.headingTop >= jump.toolbarBottom, `jumping to a heading leaves it visible below the sticky toolbar: ${JSON.stringify(jump)}`);
+  t.diagnostic(`narrow outline jump: ${JSON.stringify(jump)}`);
+  await screenshot('document-alignment-narrow-jump.png');
+
+  await click('.document-file-operations summary', '文件操作');
+  assert.equal(await evaluate('document.querySelector(\'input[aria-label="文档路径"]\').value'), path);
+  t.diagnostic(`Screenshots: ${f.fixture}`);
+});
+
 test('settings separates appearance and account at desktop and scaled viewport sizes', async t => {
   const f = await openFeedFixture(t);
   await f.click('.icon-rail button[aria-label=设置]');
