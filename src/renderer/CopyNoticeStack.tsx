@@ -14,31 +14,37 @@ export function CopyNoticeStack({ ref, reducedMotion = false }: {
 }) {
   const [receipts, setReceipts] = useState<CopyReceipt[]>([]);
   const stack = useRef<HTMLDivElement>(null);
-  const previousPositions = useRef<Map<Element, number> | null>(null);
+  const previousPositions = useRef<Map<Element, DOMRect> | null>(null);
+  const capturePositions = useCallback(() => {
+    const rows = Array.from(stack.current?.children ?? []);
+    previousPositions.current = new Map(rows.map(row => [row, row.getBoundingClientRect()]));
+  }, []);
+
   useImperativeHandle(ref, () => ({
     announce(id, failed, trigger) {
-      const rows = Array.from(stack.current?.children ?? []);
-      if (rows.slice(1).some(row => row.getAttribute('data-message-id') === id)) {
-        previousPositions.current = new Map(rows.map(row => [row, row.getBoundingClientRect().top]));
-      }
+      const container = stack.current;
+      if (container?.scrollLeft) container.scrollLeft = 0;
+      capturePositions();
       setReceipts(current => [{ id, failed, trigger }, ...current.filter(receipt => receipt.id !== id)].slice(0, 3));
     },
-  }), []);
+  }), [capturePositions]);
 
   const remove = useCallback((receipt: CopyReceipt) => {
+    capturePositions();
     setReceipts(current => current.filter(item => item !== receipt));
-  }, []);
+  }, [capturePositions]);
 
   useLayoutEffect(() => {
     const positions = previousPositions.current;
     previousPositions.current = null;
     if (!positions || reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    for (const [row, top] of positions) {
+    for (const [row, previous] of positions) {
       if (!row.isConnected) continue;
       row.getAnimations().find(animation => animation.id === 'copy-notice-reorder')?.cancel();
-      const distance = top - row.getBoundingClientRect().top;
-      if (distance) {
-        const animation = row.animate([{ transform: `translateY(${distance}px)` }, { transform: 'none' }], { duration: 140, easing: 'ease-out' });
+      const current = row.getBoundingClientRect();
+      const x = previous.left - current.left, y = previous.top - current.top;
+      if (x || y) {
+        const animation = row.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], { duration: 140, easing: 'ease-out' });
         animation.id = 'copy-notice-reorder';
       }
     }

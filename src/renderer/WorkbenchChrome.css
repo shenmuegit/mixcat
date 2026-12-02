@@ -109,12 +109,29 @@
   flex: 1 1 0;
 }
 
+.comfy-workspace .workbench-body {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.comfy-workspace .workbench-body > .comfy-canvas-column { grid-area: 1 / 1; }
+.comfy-workspace .workbench-body > .session-detail { grid-area: 1 / 2 / -1; }
+.comfy-workspace .workbench-body > .comfy-canvas-footer { grid-area: 2 / 1; }
+
 .session-workbench .canvas-column {
   min-height: 0;
 }
 
 .session-workbench .flow-wrap {
   min-height: 0;
+}
+
+.workflow-copy-notices {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 2;
+  inset: 0;
+  /* Leave the bottom-left arrange action reachable in the narrow canvas. */
+  inset-inline-start: 72px;
+  pointer-events: none;
 }
 
 .session-workbench .detail-panel[hidden] {

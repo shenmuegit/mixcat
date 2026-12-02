@@ -68,7 +68,7 @@ test('node message copies have a bounded, pausable and dismissible receipt', asy
     const button = document.querySelector(${JSON.stringify(close)}).getBoundingClientRect();
     const composer = document.querySelector('.node-composer').getBoundingClientRect();
     const jump = document.querySelector('.session-jump-latest')?.getBoundingClientRect();
-    return card.width <= 320 && composer.top - card.bottom >= 8 && (!jump || jump.top - card.bottom >= 8)
+    return card.width <= 320 && composer.left - card.right >= 8 && (!jump || jump.left - card.right >= 8)
       && button.width >= 32 && button.height >= 32;
   })()`));
   await delay(5100);

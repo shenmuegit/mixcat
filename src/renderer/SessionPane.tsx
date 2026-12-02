@@ -79,6 +79,7 @@ type DepartingAttachment = { nodeId: string; item: NativeInput; index: number };
 export interface SessionPaneProps {
   snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; nodeId: string; busy: boolean; error: string | null; onError(error: string): void;
   obscured?: boolean; visible?: boolean; resizingDetails?: boolean; onClose(): void; onSelect?(nodeId: string): void; onOpen?(): void;
+  copyNoticeTarget: HTMLDivElement | null;
   workRequest?: WorkbenchRequest; reviewActions?: Map<string, ReviewAction>; onDirty?(dirty: boolean): void; onObscured?(obscured: boolean): void;
   ref?: Ref<SessionPaneHandle>;
 }
@@ -194,7 +195,7 @@ function focusChoice(event: KeyboardEvent<HTMLButtonElement>, index: number, cou
   return target;
 }
 
-export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
+export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, copyNoticeTarget, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
   const { project } = snapshot, mode = project.mode, selected = snapshot.nodes.find(node => node.id === nodeId);
   const detailsOpen = visible, closeDetails = onClose;
   const setSelectedId = (id: string) => onSelect?.(id), setDetailsOpen = (value: boolean) => { if (value) onOpen?.(); };
@@ -874,7 +875,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
               {(snapshot.requests ?? []).filter(request => !request.nodeId || request.nodeId === selected.id).map(renderNativeRequest)}
             </div>
           </div>
-          {visible && tab === 'conversation' && <MessageCopyFeedback key={selected.id} ref={copyFeedback} />}
+          {copyNoticeTarget && visible && tab === 'conversation' && createPortal(<MessageCopyFeedback key={selected.id} ref={copyFeedback} />, copyNoticeTarget)}
         </div>
         <div id="node-config-panel" role="tabpanel" aria-labelledby="tab-config" className="detail-scroll session-config" hidden={tab !== 'config'}>
           <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} project={project} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
