@@ -4,7 +4,7 @@
   transition: grid-template-columns 180ms ease-out;
 }
 
-.app-shell-with-sidebar > .workspace-sidebar { position: relative; min-width: 0; padding: 8px 0 20px; overflow: hidden; }
+.app-shell-with-sidebar > .workspace-sidebar { position: relative; min-width: 0; padding: 8px 0 20px; overflow: hidden; border-inline-end: 1px solid var(--theme-line); }
 .app-shell-with-sidebar > .workspace-sidebar > nav {
   min-height: 0;
   min-inline-size: var(--sidebar-expanded-width);
@@ -23,9 +23,12 @@
 }
 
 .app-shell-with-sidebar .sidebar-project-list { flex: none; }
-.app-shell-with-sidebar .sidebar-project-list button { height: 36px; }
+.app-shell-with-sidebar .sidebar-project-list > li + li { margin-block-start: 0; padding-block-start: 4px; border-block-start: 1px solid var(--theme-line); }
+.app-shell-with-sidebar .sidebar-project-list button { height: 36px; transition: background-color 120ms ease; }
+.app-shell-with-sidebar .sidebar-project-list button:hover:not(:disabled, .active) { background: var(--theme-subtle); }
 .app-shell-with-sidebar .sidebar-project-list button > svg { flex: none; }
 .app-shell-with-sidebar .sidebar-project-list button.active { background: var(--theme-accent-bg); color: var(--theme-accent); }
+.app-shell-with-sidebar .sidebar-project-list button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 
 .icon-button.workspace-sidebar-toggle {
   position: absolute;

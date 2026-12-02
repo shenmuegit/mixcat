@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { projectDirectory } from '../src/core/paths.ts';
 import { imagePixel, openCanvasFixture } from './canvas-electron-fixture.mjs';
 import { openFeedFixture, createCollection, openCollection } from './feed-electron-fixture.mjs';
 
@@ -203,9 +204,9 @@ async function hostContrast(f, selectors) {
   })()`);
 }
 
-for (const theme of ['light', 'violet']) test(`${theme} feed composer shows a visible focus boundary`, { timeout: 120000 }, async t => {
+for (const theme of ['light', 'dark', 'violet']) test(`${theme} feed composer shows a visible focus boundary`, { timeout: 120000 }, async t => {
   const f = await openFeedFixture(t);
-  if (theme === 'violet') { await f.click('.icon-rail [aria-label="设置"]'); await chooseTheme(f, theme); await f.click('.icon-rail [aria-label="信息流"]'); }
+  if (theme !== 'light') { await f.click('.icon-rail [aria-label="设置"]'); await chooseTheme(f, theme); await f.click('.icon-rail [aria-label="信息流"]'); }
   await createCollection(f, '焦点资料'); await openCollection(f, '焦点资料');
   assert.equal(await f.evaluate('document.documentElement.dataset.theme'), theme);
   await f.click('.feed-collection>header h2');
@@ -277,6 +278,92 @@ test('workspace sidebar is distinct from the icon rail in all host themes and wi
     }
   }
   console.log(JSON.stringify({ fixture: f.fixture, sidebarVariants: 36 }));
+});
+
+for (const theme of ['light', 'dark', 'violet']) test(`BoardUI project theme keeps ${theme} layers and keyboard controls legible`, { timeout: 120000 }, async t => {
+  const f = await openFeedFixture(t, {
+    nativeFactory() { assert.fail('Changing appearance must not start a native model'); },
+    async prepare(engine, fixture) {
+      await engine.command({ type: 'create_project', root: projectDirectory(fixture, 'regression'), name: '回归验收' });
+      const { project } = (await engine.command({ type: 'create_project', root: projectDirectory(fixture, 'release'), name: '版本发布' })).snapshot.selected;
+      const update = input => engine.command({ type: 'update_project_item', projectId: project.id, input: { request_id: crypto.randomUUID(), ...input } });
+      const { item } = (await update({ operation: 'create', kind: 'issue', title: '发布前核对权限' })).projectItem;
+      await update({ operation: 'edit', id: item.id, expected_revision: item.revision, status: 'blocked' });
+    },
+  });
+  await f.click('.icon-rail [aria-label="设置"]');
+  await chooseTheme(f, theme);
+  await f.click('.icon-rail [aria-label="项目"]');
+
+  const menu = '[role="menu"][aria-label="项目操作"]';
+  const opener = '[aria-label="更多项目操作 · 版本发布"]';
+  await f.click(opener);
+  await f.poll(() => f.evaluate(`!!document.querySelector(${JSON.stringify(menu)})`));
+  await f.evaluate('Promise.all(document.getAnimations().filter(animation=>animation.effect?.getComputedTiming().iterations!==Infinity).map(animation=>animation.finished.catch(()=>{}))).then(()=>true)');
+  await f.screenshot(`boardui-theme-${theme}-projects.png`);
+  const surfaces = await f.evaluate(`(() => {
+    const style = selector => getComputedStyle(document.querySelector(selector));
+    const separator = style('#sidebar-project-list > li + li');
+    const overlay = style(${JSON.stringify(menu)});
+    return {
+      backgrounds: ['.icon-rail', '.workspace-sidebar', '.app-content'].map(selector => style(selector).backgroundColor),
+      separator: [separator.borderBlockStartWidth, separator.borderBlockStartStyle],
+      menuRadius: overlay.borderRadius, menuShadow: overlay.boxShadow,
+    };
+  })()`);
+  if (theme === 'light') assert.deepEqual(surfaces.backgrounds, ['rgb(243, 243, 245)', 'rgb(255, 255, 255)', 'rgb(250, 250, 250)']);
+  assert.equal(new Set(surfaces.backgrounds).size, 3, 'the frame, sidebar and content each have a distinct surface');
+  assert.deepEqual(surfaces.separator, ['1px', 'solid']);
+  assert.notEqual(surfaces.menuShadow, 'none');
+  const [dangerMenuItem] = await hostContrast(f, [`${menu} .danger-button`]);
+  assert(dangerMenuItem.contrast >= 4.5, JSON.stringify(dangerMenuItem));
+  await key(f, 'Escape', 27);
+  await f.poll(() => f.evaluate(`!document.querySelector(${JSON.stringify(menu)}) && document.activeElement.matches(${JSON.stringify(opener)})`));
+
+  await f.click(opener);
+  await f.click(`${menu} button`, '重命名');
+  const rename = 'dialog[aria-label="重命名项目"]';
+  const renameAction = `${rename} .button.primary`;
+  const renameRadii = await f.evaluate(`['${rename}', '${rename} input'].map(selector=>getComputedStyle(document.querySelector(selector)).borderRadius)`);
+  assert.deepEqual(renameRadii, ['10px', '6px']);
+  assert.equal(surfaces.menuRadius, '12px');
+  const [enabled] = await hostContrast(f, [renameAction]);
+  await f.fill(`${rename} input`, '');
+  assert.equal(await f.evaluate(`document.querySelector('${renameAction}').disabled`), true);
+  await f.evaluate(`Promise.all(document.querySelector('${renameAction}').getAnimations().map(animation=>animation.finished.catch(()=>{}))).then(()=>true)`);
+  const [disabled] = await hostContrast(f, [renameAction]);
+  assert.notEqual(disabled.background, enabled.background);
+  assert(disabled.contrast >= 4.5, JSON.stringify(disabled));
+  await f.click(`${rename} button`, '取消');
+
+  await f.click(opener);
+  await f.click(`${menu} button`, '删除项目');
+  const deletion = 'dialog[aria-label="删除项目"]';
+  const [dangerAction] = await hostContrast(f, [`${deletion} .button.primary`]);
+  assert.equal(await f.evaluate(`getComputedStyle(document.querySelector('${deletion}')).borderRadius`), '10px');
+  assert.notEqual(dangerAction.background, enabled.background, 'the destructive confirmation is visually distinct from the ordinary primary action');
+  assert(dangerAction.contrast >= 4.5, JSON.stringify(dangerAction));
+  await f.click(`${deletion} button`, '取消');
+
+  await f.click('.project-card', '版本发布');
+  await f.poll(() => f.evaluate('document.querySelector("#sidebar-project-list [aria-current=page]")?.textContent === "版本发布"'));
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1.25, mobile: false });
+  await f.click('.project-view-nav button', 'Issue');
+  await f.poll(() => f.evaluate('document.querySelector(".issue-status")?.textContent === "阻塞"'));
+  const [warning] = await hostContrast(f, ['.issue-status']);
+  assert(warning.contrast >= 4.5, JSON.stringify(warning));
+  await f.fill('.issue-search input', '发布前');
+  const filter = 'select[aria-label="筛选 Issue 状态"]';
+  await key(f, 'Tab', 9);
+  await f.evaluate(`document.querySelector('${filter}').focus()`);
+  assert.equal(await f.evaluate(`getComputedStyle(document.querySelector('${filter}')).outlineWidth`), '2px');
+  await f.poll(() => f.evaluate('document.querySelector(".issue-title strong")?.textContent === "发布前核对权限"'));
+  await f.screenshot(`boardui-theme-${theme}-issue-125.png`);
+
+  const projectRowMotion = 'getComputedStyle(document.querySelector("#sidebar-project-list button")).transitionDuration';
+  assert.equal(await f.evaluate(projectRowMotion), '0.12s');
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await f.evaluate(projectRowMotion), '0s');
 });
 
 test('theme switches by keyboard, keeps readable host surfaces and survives a new Electron process', { timeout: 120000 }, async t => {

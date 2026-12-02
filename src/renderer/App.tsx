@@ -156,7 +156,7 @@ function ProjectActionDialog({ project, action, execute, busy, error, onClose, o
     const reply = await execute(rename ? { type: 'rename_project', projectId: project.id, name: name.trim() } : { type: 'delete_project', projectId: project.id, confirmedRoot: project.root });
     if (reply) onDone(reply);
   }
-  return <Dialog title={rename ? '重命名项目' : '删除项目'} closeDisabled={busy} onClose={onClose}><form className="form-stack" onSubmit={submit}>
+  return <Dialog title={rename ? '重命名项目' : '删除项目'} className="project-action-dialog" closeDisabled={busy} onClose={onClose}><form className="form-stack" onSubmit={submit}>
     {error && <p className="inline-error" role="alert">{error}</p>}
     {rename ? <label>项目名称<input autoFocus required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></label> : <>
       <p>永久删除「{project.name}」及目录中的所有文件？</p>

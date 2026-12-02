@@ -84,7 +84,7 @@ test('the desktop review runs the current catalogue and its cases in isolation',
   assert.match(await mainText(), /无法定位样例/);
   await window.fill('[aria-label="搜索设计"]', '');
   await click(controls, '有样例');
-  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 12);
+  assert.equal(await evaluate("document.querySelectorAll('.review-catalogue a').length"), 15);
   await evaluate(`(() => {
     const theme = document.querySelector('select[aria-label="主题"]');
     theme.value = 'violet'; theme.dispatchEvent(new Event('change', { bubbles: true }));

@@ -1,8 +1,9 @@
 .project-workspace{height:100%;width:100%;flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--theme-surface,#fff)}
 .project-view-nav{display:flex;align-items:center;gap:5px;padding:0 22px;border-bottom:0;min-height:49px;flex-shrink:0;background:var(--theme-surface,#fff)}
-.project-view-nav>button{align-self:stretch;margin-block:8px;border:0;border-radius:8px;background:transparent;padding:0 17px;color:var(--theme-muted,#62666d);font:inherit;font-size:13px;cursor:pointer}
-.project-view-nav>button.active{color:var(--theme-accent,#1d4ed8);background:var(--theme-subtle,#f1f5ff)}
-.project-view-nav>button:focus-visible{outline:none;color:#fff;background:var(--theme-accent-solid,#1d4ed8)}
+.project-view-nav>button{align-self:stretch;margin-block:8px;border:0;border-radius:8px;background:transparent;padding:0 17px;color:var(--theme-muted,#62666d);font:inherit;font-size:13px;cursor:pointer;transition:background-color 120ms ease}
+.project-view-nav>button:hover:not(.active){background:var(--theme-subtle);color:var(--theme-text)}
+.project-view-nav>button.active{color:var(--theme-accent);background:var(--theme-accent-bg)}
+.project-view-nav>button:focus-visible{outline:2px solid var(--theme-accent);outline-offset:-2px}
 @media(forced-colors:active){.project-view-nav>button:focus-visible{outline:2px solid Highlight;outline-offset:-2px}}
 .draft-indicator{margin-left:auto;font-size:12px;color:var(--theme-warning,#946200)}.workspace-view{flex:1;min-height:0;display:flex;flex-direction:column}.workspace-view[hidden]{display:none}
 .project-management{height:100%;display:flex;flex-direction:column;min-height:0;color:var(--theme-text,#24272d)}
