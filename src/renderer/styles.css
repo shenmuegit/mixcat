@@ -218,15 +218,16 @@ body{min-width:1100px;font-size:14px}.app-shell{display:grid;grid-template-colum
 }
 .canvas-context-menu.action-menu > [role=menuitem].danger-button { color: var(--theme-danger); }
 .canvas-context-menu.action-menu > [role=menuitem].danger-button:is(:focus-visible, :hover:not(:disabled)) { background: var(--theme-danger-bg); }
-.action-menu > [role=menuitem].danger-button:not(:first-child) { margin-block-start: 6px; }
-.action-menu > [role=menuitem].danger-button::before {
+/* Leave 4 px on each side of the 1 px divider between action groups. */
+.action-menu > [role=menuitem]:not(.danger-button) + [role=menuitem].danger-button { margin-block-start: 9px; }
+.action-menu > [role=menuitem]:not(.danger-button) + [role=menuitem].danger-button::before {
   content: '';
   position: absolute;
-  inset: -4px 0 auto;
+  inset: -5px 0 auto;
   border-block-start: 1px solid var(--theme-line);
   pointer-events: none;
 }
 .action-menu-reason { margin: 4px 8px 0; color: var(--theme-muted); font-size: 12px; line-height: 18px; }
 @media (forced-colors: active) {
-  .action-menu > [role=menuitem].danger-button::before { border-color: CanvasText; }
+  .action-menu > [role=menuitem]:not(.danger-button) + [role=menuitem].danger-button::before { border-color: CanvasText; }
 }
