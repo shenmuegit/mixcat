@@ -7,9 +7,10 @@ import { CommandDispatcher } from '../src/core/commands.ts';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openRendererFixture } from './human-review-electron-fixture.mjs';
 export async function openFeedFixture(t, options = {}) {
-  const { chooseDirectory = null, openExternal, prepare, onCommand, subscribeApp = false, comfyWorkspace, ...engineOptions } = options;
+  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, subscribeApp = false, comfyWorkspace, ...engineOptions } = options;
   const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'feed'), 'races-'));
   process.env.MIXCAT_HOST_CODEX_HOME ??= join(fixture, 'host');
+  await seed?.(fixture);
   const models = { data: [{ model: 'fixture-model', displayName: 'Fixture', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }] }], nextCursor: null };
   let sequence = 0;
   const engine = new WorkflowEngine({ workbenchRoot: fixture, executable: 'unused', accountFactory: () => ({ async connect() {}, async close() {}, async rpc(method) { return method === 'model/list' ? models : { account: null }; } }), nativeFactory: options => ({ async connect() {}, async close() {}, async rpc(method, params) {

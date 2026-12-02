@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { FeedCollection } from './FeedCollection';
 import type { FeedNotionDirectory } from './FeedNotion';
 import { FeedCollectionList, FeedNewCollection } from './FeedCollectionList';
+import { FeedExecutionComparisonCard, useFeedExecutionComparison } from './FeedExecutionComparison';
 import type { FeedFormInput, FeedFormMemory } from './FeedForms';
 import type { FeedCollectionDetail, FeedCommand, FeedCommandResult, FeedSnapshot } from '../shared/feed';
 import { Icon } from './Icon';
@@ -20,6 +21,7 @@ export function FeedWorkspace({ snapshot, execute, onError, active = true, runti
   const activeNow = useRef(active); activeNow.current = active;
   const disabled = !!snapshot?.storageError || !snapshot;
   const revision = `${snapshot?.generation}:${snapshot?.revision}:${refresh}:${runtimeRevision}`;
+  const executionComparison = useFeedExecutionComparison(snapshot, active && !!sidebar);
   const memory: FeedFormMemory = {
     read: <T,>(key: string) => forms.current.get(key) as FeedFormInput<T> | undefined,
     write(key, input) {
@@ -74,7 +76,7 @@ export function FeedWorkspace({ snapshot, execute, onError, active = true, runti
     return value;
   }
   return <main className={`projects-page feed-workspace${page !== 'home' && page !== 'new' ? ' feed-detail-page' : ''}`}>
-    {active && sidebar && createPortal(<FeedCollectionList compact selectedId={page} execute={execute} memory={memory} revision={revision} active={active} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} />, sidebar)}
+    {active && sidebar && createPortal(<FeedCollectionList compact selectedId={page} execute={execute} memory={memory} revision={revision} active={active} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} beforeCollections={<FeedExecutionComparisonCard {...executionComparison} />} />, sidebar)}
     <header className="page-heading"><h1 ref={heading} tabIndex={-1}>信息流</h1>{page === 'home' && <button ref={homeButton} className="button secondary" disabled={disabled} onClick={event => navigate('new', event.currentTarget)}><Icon name="plus" size={16} />新建采集</button>}</header>
     {(snapshot?.storageError || snapshot?.cleanupError || error) && <p className="inline-error" role="alert">{snapshot?.storageError || snapshot?.cleanupError || error}</p>}
     <div className="feed-home" hidden={page !== 'home'}><FeedCollectionList execute={execute} memory={memory} revision={revision} active={active && page === 'home'} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} /></div>

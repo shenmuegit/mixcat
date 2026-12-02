@@ -6,13 +6,14 @@ import { decodeString } from 'micromark-util-decode-string';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { existsSync, writeFileSync } from 'node:fs';
-import type { FeedActor, FeedCollectionDetail, FeedCommand, FeedCommandResult, FeedConversationEntry, FeedNotionStatus, FeedNotionTarget, FeedRun, FeedSnapshot } from '../shared/feed.js';
+import type { FeedActor, FeedCollectionDetail, FeedCommand, FeedCommandResult, FeedConversationEntry, FeedExecutionComparisonQuery, FeedNotionStatus, FeedNotionTarget, FeedRun, FeedSnapshot } from '../shared/feed.js';
 import type { CodexPort, NativeClientOptions, NativeEvent, NativeServerRequest } from '../shared/types.js';
 import { classifyNativeRequest } from '../shared/native-requests.js';
 import { SharedAccount } from './account.js';
 import { FeedStore, feedCollectionDataPath } from './feed-store.js';
 import { FeedService, entryCommandSchema } from './feed.js';
 import { FeedCollections, activeFeedRun, collectionCommandSchema, collectionCommandTypes, feedId, feedNow } from './feed-collections.js';
+import { feedExecutionComparisonSchema, readFeedExecutionComparison } from './feed-execution-comparison.js';
 import { createNativeRuntime, type NativeRuntimeHandle } from './native-runtime.js';
 import { contentText } from './history.js';
 import { ensureProjectDirectory, insideProject, projectDirectory } from './paths.js';
@@ -56,6 +57,12 @@ const notionPage = z.object({ id: z.string().min(1), title: z.string(), url: z.u
 const notionWorkspace = z.object({ id: z.string().min(1), name: z.string().nullable() });
 const notionServerConfig = { url: 'https://mcp.notion.com/mcp', enabled: true, enabled_tools: ['notion-get-self', 'notion-search', 'notion-fetch', 'notion-list-private-pages', 'notion-list-shared-pages'], default_tools_approval_mode: 'approve' };
 const notionWriteConfig = { ...notionServerConfig, enabled_tools: [...notionServerConfig.enabled_tools, 'notion-create-pages'] };
+
+function nativeTurnStart(value: unknown): string | undefined {
+  if (typeof value !== 'number' || value <= 0) return;
+  const time = new Date(value * 1000);
+  if (Number.isFinite(time.getTime())) return time.toISOString();
+}
 
 function currentFeedAttention(runs: FeedRun[]): FeedRun[] {
   const succeeded = new Set<string>(), attention: FeedRun[] = [];
@@ -187,6 +194,10 @@ export class FeedEngine {
   private detail(id: string): FeedCollectionDetail {
     const { collections } = this.ready(), runs = collections.runs(id), runtime = this.runtimes.get(id);
     return { notionBusy: this.notionBusy(id), collection: collections.get(id), activeRun: runs.find(activeFeedRun) ?? null, queuedCount: runs.filter(r => ['queued', 'waiting_account'].includes(r.status)).length, attention: currentFeedAttention(runs), requests: [...(runtime?.requests ?? [])].filter(([, request]) => runtime && this.requestOwned(runtime, request)).map(([key, request]) => ({ key, request })), runtime: runtime?.handle.status ?? null, ...(runtime?.notionLogin ? { notionLogin: { id: runtime.notionLogin.id, pending: runtime.notionLogin.pending, error: runtime.notionLogin.error } } : {}) };
+  }
+  readExecutionComparison(command: FeedExecutionComparisonQuery) {
+    const { timeZone } = feedExecutionComparisonSchema.parse(command);
+    return readFeedExecutionComparison(this.ready().service.store, this.clock(), timeZone);
   }
   async command(command: FeedCommand): Promise<FeedCommandResult> {
     command = (collectionCommandTypes.includes(command.type) ? collectionCommandSchema : entryCommandSchema).parse(command) as FeedCommand;
@@ -645,8 +656,10 @@ export class FeedEngine {
               const row = service.store.db.prepare('SELECT body FROM feed_history WHERE collection_id=? AND thread_id=? AND turn_id=? AND item_id=?').get(run.collectionId, run.threadId, run.turnId, item.id);
               if (!row || !JSON.parse(String(row.body)).completed) recordFeedNativeItem(service.store, run.collectionId, run.id, run.threadId!, run.turnId!, item, true, '');
             }
+            current.nativeStartedAt ??= nativeTurnStart(turn.startedAt);
             current.status = status; current.dispatchState = 'acknowledged'; current.error = turn.error?.message ?? null; current.completedAt = feedNow(); collections.saveRun(current); if (status === 'completed') this.acceptGoal(current);
           });
+          else this.rememberNativeStart(current, turn.startedAt);
         }
       }
       const result = collections.run(runId);
@@ -757,13 +770,20 @@ export class FeedEngine {
       const turnAttempt = runtime.attempt!;
       const turnResponse = await runtime.handle.client.rpc('turn/start', { threadId, input, ...(caps.model ? { model: caps.model } : {}), ...(effort ? { effort } : {}) });
       if (!this.runtimeIsCurrent(runtime) || runtime.closed || runtime.attempt !== turnAttempt) return;
+      const turn = turnResponse.turn;
       if (this.storageError) {
-        const turnId = turnResponse.turn?.id;
+        const turnId = turn?.id;
         if (typeof turnId === 'string' && turnId && (!turnAttempt.turnId || turnAttempt.turnId === turnId)) { turnAttempt.turnId = turnId; this.storageFault(this.storageError); }
         return;
       }
-      if (!['starting', 'running', 'stopping'].includes(this.collections!.run(run.id).status)) return;
-      this.bindTurn(runtime, turnResponse.turn?.id);
+      const current = this.collections!.run(run.id);
+      if (!['starting', 'running', 'stopping'].includes(current.status)) {
+        if (current.threadId === threadId && current.turnId && current.turnId === turnAttempt.turnId && current.turnId === turn?.id) {
+          this.rememberNativeStart(current, turn.startedAt);
+        }
+        return;
+      }
+      this.bindTurn(runtime, turn);
       if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime);
       runtime.attempt!.turnStarting = false;
       const buffered = runtime.attempt!.events.splice(0); for (const event of buffered) this.nativeEvent(runtime, event);
@@ -776,11 +796,14 @@ export class FeedEngine {
       if (runtime && !runtime.handle.status.connected) { runtime.closed = true; void runtime.close().catch(() => {}); }
     } finally { this.changed(); }
   }
-  private bindTurn(runtime: CollectionRuntime, turnId: unknown) {
+  private bindTurn(runtime: CollectionRuntime, turn: { id?: unknown; startedAt?: unknown } | undefined) {
+    const turnId = turn?.id;
     if (typeof turnId !== 'string' || !turnId) throw new Error('原生启动结果缺少轮次，需要核对。');
     const run = this.collections!.run(runtime.attempt!.runId); if (!run.threadId || (run.turnId && run.turnId !== turnId)) { this.uncertain(runtime, '原生轮次关联冲突。'); throw new Error('原生轮次关联冲突。'); }
     if (!['starting', 'running', 'stopping'].includes(run.status)) return;
     runtime.attempt!.turnId = turnId;
+    run.startConfirmedAt ??= feedNow();
+    run.nativeStartedAt ??= nativeTurnStart(turn.startedAt);
     if (run.status === 'starting') run.status = 'running'; run.turnId = turnId; run.dispatchState = 'acknowledged'; this.collections!.saveRun(run);
     const input = this.collections!.historyGet(`input:${run.id}`)!; input.threadId = run.threadId; input.turnId = turnId; this.collections!.historySave(input);
     for (const [key, request] of runtime.requests) if (!this.requestOwned(runtime, request)) { runtime.handle.client.reject?.(request.id, { code: -32602, message: 'Request belongs to another native turn.' }); runtime.requests.delete(key); }
@@ -792,12 +815,20 @@ export class FeedEngine {
   }
   private recordRunEvent(run: FeedRun, event: NativeEvent) {
     const p = event.params ?? {};
+    if ((event.method === 'turn/started' || event.method === 'turn/completed') && p.turn?.id === run.turnId) this.rememberNativeStart(run, p.turn?.startedAt);
     if (event.method === 'item/started' || event.method === 'item/completed') recordFeedNativeItem(this.service!.store, run.collectionId, run.id, run.threadId!, run.turnId!, p.item, event.method === 'item/completed', feedNow());
     if (event.method === 'item/agentMessage/delta') {
       const row = this.service!.store.db.prepare('SELECT body FROM feed_history WHERE collection_id=? AND thread_id=? AND turn_id=? AND item_id=?').get(run.collectionId, run.threadId, run.turnId, p.itemId);
       const previous = row && JSON.parse(String(row.body));
       if (!previous?.completed) recordFeedNativeItem(this.service!.store, run.collectionId, run.id, run.threadId!, run.turnId!, { id: p.itemId, type: 'agentMessage', text: (previous?.text ?? '') + String(p.delta ?? '') }, false, feedNow());
     }
+  }
+  private rememberNativeStart(run: FeedRun, value: unknown) {
+    if (run.nativeStartedAt) return;
+    const startedAt = nativeTurnStart(value);
+    if (!startedAt) return;
+    run.nativeStartedAt = startedAt;
+    this.collections!.saveRun(run);
   }
   nativeEvent(runtime: CollectionRuntime, event: NativeEvent) {
     if (this.storageError || !this.runtimeIsCurrent(runtime) || runtime.closed) return;
@@ -823,7 +854,7 @@ export class FeedEngine {
       const turnId = p.turnId ?? p.turn?.id;
       const prior = turnId !== run.turnId && this.collections!.runs(run.collectionId).find(other => other.id !== run.id && other.threadId === p.threadId && other.turnId === turnId && ['completed', 'failed', 'stopped'].includes(other.status));
       if (prior) { this.recordRunEvent(prior, event); this.changed(); return; }
-      if (event.method === 'turn/started' && runtime.attempt.turnStarting) { this.bindTurn(runtime, p.turn?.id); if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime); }
+      if (event.method === 'turn/started' && runtime.attempt.turnStarting) { this.bindTurn(runtime, p.turn); if (this.collections!.run(run.id).status === 'stopping') void this.interrupt(runtime); }
       const current = this.collections!.run(run.id);
       if (!current.turnId) { if (runtime.attempt.turnStarting) { if (runtime.attempt.events.length >= 1000) throw new Error('早到原生事件超过上限。'); runtime.attempt.events.push(event); } return; }
       if (turnId !== current.turnId) return;

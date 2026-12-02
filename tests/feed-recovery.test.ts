@@ -34,8 +34,9 @@ test('unknown start survives reconnect/reopen; idle or empty history never prove
 
 test('known turn reconciliation uses only matching native terminal evidence and durable request results', async t => {
   let status = 'interrupted', reads = 0;
+  const nativeStart = Math.floor(Date.now() / 1000);
   const { engine, clients, create } = await feedFixture(t, method => {
-    if (method === 'thread/read') { reads++; return { thread: { id: 'thread-1', turns: [{ id: 'unrelated', status: 'completed' }, { id: 'turn-1', status, items: [{ id: 'answer', type: 'agentMessage', text: 'confirmed' }] }] } }; }
+    if (method === 'thread/read') { reads++; return { thread: { id: 'thread-1', turns: [{ id: 'unrelated', status: 'completed', startedAt: nativeStart - 60 }, { id: 'turn-1', status, startedAt: nativeStart, items: [{ id: 'answer', type: 'agentMessage', text: 'confirmed' }] }] } }; }
   });
   const first = (await create('known')).admission!;
   await until(() => clients[0]?.calls.some(c => c.method === 'turn/start') === true);
@@ -43,6 +44,7 @@ test('known turn reconciliation uses only matching native terminal evidence and 
   clients[0].options.onDisconnect('lost');
   const result = await engine.command({ type: 'reconcile_feed_run', runId: first.runId, requestId: 'reconcile-known' });
   assert.equal(result.run?.status, 'stopped');
+  assert.equal(result.run.nativeStartedAt, new Date(nativeStart * 1000).toISOString());
   status = 'completed';
   assert.equal((await engine.command({ type: 'reconcile_feed_run', runId: first.runId, requestId: 'reconcile-known' })).run?.status, 'stopped');
   assert.equal(reads, 1);

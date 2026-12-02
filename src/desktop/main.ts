@@ -173,13 +173,15 @@ app.whenReady().then(async () => {
         if (requestId) await request({ unopenedLoginId: requestId }, 4000);
       });
     }
-    return { snapshot: result.snapshot, projectCreated: result.projectCreated, templateSetup: result.templateSetup, catalog: result.catalog, historyPending: result.historyPending, projectItems: result.projectItems, projectItem: result.projectItem, itemReceipt: result.itemReceipt, notes: result.notes, noteId: result.noteId, feed: result.feed };
+    return { snapshot: result.snapshot, projectCreated: result.projectCreated, templateSetup: result.templateSetup, catalog: result.catalog, historyPending: result.historyPending, projectItems: result.projectItems, projectItem: result.projectItem, itemReceipt: result.itemReceipt, notes: result.notes, noteId: result.noteId, feed: result.feed,
+      ...(result.feedExecutionComparison && { feedExecutionComparison: result.feedExecutionComparison }) };
     } finally { if (navigating) providerNavigations--; }
   });
   ipcMain.handle('mixcat:inspect', async (event, id: string): Promise<CommandReceipt> => {
     authorize(event); if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('命令编号不正确。');
     await ready; const receipt: CommandReceipt = await request({ inspectId: id }, 3000);
-    if (receipt.result) receipt.result = { snapshot: receipt.result.snapshot, projectCreated: receipt.result.projectCreated, templateSetup: receipt.result.templateSetup, catalog: receipt.result.catalog, historyPending: receipt.result.historyPending, projectItems: receipt.result.projectItems, projectItem: receipt.result.projectItem, itemReceipt: receipt.result.itemReceipt, notes: receipt.result.notes, noteId: receipt.result.noteId, feed: receipt.result.feed };
+    if (receipt.result) receipt.result = { snapshot: receipt.result.snapshot, projectCreated: receipt.result.projectCreated, templateSetup: receipt.result.templateSetup, catalog: receipt.result.catalog, historyPending: receipt.result.historyPending, projectItems: receipt.result.projectItems, projectItem: receipt.result.projectItem, itemReceipt: receipt.result.itemReceipt, notes: receipt.result.notes, noteId: receipt.result.noteId, feed: receipt.result.feed,
+      ...(receipt.result.feedExecutionComparison && { feedExecutionComparison: receipt.result.feedExecutionComparison }) };
     return receipt;
   });
   ipcMain.handle('mixcat:panel', async (event, command: PanelCommand) => { authorize(event); await ready; return panels!.command(command); });
