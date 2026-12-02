@@ -8,7 +8,7 @@ import { NodeDetailsButton } from './NodeDetailsButton';
 import { updateScrollEdge } from './ReadingFeedback';
 import { NodeConfig, nodeConfigLockReason, nodeConfigModel, type DraftNode } from './NodeSettings';
 import { useDocumentAutosave } from './document-autosave';
-import { ConversationFeed, isCurrentActivity } from './Conversation';
+import { ConversationFeed, describeCurrentActivity, isCurrentActivity } from './Conversation';
 import { MessageCopyFeedback, type MessageCopyFeedbackHandle } from './MessageCopyFeedback';
 import { NativeRequestCard, type NativeQuestionFeedback } from './NativeRequests';
 import { NodePanels } from './NodePanels';
@@ -334,10 +334,13 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const reviewWaits = snapshot.tasks.filter(task => task.nodeId === selected?.id && task.status === 'waiting_review');
   const runningTask = snapshot.tasks.find(task => task.nodeId === selected?.id && task.status === 'running');
   const ongoing = runningTask && nodeEntries.findLast(entry => entry.direction === 'event' && isCurrentActivity(entry, runningTask, nodeEntries));
-  const activitySequence = ongoing?.text ? ongoing.seq : 0;
+  const activityDescription = ongoing ? describeCurrentActivity(ongoing) : '';
+  const activitySequence = ongoing?.seq ?? 0;
   const replayedActivity = !!ongoing?.fromHistory;
   const activityText = useRef<HTMLSpanElement>(null);
-  const previousActivity = useRef({ projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id, sequence: activitySequence });
+  const activityFade = useRef<Animation | undefined>(undefined);
+  const previousActivity = useRef({ projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id,
+    latestSequence: activitySequence, description: activityDescription, descriptions: new Map<number, string>() });
   const nodeStatus = selected ? nodeStatusLabels[selected.status] : '';
   const deliveryNotice = selected?.status === 'paused' || selected?.status === 'pausing' ? '消息将排队，启用节点后处理'
     : selected?.status === 'resuming' ? '新消息将在节点续接后处理' : '';
@@ -559,13 +562,41 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   useLayoutEffect(() => {
     const previous = previousActivity.current;
     const sameNode = previous.projectId === project.id && previous.nodeId === selected?.id;
-    const seenSequence = sameNode && previous.taskId === runningTask?.id ? previous.sequence : 0;
-    previousActivity.current = { projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id, sequence: Math.max(seenSequence, activitySequence) };
-    if (!sameNode || !foregroundActivity || replayedActivity || activitySequence <= seenSequence
-      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    const transition = activityText.current?.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
-    return () => transition?.cancel();
-  }, [activitySequence, foregroundActivity, project.id, replayedActivity, runningTask?.id, selected?.id]);
+    const sameTask = sameNode && previous.taskId === runningTask?.id;
+    const seenSequence = sameTask ? previous.latestSequence : 0;
+    const descriptions = sameTask ? previous.descriptions : new Map<number, string>();
+    const earlierDescription = descriptions.get(activitySequence);
+    const updatedRecord = earlierDescription !== undefined && earlierDescription !== activityDescription;
+    const changed = !sameTask || previous.description !== activityDescription;
+    if (!foregroundActivity && runningTask && descriptions.size) {
+      // Remember updates to earlier active records while the status strip is in the background.
+      for (const entry of nodeEntries) {
+        if (descriptions.has(entry.seq) && isCurrentActivity(entry, runningTask, nodeEntries)) {
+          descriptions.set(entry.seq, describeCurrentActivity(entry));
+        }
+      }
+    }
+    if (activitySequence) descriptions.set(activitySequence, activityDescription);
+    previousActivity.current = { projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id,
+      latestSequence: Math.max(seenSequence, activitySequence), description: activityDescription, descriptions };
+    if (!sameNode || !foregroundActivity || !activityDescription || replayedActivity
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      activityFade.current?.cancel();
+      return;
+    }
+    if (!changed) return;
+    activityFade.current?.cancel();
+    // An earlier plan can advance while a newer tool is still running. Re-showing an unchanged record stays static.
+    if (activitySequence > seenSequence || updatedRecord) {
+      activityFade.current = activityText.current?.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
+    }
+  }, [activityDescription, activitySequence, foregroundActivity, nodeEntries, project.id, replayedActivity, runningTask, selected?.id]);
+  useLayoutEffect(() => {
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const stopFade = () => { if (motion.matches) activityFade.current?.cancel(); };
+    motion.addEventListener('change', stopFade);
+    return () => { motion.removeEventListener('change', stopFade); activityFade.current?.cancel(); };
+  }, []);
   useEffect(() => {
     const destination = historyDestination.current;
     if (!destination || selected?.id !== destination || tab !== 'conversation' || !visible || modalOpen) return;
@@ -692,7 +723,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           data-pulse={foregroundActivity ? '' : undefined}>
           <span className="node-status-dot" aria-hidden="true" />
           <span className="activity-label">{nodeStatus}</span>
-          {ongoing?.text && <span ref={activityText} className="activity-copy" title={ongoing.text}>{ongoing.text}</span>}
+          {activityDescription && <span ref={activityText} className="activity-copy" title={activityDescription}>{activityDescription}</span>}
         </div>}
         <form ref={composer} data-node-id={selected.id} className="task-composer node-composer" hidden={tab !== 'conversation'} onSubmit={send}>
           <div className="composer-header">

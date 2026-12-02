@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom';
 import type { ConversationEntry, MessageSummary, TaskView } from '../shared/types';
 import { orderedConversation } from '../shared/conversation-order';
+import { fields } from '../shared/native-records';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
 import { Icon } from './Icon';
 import { LinkAction } from './LinkAction';
@@ -57,6 +58,37 @@ export function isCurrentActivity(entry: ConversationEntry, task: TaskView | und
   return entries.some(input => input.direction === 'input' && input.taskId === task.id
     && input.turnId === task.turnId && input.seq < entry.seq);
 }
+
+function activityLine(value: unknown) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
+}
+
+function activityLabel(label: string, value: unknown) {
+  const detail = activityLine(value);
+  return detail ? `${label} · ${detail}` : label;
+}
+
+export function describeCurrentActivity(entry: ConversationEntry) {
+  const raw = entry.rawItem ?? entry.content;
+  const item = fields(raw);
+  switch (item?.type) {
+    case 'plan': {
+      const step = readPlanSteps(item.plan)?.find(step => step.status === 'inProgress');
+      return step ? activityLabel('执行步骤', step.step) : '更新执行计划';
+    }
+    case 'webSearch': {
+      const search = readWebSearch(item, entryResources(entry), { includeDisplayQuery: false });
+      return search ? activityLabel(search.action, search.queries[0] ?? search.sources[0]?.address) : '检索资料';
+    }
+    case 'commandExecution': return activityLine(item.command) || '执行命令';
+    case 'fileChange': return '修改文件';
+    case 'mcpToolCall':
+    case 'dynamicToolCall': return activityLabel('调用工具', item.tool);
+    case 'hookExecution': return activityLabel('运行钩子', fields(item.run)?.eventName);
+    default: return activityLine(raw) || '执行操作';
+  }
+}
+
 function hasExecutionScope(entry: ConversationEntry) {
   return entry.direction === 'event' && !!entry.threadId && !!entry.turnId;
 }
