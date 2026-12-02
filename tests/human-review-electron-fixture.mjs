@@ -37,6 +37,12 @@ export async function openRendererFixture(root, fixture) {
     await click(selector);
     await replaceFocusedText(rpc, text);
   }
+  async function pressKey(key, code, windowsVirtualKeyCode, modifiers = 0) {
+    const text = key === 'Enter' ? '\r' : key === ' ' ? ' ' : undefined;
+    const params = { key, code, windowsVirtualKeyCode, modifiers };
+    await rpc('Input.dispatchKeyEvent', { ...params, type: 'keyDown', ...(text ? { text } : {}) });
+    await rpc('Input.dispatchKeyEvent', { ...params, type: 'keyUp' });
+  }
   async function screenshot(name) { const result = await rpc('Page.captureScreenshot', { format: 'png' }); writeFileSync(path(name), Buffer.from(result.data, 'base64')); }
   async function close() {
     if (socket?.readyState === 1) try { await rpc('Browser.close'); } catch {} socket?.close();
@@ -47,7 +53,7 @@ export async function openRendererFixture(root, fixture) {
     const page = await poll(async () => { if (child.exitCode !== null) throw Error(`Electron exited before startup: ${output}`); try { return (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1000) })).json()).find(page => page.type === 'page'); } catch { return null; } }, 600);
     socket = new WebSocket(page.webSocketDebuggerUrl); await once(socket, 'open'); socket.addEventListener('message', event => { const result = JSON.parse(String(event.data)), entry = pending.get(result.id); if (entry) { pending.delete(result.id); result.error ? entry.reject(Error(JSON.stringify(result.error))) : entry.resolve(result.result); } });
   } catch (error) { await close(); throw error; }
-  return { evaluate, rpc, poll, click, fill, screenshot, close };
+  return { evaluate, rpc, poll, click, fill, pressKey, screenshot, close };
 }
 
 export function editorText(selector) {

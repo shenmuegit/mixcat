@@ -9,25 +9,32 @@
 .execution-log > summary {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 4px 8px;
-  border-radius: 7px;
   list-style: none;
   cursor: pointer;
   font-size: 12px;
   line-height: 18px;
 }
+.execution-log:not(.workspace-disclosure) > summary {
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 7px;
+}
+.execution-log.workspace-disclosure { border: 0; }
+.execution-log.workspace-disclosure > summary { justify-content: flex-start; }
+.execution-log.workspace-disclosure > summary > svg { margin-inline-start: auto; }
+.execution-log.workspace-disclosure[data-locating]::details-content { transition: none; }
 .execution-log > summary::-webkit-details-marker { display: none; }
 .execution-log > summary[hidden] { display: none; }
 .execution-log > summary:hover { background: var(--theme-hover); }
 .execution-log > summary:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
-.execution-log > summary > svg { flex: none; transition: transform 120ms ease-out; }
+.execution-log > summary > svg { flex: none; }
+.execution-log:not(.workspace-disclosure) > summary > svg { transition: transform 120ms ease-out; }
 .execution-log[open] > summary > svg { transform: rotate(90deg); }
 .execution-log > summary > span { color: var(--theme-muted); }
 .execution-log > summary > :is(strong, span:not(.execution-log-title)) { flex: none; }
 .execution-log-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.execution-log > summary > .execution-log-status { margin-inline-start: auto; }
+.execution-log:not(.workspace-disclosure) > summary > .execution-log-status { margin-inline-start: auto; }
 .execution-log > summary > [data-state=active] { color: var(--theme-accent); }
 .execution-log > summary > [data-state=failed] { color: var(--theme-danger); }
 .execution-log-rows {
@@ -170,7 +177,7 @@
 }
 @keyframes native-search-stem-arrive { from { transform: scaleY(0); } }
 @media (prefers-reduced-motion: reduce) {
-  .execution-log > summary > svg, .native-search-trail > summary > svg:last-child { transition: none; }
+  .execution-log:not(.workspace-disclosure) > summary > svg, .native-search-trail > summary > svg:last-child { transition: none; }
   .conversation-feed [data-record-enter], .native-search-trail[open] .native-search-sources > li[data-record-enter]::before {
     animation: none;
   }

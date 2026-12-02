@@ -22,10 +22,15 @@ const navigationDirectory=projectDirectory(fixture,'navigate-away');
 const directories=[...cases.map(([, , , directory])=>projectDirectory(fixture,directory)),navigationDirectory,projectDirectory(fixture,'legacy')];
 process.env.MIXCAT_HOST_CODEX_HOME=projectDirectory(fixture,'host');
 const skillNames={ecc:['research-ops','deep-research','article-writing','content-engine','coding-standards','verification-loop','product-lens','product-capability','frontend-patterns','backend-patterns','e2e-testing','architecture-decision-records'],superpowers:['systematic-debugging'],'planning-with-files':['planning-with-files'],ponytail:['ponytail'],gitnexus:['gitnexus-exploring','gitnexus-debugging','gitnexus-impact-analysis']};
-const installations=new Map(),calls=[];let failPony=true, failNextRead=false, releaseResearch, releaseNavigation;
+const skillFailure='技能下载暂不可用。\n'+'模板准备没有收到技能下载完成回执，请稍后重试。\n'.repeat(10);
+const installations=new Map(),calls=[];let failPony=true, failImpeccable=true, failNextRead=false, releaseResearch, releaseNavigation;
 const researchGate=new Promise(done=>releaseResearch=done);
 const navigationGate=new Promise(done=>releaseNavigation=done);
-const options={workbenchRoot:fixture,executable:'fixture',accountFactory:accountFixture().factory,async installTemplateSkill(cwd,overwrite){calls.push({cwd,method:'skill/install',overwrite});const folder=projectDirectory(cwd,'.agents','skills','impeccable');writeFileSync(join(folder,'SKILL.md'),'---\nname: impeccable\n---\nFixture skill');installations.get(cwd).set('impeccable','2.0.0');},nativeFactory({cwd}){
+const options={workbenchRoot:fixture,executable:'fixture',accountFactory:accountFixture().factory,async installTemplateSkill(cwd,overwrite){
+  calls.push({cwd,method:'skill/install',overwrite});
+  if(cwd.endsWith('web-product')&&failImpeccable)throw Error(skillFailure);
+  const folder=projectDirectory(cwd,'.agents','skills','impeccable');writeFileSync(join(folder,'SKILL.md'),'---\nname: impeccable\n---\nFixture skill');installations.get(cwd).set('impeccable','2.0.0');
+},nativeFactory({cwd}){
   const available=cwd.endsWith('content-creation')?['ecc','superpowers','planning-with-files']:cwd.endsWith('mixed')?['superpowers','planning-with-files']:[];
   const installed=installations.get(cwd)??new Map(available.map(id=>[id,'1.0.0']));installations.set(cwd,installed);
   return{async connect(){},async close(){},async rpc(method,params){calls.push({cwd,method,params});
@@ -50,7 +55,7 @@ writeFileSync(path('preload.cjs'),`const{contextBridge,ipcRenderer}=require('ele
 writeFileSync(path('main.cjs'),`const{app,BrowserWindow,ipcMain}=require('electron');const{join}=require('node:path');for(const name of ['userData','sessionData','logs','crashDumps','temp'])app.setPath(name,join(${JSON.stringify(fixture)},name));app.commandLine.appendSwitch('disk-cache-dir',join(${JSON.stringify(fixture)},'cache'));let choice=0;ipcMain.handle('choose-directory',()=>${JSON.stringify(directories)}[choice++]);ipcMain.handle('command',async(_,body)=>{const response=await fetch(${JSON.stringify(url)},{method:'POST',body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);return result});app.whenReady().then(()=>{const win=new BrowserWindow({width:1600,height:1100,show:false,webPreferences:{preload:${JSON.stringify(path('preload.cjs'))},backgroundThrottling:false}});win.webContents.once('did-finish-load',()=>win.showInactive());win.loadFile(${JSON.stringify(join(root,'dist/client/renderer/index.html'))})});app.on('window-all-closed',()=>app.quit());`);
 let driver;const unsubscribe=engine.subscribe(update=>{if(driver)void driver.evaluate(`window.fixture.push(${JSON.stringify(update)})`).catch(()=>{})});
 try{
-  driver=await openRendererFixture(root,fixture);const{evaluate,poll,click,fill,screenshot}=driver;console.log(JSON.stringify({fixture}));
+  driver=await openRendererFixture(root,fixture);const{evaluate,poll,click,fill,pressKey:key,screenshot,rpc}=driver;console.log(JSON.stringify({fixture}));
   const openProjectMenu=async()=>{
     await evaluate("document.querySelector('#sidebar-project-list button.active').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:20,clientY:window.innerHeight-6}))");
     await poll(()=>evaluate("document.querySelector('[role=menu][aria-label=项目操作]')?.getBoundingClientRect().bottom <= innerHeight - 1"));
@@ -149,9 +154,77 @@ try{
       await poll(()=>evaluate('document.querySelector(".template-setup-results")?.textContent.includes("能力已就绪")'),500);
       assert.equal(await evaluate('document.querySelector("[role=progressbar]").getAttribute("aria-valuetext")'),'已处理 5/5');
     }
+    if(template==='web-product'){
+      await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+      const originalWidth=await evaluate('innerWidth');
+      await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+      await poll(()=>evaluate('innerWidth===1100'));
+      const group='.template-satisfied', summary=`${group} > summary`;
+      const errorDetails='.template-setup-item[data-state=failed] details.inline-warning';
+      await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      await poll(()=>evaluate(`document.querySelector('${summary}')?.textContent.includes('已满足（5）')`));
+      const trigger=await evaluate(`(() => {const s=document.querySelector('${summary}');return {height:s.getBoundingClientRect().height,
+        arrow:getComputedStyle(s.querySelector('svg')).transitionDuration,
+        content:getComputedStyle(s.parentElement,'::details-content').transitionDuration};})()`);
+      assert(trigger.height>=36&&trigger.arrow==='0.15s'&&trigger.content.split(', ').every(duration=>duration==='0.15s'),JSON.stringify(trigger));
+      await evaluate(`document.querySelector('${errorDetails} summary').focus()`);
+      await key('Enter','Enter',13);
+      assert(await evaluate(`(() => {
+        const details=document.querySelector('${errorDetails}');
+        return details.open && details.querySelector('pre').textContent.startsWith('技能下载暂不可用');
+      })()`));
+      await key('Enter','Enter',13);
+      await poll(()=>evaluate(`!document.querySelector('${errorDetails}').open`));
+      await key('Tab','Tab',9);
+      assert(await evaluate("document.activeElement.matches('.progress-step-retry')"));
+      await key('Tab','Tab',9);
+      assert(await evaluate(`document.activeElement.matches('${summary}')`));
+      await key('Enter','Enter',13);
+      await poll(()=>evaluate(`document.querySelector('${group}').open`));
+      await evaluate(`Promise.all(document.querySelector('${group}').getAnimations({subtree:true}).map(effect=>effect.finished.catch(()=>{})))`);
+      await key('Tab','Tab',9);
+      assert(await evaluate(`document.activeElement.matches('${group} li details > summary')`));
+      const originalItem=await evaluate("document.activeElement.closest('li').querySelector('.progress-step-heading strong').textContent");
+      await key('Enter','Enter',13);
+      await poll(()=>evaluate('document.activeElement.parentElement.open'));
+      await key('Tab','Tab',9,8);
+      assert(await evaluate(`document.activeElement.matches('${summary}')`));
+      await key(' ','Space',32);
+      await poll(()=>evaluate(`!document.querySelector('${group}').open`));
+      await evaluate(`Promise.all(document.querySelector('${group}').getAnimations({subtree:true}).map(effect=>effect.finished.catch(()=>{})))`);
+      assert(await evaluate(`(() => {
+        const viewport=document.querySelector('.progress-steps-body').getBoundingClientRect(), retry=document.querySelector('.progress-step-retry').getBoundingClientRect();
+        const error=document.querySelector('${errorDetails} summary').getBoundingClientRect();
+        const button=document.querySelector('${summary}').getBoundingClientRect();
+        return document.activeElement.matches('${summary}')&&retry.top>=viewport.top&&retry.bottom<=viewport.bottom
+          && error.top>=viewport.top&&error.bottom<=viewport.bottom
+          && button.top>=viewport.top&&button.bottom<=viewport.bottom;
+      })()`));
+      await screenshot('020-template-collapsed-with-retry.png');
+      await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('${group}'),'::details-content').transitionDuration`),'0s');
+      await key('Enter','Enter',13);
+      await key('Tab','Tab',9);
+      assert(await evaluate(`document.activeElement.matches('${group} li details > summary') && document.activeElement.parentElement.open`));
+      assert.equal(await evaluate("document.activeElement.closest('li').querySelector('.progress-step-heading strong').textContent"),originalItem);
+      await screenshot('020-template-reopened.png');
+      failImpeccable=false;
+      await key('Tab','Tab',9,8);
+      assert(await evaluate(`document.activeElement.matches('${summary}')`));
+      await key(' ','Space',32);
+      await key('Tab','Tab',9,8);
+      assert(await evaluate("document.activeElement.matches('.progress-step-retry')"));
+      await key('Enter','Enter',13);
+      await poll(()=>evaluate('document.querySelector(".template-setup-results")?.textContent.includes("能力已就绪")'),500);
+      assert.equal(calls.filter(call=>call.cwd===cwd&&call.method==='plugin/install').length,expected.length);
+      await rpc('Emulation.clearDeviceMetricsOverride');
+      await poll(()=>evaluate(`innerWidth===${originalWidth} && !document.querySelector('.app-shell-compact')`));
+      await rpc('Emulation.setEmulatedMedia', { features: [] });
+      await rpc('Emulation.setFocusEmulationEnabled', { enabled: false });
+    }
     const installs=calls.filter(call=>call.cwd===cwd&&call.method==='plugin/install').map(call=>call.params.pluginName);
     assert.deepEqual([...new Set(installs)],expected);if(template==='bug-fix')assert.equal(installs.filter(id=>id==='ecc').length,1);
-    if(template==='web-product')assert.equal(calls.filter(call=>call.cwd===cwd&&call.method==='skill/install').length,1);
+    if(template==='web-product')assert.equal(calls.filter(call=>call.cwd===cwd&&call.method==='skill/install').length,2);
     await screenshot(`setup-${directory}.png`);await click('dialog button','进入项目');await poll(()=>evaluate(`document.querySelectorAll('.conversation-node').length===${count}`));
     assert.equal(await evaluate('!!document.querySelector(".error-banner")'),false);await click('nav[aria-label="工作空间"] button[aria-label="项目"]');
   }

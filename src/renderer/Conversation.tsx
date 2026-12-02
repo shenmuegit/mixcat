@@ -9,6 +9,7 @@ import { LinkAction } from './LinkAction';
 import { NodeAvatar, nodeSourceIdentifier, type NodeIdentityRecord } from './NodeAvatar';
 import { itemNumber } from '../shared/project-items';
 import { ConversationPlan, ExecutionRecordGroup, WebSearchDetails, WebSearchTrail, readPlanSteps, readWebSearch, recordError, useArrivingRecords } from './ConversationProcess';
+import { toggleDisclosureWithSpace } from './workspace-disclosure';
 export { orderedConversation } from '../shared/conversation-order';
 export function entryResources(entry: ConversationEntry, projectRoot?: string): { label: string; path?: string; url?: string }[] {
   const result: { label: string; path?: string; url?: string }[] = [];
@@ -37,6 +38,10 @@ export function entryResources(entry: ConversationEntry, projectRoot?: string): 
 const deliveryLabels: Record<string, string> = { queued: '排队中', running: '运行中', paused: '已暂停', waiting_source: '等待来源完成', waiting_review: '等待人工核对', completed: '已完成', failed: '失败', cancelled: '已取消', needs_reconciliation: '状态待核对' };
 const finishedEventLabels: Record<string, string> = { ...deliveryLabels, canceled: '已取消', interrupted: '已中断', declined: '已拒绝' };
 const executingEventStatuses = new Set(['inProgress', 'running', 'started']);
+function isExecutingEvent(entry: ConversationEntry) {
+  return executingEventStatuses.has(entry.status ?? '');
+}
+
 function isFailedExecution(entry: ConversationEntry) {
   const item = (entry.rawItem ?? entry.content) as { type?: string; exitCode?: unknown } | null;
   return entry.status === 'failed' || ((!entry.status || entry.status === 'completed') && item?.type === 'commandExecution'
@@ -48,8 +53,12 @@ function isCurrentExecution(entry: ConversationEntry, task: TaskView | undefined
     && (entry.resumeActionId === undefined || entry.resumeActionId === (task.resumeActionId ?? null));
 }
 
+function isCurrentTurn(entry: ConversationEntry, task: TaskView | undefined) {
+  return isCurrentExecution(entry, task) && !!entry.turnId && entry.turnId === task.turnId;
+}
+
 export function isCurrentActivity(entry: ConversationEntry, task: TaskView | undefined, entries: readonly ConversationEntry[]) {
-  if (entry.completedAt || !executingEventStatuses.has(entry.status ?? '') || !isCurrentExecution(entry, task)) return false;
+  if (entry.completedAt || !isExecutingEvent(entry) || !isCurrentExecution(entry, task)) return false;
   if (entry.turnId) return entry.turnId === task.turnId;
   const item = (entry.rawItem ?? entry.content) as { type?: string } | null;
   if (item?.type !== 'hookExecution') return false;
@@ -168,6 +177,9 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     const entry = [...(feed.current?.querySelectorAll<HTMLElement>('[data-entry-id]') ?? [])].find(element => element.dataset.entryId === id);
     if (!entry) return false;
     const group = entry.closest<HTMLDetailsElement>('.execution-log');
+    // A location jump must expose the target before scrolling and focusing it.
+    const historyDisclosure = group?.classList.contains('workspace-disclosure') ? group : null;
+    historyDisclosure?.setAttribute('data-locating', '');
     if (group) group.open = true;
     const trail = entry.closest<HTMLDetailsElement>('.native-search-trail');
     if (trail) trail.open = true;
@@ -176,6 +188,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     if (!projectTimeline) setAwayFromLatest(true);
     entry.scrollIntoView({ block: 'center' });
     entry.focus({ preventScroll: true });
+    historyDisclosure?.removeAttribute('data-locating');
     return true;
   }
   useEffect(() => {
@@ -220,14 +233,14 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       const observedError = failed ? recordError(item?.error) : undefined;
       const searchError = failed && web && !entry.text.trimStart().startsWith('{') ? recordError(entry.text) : undefined;
       const reason = observedError ?? searchError;
-      const toolStatus = active ? '运行中' : failed ? '失败' : executingEventStatuses.has(entry.status ?? '') ? '结果未确认'
+      const toolStatus = active ? '运行中' : failed ? '失败' : isExecutingEvent(entry) ? '结果未确认'
         : entry.status && (finishedEventLabels[entry.status] ?? entry.status);
       const toolState = active && !projectTimeline ? 'active' : failed ? 'failed' : undefined;
-      const historicalTool = projectTimeline && !active && !executingEventStatuses.has(entry.status ?? '');
+      const historicalTool = projectTimeline && !isExecutingEvent(entry);
       const planSteps = type === 'plan' ? readPlanSteps(item.plan) : null;
       const livePlan = !projectTimeline && active;
       const original = planSteps && hasExecutionScope(entry) ? ordered.find(candidate => candidate.direction === 'input' && sameExecution(candidate, entry)) : undefined;
-      const currentTurn = isCurrentExecution(entry, task) && !!entry.turnId && entry.turnId === task.turnId;
+      const currentTurn = isCurrentTurn(entry, task);
       const liveRecord = entry.direction === 'event' && !entry.fromHistory && (currentTurn || active);
       const reveal = liveRecord && arrivals.has(entry.id);
       if (inSearchTrail && web) return <article className="native-search-row" tabIndex={-1} data-entry-id={entry.id} data-node-id={entry.nodeId}
@@ -280,7 +293,8 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
                 onLocate={original ? () => { focusEntry(original.id); } : undefined} />
               : type === 'plan' && typeof item.text === 'string' ? <ProjectMarkdown text={item.text} historical />
               : entry.direction === 'event' ? <details className={`native-tool${historicalTool ? ' workspace-disclosure' : ''}`} data-tool-state={toolState}>
-                <summary aria-label={`执行记录 · ${toolName ?? '活动'}${toolStatus ? ` · ${toolStatus}` : ''}`}>
+                <summary aria-label={`执行记录 · ${toolName ?? '活动'}${toolStatus ? ` · ${toolStatus}` : ''}`}
+                  onKeyDown={historicalTool ? toggleDisclosureWithSpace : undefined}>
                   <span className={projectTimeline ? 'native-tool-caption' : undefined}>
                     {projectTimeline ? <span className="native-tool-title" title={toolName}>{toolName ?? '活动'}</span> : toolName ?? '活动'}
                     {toolStatus && <span className="native-status">{toolStatus}</span>}
@@ -333,7 +347,9 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
       if (!rows.length) return null;
       if (!hasExecutionScope(first)) return rows;
       const task = tasks.find(task => task.id === first.taskId);
-      const state = visibleEntries.some(isFailedExecution) ? 'failed' : visibleEntries.some(entry => isCurrentActivity(entry, task, entries)) ? 'active' : undefined;
+      const active = visibleEntries.some(entry => isCurrentActivity(entry, task, entries));
+      const state = visibleEntries.some(isFailedExecution) ? 'failed' : active ? 'active' : undefined;
+      const historical = projectTimeline && visibleEntries.every(entry => !isExecutingEvent(entry) && !isCurrentTurn(entry, task));
       const title = task?.instruction?.split('\n')[0].trim();
       let groupKey = first.id;
       if (!projectTimeline) {
@@ -344,7 +360,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
         usedGroupKeys.add(groupKey);
         for (const entry of visibleEntries) nextGroupKeys.set(entry.id, groupKey);
       }
-      return <ExecutionRecordGroup key={groupKey} state={state} title={title} count={visibleEntries.length}>{rows}</ExecutionRecordGroup>;
+      return <ExecutionRecordGroup key={groupKey} state={state} title={title} historical={historical} count={visibleEntries.length}>{rows}</ExecutionRecordGroup>;
     })}
     {tasks.filter(task => (task.status === 'failed' || task.status === 'needs_reconciliation' && task.steering !== 'sending') && entries.some(entry => entry.taskId === task.id)).map(task => (
       <div className="inline-warning" key={task.id}>

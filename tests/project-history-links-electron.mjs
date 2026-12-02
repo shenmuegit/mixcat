@@ -144,6 +144,127 @@ test('same-name history sources keep stable node identities and original navigat
   await poll(() => evaluate("document.activeElement?.dataset.entryId === 'original-second'"));
 });
 
+test('020 keeps the terminal execution disclosure and its position in the project history', async t => {
+  let project;
+  const ui = await openFeedFixture(t, {
+    nativeFactory() { assert.fail('Opening saved tool records must not start Codex'); },
+    async prepare(engine, fixture) {
+      const saved = await seedHistory(engine, fixture);
+      project = saved.project;
+      await engine.command({ type: 'delete_node', projectId: project.id, nodeId: saved.source.id });
+      const { conversation, tasks } = engine.states.get(project.id);
+      const first = conversation.find(entry => entry.id === 'tool');
+      first.content = { ...first.content, command: '读取第一份校对资料' };
+      conversation.splice(conversation.indexOf(first) + 1, 0, { ...first, id: 'second-completed-tool',
+        text: '已完成结果：\n' + '核对资料内容。\n'.repeat(18),
+        content: { type: 'commandExecution', command: '检查第二份资料', status: 'completed' } });
+      const tail = conversation.at(-1);
+      for (let index = 1; index <= 18; index++) conversation.push({ ...tail, id: `history-tail-${index}`, text: `后续记录 ${index}。${'保持项目历史中的阅读位置。'.repeat(10)}` });
+      const running = { ...tasks[0], id: 'running-between-tools', nodeId: saved.target.id, nodeSnapshot: saved.target,
+        status: 'running', threadId: 'current-thread', turnId: 'current-turn', finishedAt: undefined };
+      tasks.push(running);
+      for (const [id, command] of [['current-tool-1', '读取当前资料'], ['current-tool-2', '检查当前资料']]) {
+        conversation.push({ ...first, id, nodeId: running.nodeId, source: { kind: 'node', nodeId: running.nodeId },
+          taskId: running.id, threadId: running.threadId, turnId: running.turnId, content: { ...first.content, command } });
+      }
+      conversation.forEach((entry, index) => { entry.seq = index + 1; });
+    },
+  });
+  const { click, evaluate, poll, rpc, pressKey: key, screenshot } = ui;
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await click('.icon-rail button[aria-label="项目"]');
+  await click('#sidebar-project-list button', project.name);
+  await openWorkflowCanvasMenu(ui);
+  await click('[role=menuitem]', '项目会话历史');
+  const timeline = 'dialog[open] .project-timeline';
+  const group = `${timeline} .execution-log:has([data-entry-id=second-completed-tool])`;
+  const summary = `${group} > summary`;
+  const summaryExpression = `document.querySelector(${JSON.stringify(summary)})`;
+  await poll(() => evaluate(`!!${summaryExpression}?.getClientRects().length`));
+  const runningStyle = await evaluate(`(() => {
+    const group = document.querySelector('${timeline} .execution-log:has([data-entry-id=current-tool-2])');
+    const header = group.querySelector('summary');
+    return { historical: group.classList.contains('workspace-disclosure'), firstIcon: header.firstElementChild.tagName,
+      arrow: getComputedStyle(header.querySelector('svg')).transitionDuration };
+  })()`);
+  assert.deepEqual(runningStyle, { historical: false, firstIcon: 'svg', arrow: '0.12s' });
+  const sample = () => evaluate(`(() => {
+    const viewport = document.querySelector('${timeline}'), header = ${summaryExpression};
+    return { top: header.getBoundingClientRect().top - viewport.getBoundingClientRect().top, scrollTop: viewport.scrollTop,
+      open: header.parentElement.open, focus: document.activeElement === header,
+      height: header.getBoundingClientRect().height,
+      border: getComputedStyle(header).borderTopWidth, radius: getComputedStyle(header).borderTopLeftRadius,
+      arrow: getComputedStyle(header.querySelector('svg')).transitionDuration,
+      content: getComputedStyle(header.parentElement, '::details-content').transitionDuration };
+  })()`);
+  await evaluate(`(() => {
+    const viewport = document.querySelector('${timeline}'), header = ${summaryExpression};
+    viewport.scrollTop += header.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 24;
+    header.focus({ preventScroll: true });
+  })()`);
+  const before = await sample();
+  assert(before.open && before.focus && before.scrollTop > 0);
+  assert.equal(before.border, '1px');
+  assert.equal(before.radius, '8px');
+  assert(before.height >= 36 && before.arrow === '0.15s' && before.content.split(', ').every(duration => duration === '0.15s'),
+    `completed history groups use the same 36 px trigger and 150 ms motion: ${JSON.stringify(before)}`);
+  await key(' ', 'Space', 32);
+  await poll(async () => !(await sample()).open).catch(async error => {
+    assert.fail(`${error.message}: Space left the disclosure in state ${JSON.stringify(await sample())}`);
+  });
+  await evaluate(`Promise.all(${summaryExpression}.parentElement.getAnimations({subtree:true}).map(effect => effect.finished.catch(() => {})))`);
+  const collapsed = await sample();
+  assert(collapsed.focus);
+  assert(Math.abs(collapsed.top - before.top) <= 1 && collapsed.scrollTop === before.scrollTop, JSON.stringify({ before, collapsed }));
+  await screenshot('020-history-group-collapsed.png');
+  await key('Enter', 'Enter', 13);
+  await poll(async () => (await sample()).open);
+  await evaluate(`Promise.all(${summaryExpression}.parentElement.getAnimations({subtree:true}).map(effect => effect.finished.catch(() => {})))`);
+  await key('Tab', 'Tab', 9);
+  const tool = `${group} [data-entry-id=tool] .native-tool`;
+  const toolExpression = `document.querySelector(${JSON.stringify(tool)})`;
+  assert(await evaluate(`document.activeElement === ${toolExpression}.firstElementChild`));
+  await key(' ', 'Space', 32);
+  await poll(() => evaluate(`${toolExpression}.open`));
+  await evaluate(`Promise.all(${toolExpression}.getAnimations({subtree:true}).map(effect => effect.finished.catch(() => {})))`);
+  assert(await evaluate(`${toolExpression}.querySelector('.native-output').getClientRects().length > 0`));
+  await screenshot('020-history-group-open.png');
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const reduced = await sample();
+  assert.equal(reduced.arrow, '0s');
+  assert.equal(reduced.content, '0s');
+  await evaluate(`${summaryExpression}.focus({ preventScroll: true })`);
+  await key(' ', 'Space', 32);
+  const withoutMotion = await sample();
+  assert(!withoutMotion.open && withoutMotion.focus && Math.abs(withoutMotion.top - before.top) <= 1);
+
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 860, height: 720, deviceScaleFactor: 1.25, mobile: false });
+  await poll(() => evaluate('innerWidth === 860'));
+  const outlineColors = new Set();
+  for (const theme of ['light', 'dark', 'violet']) {
+    outlineColors.add(await evaluate(`(() => {
+      document.documentElement.dataset.theme = '${theme}';
+      return getComputedStyle(${summaryExpression}).outlineColor;
+    })()`));
+  }
+  assert.equal(outlineColors.size, 3);
+  await evaluate("document.documentElement.dataset.theme = 'dark'");
+  await click(`${timeline} [data-entry-id=receive-second] button[data-reply-to=original-second]`);
+  await poll(() => evaluate("document.activeElement?.dataset.entryId === 'original-second'")).catch(async error => {
+    const location = await evaluate(`(() => ({ row: document.querySelector('${timeline} .is-located')?.dataset.entryId,
+      expanded: ${summaryExpression}?.parentElement.open, activeElement: document.activeElement?.outerHTML.slice(0, 280) }))()`);
+    assert.fail(`${error.message}: ${JSON.stringify(location)}`);
+  });
+  await evaluate(`Promise.all(${summaryExpression}.parentElement.getAnimations({subtree:true}).map(effect => effect.finished.catch(() => {})))`);
+  assert(await evaluate(`(() => {
+    const row = document.activeElement.getBoundingClientRect(), viewport = document.querySelector('${timeline}').getBoundingClientRect();
+    return ${summaryExpression}.parentElement.open && row.top >= viewport.top && row.bottom <= viewport.bottom;
+  })()`));
+  await screenshot('020-history-located-dark.png');
+});
+
 test('partial project history still shows saved messages and checks the next node', async t => {
   let saved;
   const attempts = [];
