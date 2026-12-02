@@ -81,7 +81,7 @@ export interface ConversationEntry {
 export interface HistoryQuery { node_id?: string; task_id?: string; message_id?: string; reply_to?: string; limit?: number; cursor?: string; }
 export interface HistoryPage { entries: ConversationEntry[]; next_cursor: string | null; }
 export interface NativeServerRequest { id: number | string; method: string; params: any; }
-export interface PendingNativeRequest extends NativeServerRequest { key: string; projectId: string; nodeId: string | null; }
+export interface PendingNativeRequest extends NativeServerRequest { key: string; projectId: string; nodeId: string | null; receivedAt?: string; }
 export interface NodeDefinition {
   id: string; name: string; instructions: string; tools: WorkflowTool[];
   resultSchema: JsonObject; position: { x: number; y: number }; revision: number;

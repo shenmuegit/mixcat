@@ -16,6 +16,7 @@ import { SearchField } from './SearchField';
 import { RemovableTag } from './RemovableTag';
 import { PathBreadcrumb } from './PathBreadcrumb';
 import { ReadingPlaceholder } from './ReadingFeedback';
+import { ImportantNotice } from './ImportantNotices';
 import { documentDeleteCleanupMessage, issueTypeOf, itemLink, itemNumber, parseItemReference, referencesIn, todoProgress, type ItemDetail, type ItemMutation, type ItemReference, type ItemSummary, type ProjectItem, type WorkContext } from '../shared/project-items';
 import type { AppCommand, NativeInput, ProjectSnapshot } from '../shared/types';
 
@@ -147,7 +148,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const projectId = snapshot.project.id, [drafts, setDrafts] = useState<Record<string, Draft>>({}), [comments, setComments] = useState<Record<string, string>>({});
   const [detail, setDetail] = useState<ItemDetail | null>(null), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const [documentReadFailure, setDocumentReadFailure] = useState<{ id: string; message: string }>();
-  const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, string>>({});
+  const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, { message: string; time: string }>>({});
   const [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState(new Set<string>());
   const [matches, setMatches] = useState<{ text: string; items: ItemSummary[] } | null>(null);
   const [searchFailure, setSearchFailure] = useState('');
@@ -375,11 +376,12 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     };
     const reportFailure = async (message?: string) => {
       const detail = typeof message === 'string' ? message.trim() : '';
+      const time = documentSave ? new Date().toISOString() : undefined;
       if (input.operation === 'delete' && detail.includes(documentDeleteCleanupMessage)) { setDeleteError(documentDeleteCleanupMessage); return; }
       if ((documentSave || input.operation === 'delete') && selectionRef.current === key) await loadDetail(key);
-      if (documentSave) {
+      if (time) {
         const reason = detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
-        setDocumentSaveFailures(current => ({ ...current, [key]: reason || failure }));
+        setDocumentSaveFailures(current => ({ ...current, [key]: { message: reason || failure, time } }));
         return;
       }
       setFailure(input.operation === 'delete' && detail ? `文档删除未完成。${detail}` : failure);
@@ -706,14 +708,9 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       {mediaPending && <p className="document-resource-status" role="status">正在插入媒体，请稍后切换文档或阅读模式。</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
       {kind === 'document' && !!selectedId && documentReadFailure?.id === selectedId && <p className="inline-error" role="alert">
-        {documentReadFailure.message}{documentSaveFailure && <><br />{documentSaveFailure}</>}
+        {documentReadFailure.message}{documentSaveFailure && <><br />{documentSaveFailure.message}</>}
         <button type="button" className="text-button" onClick={() => void loadDetail(selectedId)}>重试读取文档</button>
       </p>}
-      {documentSaveFailure && documentEditing && !conflicted && !couldNotReadDocument && <div className="document-save-notice" role="alert">
-        <Icon name="alert" size={24} />
-        <div><strong>文档保存失败</strong><p>{documentSaveFailure}</p></div>
-        <button type="button" className="button secondary" disabled={pending || mediaPending} onClick={() => void save()}>重试保存</button>
-      </div>}
       {kind === 'document' && <div ref={documentToolbarRef} className="item-detail-heading" aria-hidden={!documentItem} style={documentItem ? undefined : { visibility: 'hidden' }}>
         {documentItem && !documentItem.deletedAt && <PathBreadcrumb key={documentItem.id} label="文档路径"
           root={{ id: 'docs', label: '项目文档', open: () => revealFolder(null) }} ancestors={documentPath} current={documentItem.title} />}
@@ -726,13 +723,18 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           <button type="button" className="text-button" disabled={!documentItem} aria-expanded={sidebar} onClick={() => setSidebar(value => !value)}>{sidebar ? '收起大纲与引用' : '展开大纲与引用'}</button>
         </div>
       </div>}
+      {documentItem && documentSaveFailure && documentEditing && !conflicted && !couldNotReadDocument && <ImportantNotice kind="document"
+        title={documentItem.title} time={documentSaveFailure.time} detail={documentSaveFailure.message}
+        onLocate={() => detailRef.current?.querySelector<HTMLElement>('.document-editing .cm-content[contenteditable=true]')?.focus()}>
+        <button type="button" className="button secondary compact" disabled={pending || mediaPending} onClick={() => void save()}>重试保存</button>
+      </ImportantNotice>}
       {!item || (kind === 'document' ? item.kind !== 'document' : item.kind === 'document') ? kind !== 'document' ? !error && <p role="status" className="management-empty">正在读取{itemKinds[kind]}…</p>
         : selectedId ? documentReadFailure?.id !== selectedId && <ReadingPlaceholder label="正在读取文档…" />
           : <div className="management-placeholder"><h2>选择或新建{itemKinds[kind]}</h2><p>在正文中输入 @，连接项目中的工作与资料。</p></div> : <>
         {kind !== 'document' && fresh?.error && <p className="inline-error" role="alert">{fresh.error}</p>}
         {conflicted && <section className="draft-conflict" role="alert">
           <strong>内容已有新版本，当前输入仍在窗口中</strong>
-          {documentSaveFailure && !couldNotReadDocument && <p>{documentSaveFailure}</p>}
+          {documentSaveFailure && !couldNotReadDocument && <p>{documentSaveFailure.message}</p>}
           <details><summary>比较最新内容：{fresh!.item.title} · {itemStatuses[fresh!.item.status]}</summary><ProjectMarkdown text={`${fresh!.item.body}\n\n${fresh!.item.acceptance}`} /></details>
           <button type="button" className="button secondary" onClick={() => setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], item: { ...current[item.id].item, revision: fresh!.item.revision }, hash: fresh!.hash } }))}>已手动合并，更新保存基线</button>
         </section>}

@@ -16,7 +16,7 @@ import type { WorkbenchRequest } from './ProjectManagement';
 import { SessionPane, type SessionPaneHandle } from './SessionPane';
 
 import type { Execute } from './execute-command';
-type WorkflowNode = Node<{ node: NodeView; model: string | null; onReview?: () => void }, 'conversation'>;
+type WorkflowNode = Node<{ node: NodeView; model: string | null; onReview?: (trigger: HTMLButtonElement) => void }, 'conversation'>;
 type CanvasNode = WorkflowNode | GroupCanvasNode;
 const labels: Record<string, string> = { idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接', paused: '已暂停', blocked: '需处理', completed: '已完成', queued: '排队中', waiting_source: '等待来源', waiting_review: '等待核对', failed: '失败', needs_reconciliation: '状态待核对', cancelled: '已取消' };
 const minCanvasZoom = .2, maxCanvasZoom = 1.5;
@@ -70,7 +70,7 @@ function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
     <Handle type="target" position={Position.Left} isConnectable={false} />
     <div className="node-top">
       {data.onReview && <button type="button" className="node-review-marker status-chip nodrag nopan nokey" data-status="waiting_review"
-        aria-label={`${node.name}，待人工核对`} onClick={event => { event.stopPropagation(); data.onReview?.(); }}>待人工核对</button>}
+        aria-label={`${node.name}，待人工核对`} onClick={event => { event.stopPropagation(); data.onReview?.(event.currentTarget); }}>待人工核对</button>}
       <Status value={node.status} />
     </div>
     <h3>{node.name}</h3>
@@ -174,7 +174,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     return { reviewNodeIds, otherRequests };
   }, [snapshot.humanReviews, snapshot.requests]);
   const hasUnassignedReview = [...reviewNodeIds].some(id => !snapshot.nodes.some(node => node.id === id));
-  function openReviews(nodeId?: string) {
+  function openReviews(nodeId?: string, trigger?: HTMLButtonElement) {
     if (nodeId) {
       setSelectedEdgeId(null);
       setSelectedId(nodeId);
@@ -182,7 +182,13 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     }
     session.current?.conversation();
     setDetailsOpen(true);
-    session.current?.reviews(nodeId);
+    const nodeElement = trigger?.closest<HTMLElement>('.react-flow__node');
+    session.current?.reviews(nodeId, nodeElement ? () => {
+      const active = document.activeElement;
+      if (active !== document.body && active !== nodeElement && active !== canvasFocus.current) return;
+      const target = nodeElement.isConnected ? nodeElement.querySelector<HTMLElement>('.node-review-marker') ?? nodeElement : canvasFocus.current;
+      target?.focus({ preventScroll: true });
+    } : undefined);
   }
   function deletionBlockReason(nodeId: string) {
     if (groups.some(group => group.coordinatorNodeId === nodeId)) return '请先更换分组协调节点或解除分组，再删除此节点。';
@@ -320,7 +326,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     selected: selected?.id === node.id,
     ...(reviewNodeIds.has(node.id) && {
       ariaLabel: `${node.ariaLabel}，待人工核对`,
-      data: { ...node.data, onReview: () => openReviews(node.id) },
+      data: { ...node.data, onReview: (trigger: HTMLButtonElement) => openReviews(node.id, trigger) },
     }),
   }))];
   async function moveNode(dragged: WorkflowNode) {

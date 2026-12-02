@@ -1000,12 +1000,15 @@ export class WorkflowEngine {
       onDisconnect: error => { try { this.onDisconnect(state.project.id, error); } catch (caught) { this.storageFailure(state.project.id, caught); } },
       onRequest: request => {
         const node = state.nodes.find(node => node.threads[mode] === request.params?.threadId);
-        if (classifyNativeRequest(request) === 'unsupported') {
+        const kind = classifyNativeRequest(request);
+        if (kind === 'unsupported') {
           try { this.activity(state, node?.id ?? null, null, 'unsupported-native-request', `原生宿主能力尚未接入：${request.method}；已返回不支持。`); this.persist(state); }
           catch (error) { this.storageFailure(state.project.id, error); }
           return;
         }
-        const key = randomUUID(); this.requests.set(key, { ...request, key, projectId: state.project.id, nodeId: node?.id ?? null }); this.emit();
+        const key = randomUUID();
+        this.requests.set(key, { ...request, key, projectId: state.project.id, nodeId: node?.id ?? null, ...(kind === 'question' && { receivedAt: now() }) });
+        this.emit();
       },
     });
     runtime = { ...host, mode, projectId: state.project.id };

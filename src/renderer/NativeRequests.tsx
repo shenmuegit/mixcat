@@ -63,7 +63,7 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
           id: `${optionsId}-${question.id}`, required: true, value: answers[question.id] ?? '',
           onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setAnswers({ ...answers, [question.id]: event.currentTarget.value })
         };
-        return <fieldset className="native-question" key={question.id} disabled={responseLocked}><legend>{question.question}</legend>
+        return <fieldset className="native-question" key={question.id} disabled={responseLocked}><legend tabIndex={-1}>{question.question}</legend>
           {question.options?.length ? <QuestionOptions options={question.options} answer={field.value} onSelect={answer => {
             const next = { ...answers, [question.id]: answer }; setAnswers(next); submitAnswers(next);
           }} /> : <label htmlFor={field.id}>你的回答{question.isSecret

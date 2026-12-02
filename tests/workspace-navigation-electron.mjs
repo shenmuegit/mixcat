@@ -45,7 +45,12 @@ test('document save feedback follows its own file and retries through the editor
   await f.click('.project-card', '保存反馈项目');
   await f.click('.project-view-nav button', '文档');
   await open(first.id);
+  const beforeFailure = Date.now();
   await rejectEdit(first, '首份文档暂时无法写入');
+  await f.evaluate(`Promise.all(document.querySelector('${notice}').getAnimations().map(animation=>animation.finished.catch(()=>{})))`);
+  await f.screenshot('document-save-feedback.png');
+  const observedAt = await f.evaluate(`document.querySelector('${notice} time')?.dateTime`);
+  assert(Date.parse(observedAt) >= beforeFailure && Date.parse(observedAt) <= Date.now());
   await open(second.id);
   await f.poll(() => f.evaluate("document.querySelector('.document-reading')?.textContent.includes('文档乙')"));
   assert(await f.evaluate(`!document.querySelector('${notice}')`));
@@ -53,7 +58,10 @@ test('document save feedback follows its own file and retries through the editor
   await open(first.id);
   await expectError('首份文档暂时无法写入');
   assert(!await f.evaluate(`document.querySelector('${notice}').textContent.includes('Error invoking remote method')`));
-  await f.screenshot('document-save-feedback.png');
+  assert.match(await f.evaluate(`document.querySelector('${notice}').textContent`), /文档甲修订/);
+  assert.equal(await f.evaluate(`document.querySelector('${notice} time').dateTime`), observedAt);
+  await f.click(`${notice} button`, '打开原位置');
+  await f.poll(() => f.evaluate("document.activeElement.matches('.document-editing [aria-label=工作项正文]')"));
   await f.click(`${notice} button`, '重试保存');
   await f.poll(async () => await titleOf(first.id) === '文档甲修订' && await f.evaluate(`!document.querySelector('${notice}')`));
   assert.deepEqual(responses, []);

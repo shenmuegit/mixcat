@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 import { projectDirectory, insideProject } from '../src/core/paths.ts';
+import { NATIVE_REQUEST_UNAVAILABLE } from '../src/shared/native-requests.ts';
 
 // The bridge controls responses; App, SnapshotReceiver, Workbench and native PanelHost are production code.
 const root = resolve('.'), base = projectDirectory(root, '.runtime', 'implementation', 'human-review-20261022', 'fixtures');
@@ -41,10 +42,12 @@ ipcMain.handle('inspect',(_,id)=>{receiptReads.push(id);return reviewDispatcher.
 ipcMain.handle('command',async(_,envelope)=>{envelopes.push(envelope);const c=envelope.command;
 if(c.type==='snapshot'&&c.projectId&&c.projectId!==selected.project.id){selected={...selected,project:projects.find(p=>p.id===c.projectId),humanReviews:[],tasks:[]};revision++;}
 if(c.type==='decide_review'||c.type==='withdraw_review'){if(fail){fail=false;throw Error('fixture lost response before dispatch');}return reviewDispatcher.dispatch(envelope);}
+if(c.type==='respond_native'){if(c.requestKey==='unknown-time')throw Error(${JSON.stringify(NATIVE_REQUEST_UNAVAILABLE)});selected.requests=selected.requests.filter(request=>request.key!==c.requestKey);publish();}
 if(c.type==='cancel_review_task'){selected.tasks=selected.tasks.map(t=>t.id===c.taskId?{...t,status:'cancelled'}:t);publish();}
 const state=snapshot();panels.observe(state);return{snapshot:state};});
 ipcMain.handle('panel',async(_,c)=>{if(c.type==='open'&&panelHold)await new Promise(resolve=>{panelRelease=resolve;});return panels.command(c);});
 ipcMain.handle('fixture',async(_,method,payload)=>{
+ if(method==='notices'){Object.assign(selected,payload);publish();return;}
  if(method==='inspect')return{envelopes,receiptReads,selected,held:!!release,panelHeld:!!panelRelease,panels:[...panels.entries.values()].map(e=>({panel:e.panel,visible:e.view.getVisible()}))};
  if(method==='rejectDecision'){rejectDecision=payload;return;}
  if(method==='hold'){hold=true;return;}
@@ -246,6 +249,7 @@ try {
   assert.equal(await evaluate(`window.mixcat.inspect(${JSON.stringify(cancelled.id)}).then(r=>r.status)`), 'cancelled');
   assert.equal(await evaluate("document.querySelector('[data-review-id=review-6] textarea').value"), rejectedComment);
   await activateReviewAction('[data-review-id=review-6] .review-confirm button', '保留未决');
+  await poll(() => evaluate("document.activeElement.matches('[data-review-id=review-6] .review-actions .primary')"));
   await activateReviewAction('[data-review-id=review-6] button', '撤回未决事项');
   await activateReviewAction('[data-review-id=review-6] .review-confirm button', '确认撤回');
   await poll(() => evaluate("document.querySelector('[data-review-id=review-6]')?.textContent.includes('已撤回')"));
@@ -289,6 +293,88 @@ try {
   assert.equal(await evaluate("!!document.querySelector('[data-review-id=review-7]')"), false);
   assert.equal((await inspect()).panels.some(entry => entry.visible && entry.panel.projectId === 'p'), false);
   assert.equal(await evaluate("document.querySelector('#tab-conversation').getAttribute('aria-selected')"), 'true');
+
+  await click('#sidebar-project-list button', '核对 Fixture');
+  const material = (id, title, hour, fields = {}) => ({ ...review, id, title, checkpointId: id, createdAt: `2026-10-24T${hour}:00:00Z`, ...fields });
+  const nativeQuestion = (key, title, receivedAt) => ({ key, id: key, projectId: 'p', nodeId: 'product', method: 'item/tool/requestUserInput', receivedAt,
+    params: { questions: [{ id: 'format', question: title, options: [{ label: '继续' }, { label: '补充' }] }] } });
+  const humanReviews = [
+    material('older-material', '核对初版发布说明', '16'),
+    material('older-question', '确认交付方式', '07', { kind: 'question' }),
+    material('newer-material', '核对最终发布说明', '19'),
+    material('resolved-before', '已处理的材料', '20', { status: 'approved' }),
+    material('other-node', '另一个同名节点的材料', '15', { nodeId: 'design' }),
+  ];
+  const requests = [nativeQuestion('unknown-time', '补充没有时间记录的事项？'), nativeQuestion('known-time', '选择本轮发布范围？', '2026-10-24T09:00:00Z')];
+  await fixtureCall('notices', { nodes: [node('product', '发布检查', 0), node('design', '发布检查', 350)], humanReviews, requests });
+  const productMarker = '.react-flow__node[data-id=product] .node-review-marker';
+  await click(productMarker);
+  await poll(() => evaluate("document.querySelector('dialog[open]')?.getAttribute('aria-label').includes('待人工核对 5')"));
+  await evaluate("Promise.all(document.querySelector('dialog[open]').getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{})))");
+  await screenshot('important-notices-node.png');
+  const noticeRows = 'dialog[open] .important-notices li';
+  const titles = () => evaluate(`[...document.querySelectorAll('${noticeRows}')].map(row => row.querySelector('strong').textContent)`);
+  assert.deepEqual(await titles(), ['选择本轮发布范围？', '确认交付方式', '补充没有时间记录的事项？', '核对最终发布说明', '核对初版发布说明']);
+  assert.match(await evaluate(`document.querySelector('${noticeRows}:nth-child(3)').textContent`), /时间未知/);
+  assert.equal(await evaluate(`document.querySelector('${noticeRows} time').dateTime`), requests[1].receivedAt);
+  assert(await evaluate(`(() => { const list = document.querySelector('.important-notices ul'); return list.clientHeight === 240 && list.scrollHeight > list.clientHeight; })()`));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.important-notices-scroll'),'::after').transitionDuration"), '0.14s');
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('${noticeRows} button')).transitionDuration`), '0.12s');
+  await poll(() => evaluate("document.querySelector('.important-notices-scroll').hasAttribute('data-shaded')"));
+  await evaluate("document.querySelector('.important-notices ul').scrollTop = 240");
+  await poll(() => evaluate("!document.querySelector('.important-notices-scroll').hasAttribute('data-shaded')"));
+
+  const locate = index => `${noticeRows}:nth-child(${index}) button`;
+  await click(locate(1), '打开原位置');
+  await poll(() => evaluate("document.activeElement.matches('[data-native-request-key=known-time] legend')"));
+  await evaluate(`document.querySelector('${locate(4)}').focus()`);
+  const newest = nativeQuestion('new-time', '先回答新增问题？', '2026-10-24T10:00:00Z');
+  await fixtureCall('notices', { requests: [...requests, newest] });
+  await poll(async () => (await titles())[0] === '先回答新增问题？');
+  assert.match(await evaluate("document.activeElement.closest('li')?.textContent"), /核对最终发布说明/);
+  await key('Enter', 'Enter', 13);
+  await poll(() => evaluate("document.activeElement.matches('dialog [data-review-id=newer-material] h3')"));
+  await click('dialog .review-inbox-filters button', '待核对');
+  assert.deepEqual(await titles(), ['核对最终发布说明', '核对初版发布说明']);
+  await click('dialog .review-inbox-filters button', '待回答');
+  assert.deepEqual(await titles(), ['先回答新增问题？', '选择本轮发布范围？', '确认交付方式', '补充没有时间记录的事项？']);
+  await click(locate(4), '打开原位置');
+  await click('dialog [data-native-request-key=unknown-time] .question-option', '继续');
+  await poll(() => evaluate("document.querySelector('dialog [data-native-request-key=unknown-time] [role=alert]')?.textContent.includes('原生请求已经结束')"));
+  await click('dialog .review-inbox-filters button', '全部');
+  await evaluate("document.querySelector('.important-notices ul').scrollTop = 24");
+  await evaluate(`document.querySelector('${locate(4)}').focus()`);
+  const listPosition = () => evaluate("document.querySelector('.important-notices ul').scrollTop");
+  const failedPosition = await listPosition();
+  assert(failedPosition > 0);
+  await key('Enter', 'Enter', 13);
+  await poll(() => evaluate(`document.querySelector('${noticeRows}:nth-child(4) [role=status]')?.textContent.includes('原生请求已经结束')`));
+  assert.equal(await listPosition(), failedPosition);
+  assert.equal(await evaluate(`document.activeElement.matches('${locate(4)}')`), true);
+  await screenshot('important-notices-unavailable.png');
+
+  await click(locate(2), '打开原位置');
+  await click('dialog [data-native-request-key=known-time] .question-option', '继续');
+  await poll(async () => !(await titles()).includes('选择本轮发布范围？'));
+  assert(await evaluate("document.activeElement.matches('dialog .review-inbox-filters [aria-pressed=true]')"));
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 390, height: 680, deviceScaleFactor: 1, mobile: false });
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await poll(() => evaluate("innerWidth === 390 && document.querySelector('.important-notices ul').clientWidth <= 330"));
+  assert(await evaluate(`(() => { const list = document.querySelector('.important-notices ul'); return list.scrollWidth <= list.clientWidth && [...list.querySelectorAll('button')].every(button => button.getBoundingClientRect().height >= 32); })()`));
+  assert.equal(await evaluate("getComputedStyle(document.querySelector('.important-notices-scroll'),'::after').transitionDuration"), '0s');
+  await evaluate("document.querySelector('.review-inbox-body').scrollTop = document.querySelector('.important-notices ul').scrollTop = 0");
+  await screenshot('important-notices-narrow.png');
+  await rpc('Emulation.clearDeviceMetricsOverride');
+  await rpc('Emulation.setEmulatedMedia', { features: [] });
+  await key('Escape', 'Escape', 27);
+  await poll(() => evaluate(`!document.querySelector('dialog[open]') && document.activeElement.matches('${productMarker}')`));
+  await click('.react-flow__node[data-id=design] .node-review-marker');
+  assert.deepEqual(await titles(), ['另一个同名节点的材料']);
+  await fixtureCall('notices', { humanReviews: humanReviews.filter(item => item.nodeId === 'product') });
+  await poll(() => evaluate("!document.querySelector('.react-flow__node[data-id=design] .node-review-marker') && !!document.querySelector('dialog .review-inbox-empty')"));
+  await click('dialog button[aria-label="关闭弹窗"]');
+  await poll(() => evaluate("!document.querySelector('dialog[open]') && document.activeElement.matches('.react-flow__node[data-id=design]')"));
+  console.log('Node reminders verified in the production renderer');
   console.log(JSON.stringify({ result: 'PASS', fixture, pixels, checks: ['production App envelope reuses exact action after lost response and reopen', 'real mouse hit tests and keyboard confirmation', 'focus return and raw comment/input preserved', 'duplicate click suppressed', 'node switch ignores delayed focus and material response', 'new version clears old confirmation', 'full/delta SnapshotReceiver', 'native PanelHost fixed Markdown and image despite changed source', 'white gray pixels', 'approve and withdraw exact versions', 'task cancellation confirmation', 'late prior project material response fenced', 'verified failed receipt restores exact raw opinion across reopen', '20001 character opinion remains intact and blocked without a command', 'explicit correction uses a new ID after failure', 'verified cancelled receipt allows explicit withdrawal', 'closed details and hidden native view survive delayed material open'], nativeModels: false, humanApproval: false }));
 } catch (error) { try { await screenshot('failure.png'); } catch {} throw error; }
 finally { await driver.close(); }
