@@ -416,7 +416,7 @@ test('standard project entry points keep document and issue navigation, read ret
   await f.evaluate(`document.querySelector('${documentRow}').focus()`);
   await key('F10', 'F10', 121, 8);
   await f.poll(() => f.evaluate('!!document.activeElement?.closest(\'[role=menu][aria-label=文档操作]\')'));
-  assert.equal(await f.evaluate("getComputedStyle(document.activeElement, '::before').borderTopWidth"), '1px');
+  assert.equal(await f.evaluate("getComputedStyle(document.activeElement, '::before').content"), 'none', 'a document menu with one action has no group divider');
   await key('Escape', 'Escape', 27);
   await f.poll(() => f.evaluate(`!document.querySelector('[role=menu][aria-label=文档操作]') && document.activeElement === document.querySelector('${documentRow}')`));
   const file = join(root, doc.path), temporary = join(root, 'read-test-held.bin');
