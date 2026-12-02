@@ -28,8 +28,6 @@
 
 .node-ability-fields { display: grid; gap: 12px; min-width: 0; padding-top: 16px; border-top: 1px solid var(--theme-line); }
 .node-settings-form .capability-summary > .capability-reload { min-height: 32px; }
-.node-ability-fields .capability-group .capability-list:not([hidden]) { animation: node-capabilities-enter 160ms ease-out; }
-@keyframes node-capabilities-enter { from { opacity: 0; } }
 
 .node-project-location {
   display: grid;
@@ -61,6 +59,5 @@
 .node-create-footer .modal-actions .primary { min-width: 112px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .node-ability-fields .capability-group .capability-list:not([hidden]) { animation: none; }
   :is(.node-create-footer, .node-create-discard-dialog) .modal-actions .button { transition: none; }
 }
