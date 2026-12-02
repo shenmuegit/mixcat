@@ -121,6 +121,10 @@
 .feed-page-control > .button { min-height: 32px; padding: 4px 10px; font-size: 12px; line-height: 18px; }
 .feed-page-control > .button[aria-disabled=true] { cursor: default; color: var(--theme-muted); }
 .feed-page-control > p { margin: 0; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.feed-conversation-history:focus-visible, .feed-result-list:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: -2px;
+}
 .feed-transcript .project-markdown{font-size:14px;line-height:1.75}
 .feed-result{margin:24px 0;padding:0}
 .feed-result h3{font-size:21px;margin:8px 0 18px}

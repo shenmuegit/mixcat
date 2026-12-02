@@ -41,7 +41,8 @@ if (startup === '--build') {
       && !['src/renderer/Icon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
         'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css',
         'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css',
-        'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css'].includes(input)),
+        'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css', 'src/renderer/ConversationProcess.tsx',
+        'src/renderer/CopyNoticeStack.tsx', 'src/renderer/CopyNoticeStack.css'].includes(input)),
     ...desktopImports.filter(name => !['electron', 'node:fs', 'node:path'].includes(name)), ...rendererImports];
   if (unsafe.length) throw new Error(`评审包包含非评审代码：${unsafe.join(', ')}`);
   const artifacts = [...desktop.outputFiles, ...renderer.outputFiles];
