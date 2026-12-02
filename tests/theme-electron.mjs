@@ -217,6 +217,23 @@ for (const theme of ['light', 'dark', 'violet']) test(`${theme} feed composer sh
   assert(focused.borderContrast >= 3, JSON.stringify(focused));
 });
 
+test('feed collection context menu remains inside a narrow desktop at the right edge', { timeout: 60000 }, async t => {
+  const f = await openFeedFixture(t);
+  await createCollection(f, '右键菜单验收');
+  await openCollection(f, '右键菜单验收');
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+  await f.poll(() => f.evaluate("!!document.querySelector('.sidebar-feed-item')"));
+  await f.evaluate(`document.querySelector('.sidebar-feed-item').dispatchEvent(new MouseEvent('contextmenu', {
+    bubbles: true, clientX: innerWidth - 2, clientY: 120,
+  }))`);
+  const menu = await f.poll(() => f.evaluate(`(() => {
+    const bounds = document.querySelector('[aria-label="信息流操作"]')?.getBoundingClientRect();
+    return bounds && { right: bounds.right, viewport: innerWidth, width: bounds.width };
+  })()`));
+  assert(menu.right <= menu.viewport, JSON.stringify(menu));
+  assert.equal(menu.width, 180);
+});
+
 for (const theme of ['dark', 'violet']) test(`${theme} choice follows the applied theme after a storage failure and can be saved again`, { timeout: 120000 }, async t => {
   const f = await openCanvasFixture(t);
   await f.click('.icon-rail [aria-label="设置"]');

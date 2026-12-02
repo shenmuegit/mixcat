@@ -260,6 +260,9 @@ export default function App() {
   const [createOpen, setCreateOpen] = useState(false);
   const [setupProject, setSetupProject] = useState<{ id: string; autoReuseOnCreate: boolean; retryUnfinishedOnOpen?: boolean } | null>(null);
   const [section, setSection] = useState<'projects' | 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings'>('projects');
+  const [settingsOverProject, setSettingsOverProject] = useState(false);
+  const projectFocus = useRef<HTMLElement | null>(null);
+  const foregroundSection = settingsOverProject ? 'settings' : section;
   const activeSetup = openProject && section === 'projects' && snapshot?.selected?.project.id === setupProject?.id ? setupProject : null;
   const setupStatus = snapshot?.selected?.templateSetup?.status;
   const setupNeedsAttention = setupStatus === 'pending' || setupStatus === 'partial';
@@ -359,13 +362,28 @@ export default function App() {
       else { if (!reply.snapshot.selected) setOpenProject(false); setProjectAction(null); }
     }} />}
   </>;
-  function goSection(section: 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings') {
+  function goSection(nextSection: 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings') {
+    if (nextSection === 'settings' && section === 'projects' && openProject && snapshot?.selected) {
+      setCompactSidebarOpen(false);
+      setProjectMenu(null);
+      setSettingsOverProject(true);
+      return;
+    }
     if (!confirmProjectNavigation()) return;
+    setSettingsOverProject(false);
     clearError(); setSetupProject(null); setCreatedProjectId(null);
-    if (section === 'canvases') setCanvasVisited(true);
-    setSection(section);
+    if (nextSection === 'canvases') setCanvasVisited(true);
+    setSection(nextSection);
   }
-  const goProjects = () => { if (!confirmProjectNavigation()) return; clearError(); setSetupProject(null); setCreatedProjectId(null); setSection('projects'); setOpenProject(false); };
+  function goProjects() {
+    if (settingsOverProject) {
+      setSettingsOverProject(false);
+      requestAnimationFrame(() => projectFocus.current?.focus({ preventScroll: true }));
+      return;
+    }
+    if (!confirmProjectNavigation()) return;
+    clearError(); setSetupProject(null); setCreatedProjectId(null); setSection('projects'); setOpenProject(false);
+  }
   async function openProjectById(id: string) {
     const alreadyOpen = openProject && snapshot?.selected?.project.id === id;
     if (!alreadyOpen && !confirmProjectNavigation()) return;
@@ -385,14 +403,15 @@ export default function App() {
   }
   function dismissError() {
     setFailure(null);
-    const target = document.querySelector<HTMLButtonElement>('.project-view-nav [aria-current=page]:enabled')
-      ?? document.querySelector<HTMLButtonElement>('.icon-rail [aria-current=page]');
+    const projectTab = settingsOverProject ? null : document.querySelector<HTMLButtonElement>('.project-view-nav [aria-current=page]:enabled');
+    const target = projectTab ?? document.querySelector<HTMLButtonElement>('.icon-rail [aria-current=page]');
     target?.focus({ preventScroll: true });
   }
   const sidebarShown = section !== 'settings';
   const compactDrawer = sidebarShown && compactShell;
   const sidebarExpanded = compactDrawer ? compactSidebarOpen : !sidebarCollapsed;
   const sidebarOverlay = compactDrawer && sidebarExpanded;
+  const projectObscured = sidebarOverlay || settingsOverProject;
   const sidebarLabel = sidebarExpanded ? '收起左侧抽屉' : '展开左侧抽屉';
   const shellClass = sidebarShown
     ? `app-shell-with-sidebar${compactDrawer ? ' app-shell-compact' : ''}${sidebarExpanded ? '' : ' workspace-sidebar-collapsed'}`
@@ -401,6 +420,12 @@ export default function App() {
     setCompactSidebarOpen(false);
     sidebarToggle.current?.focus({ preventScroll: true });
   }
+  const settingsPage = <Settings account={snapshot?.account ?? null} execute={execute} busy={busy} />;
+  const errorBanner = error && <div className="error-banner" role="alert"><span><strong>操作未完成</strong>{error}</span>
+    {failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}
+    <button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button>
+  </div>;
+  const settingsError = settingsOverProject && failure?.command?.type === 'login';
   return <div className={`app-shell ${shellClass}`} onKeyDown={event => {
     if (!sidebarOverlay || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing
       || document.querySelector('dialog:modal')
@@ -409,14 +434,14 @@ export default function App() {
     closeSidebarOverlay();
   }}><div className="window-titlebar" aria-hidden="true"><PixelCat /><span>Mixcat</span></div>
     <nav className="icon-rail" aria-label="工作空间"><PixelCat />
-      <button type="button" className={`icon-button rail-section${section === 'projects' ? ' is-active' : ''}`} aria-label="项目" title="项目" aria-current={section === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
+      <button type="button" className={`icon-button rail-section${foregroundSection === 'projects' ? ' is-active' : ''}`} aria-label="项目" title="项目" aria-current={foregroundSection === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
       <button type="button" className={`icon-button rail-section${section === 'feed' ? ' is-active' : ''}`} aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
       <button type="button" className={`icon-button rail-section${section === 'notes' ? ' is-active' : ''}`} aria-label="笔记" title="笔记" aria-current={section === 'notes' ? 'page' : undefined} onClick={() => goSection('notes')}><Icon name="note" size={20} /><span className="visually-hidden">笔记</span></button>
       <button type="button" className={`icon-button rail-section${section === 'canvases' ? ' is-active' : ''}`} aria-label="画布" title="画布" aria-current={section === 'canvases' ? 'page' : undefined} onClick={() => goSection('canvases')}><Icon name="canvas" size={20} /><span className="visually-hidden">画布</span></button>
       <button type="button" className={`icon-button rail-section${section === 'knowledge' ? ' is-active' : ''}`} aria-label="知识库" title="知识库" aria-current={section === 'knowledge' ? 'page' : undefined} onClick={() => goSection('knowledge')}><Icon name="book" size={20} /><span className="visually-hidden">知识库</span></button>
-      <button type="button" className={section === 'settings' ? 'icon-button rail-settings is-active' : 'icon-button rail-settings'} aria-label="设置" title="设置" aria-current={section === 'settings' ? 'page' : undefined} onClick={() => goSection('settings')}><Icon name="settings" size={20} /></button>
+      <button type="button" className={foregroundSection === 'settings' ? 'icon-button rail-settings is-active' : 'icon-button rail-settings'} aria-label="设置" title="设置" aria-current={foregroundSection === 'settings' ? 'page' : undefined} onClick={() => goSection('settings')}><Icon name="settings" size={20} /></button>
     </nav>
-    <aside className="workspace-sidebar" data-section={section}>
+    <aside className="workspace-sidebar" data-section={section} inert={settingsOverProject}>
       {sidebarShown && <button ref={sidebarToggle} type="button" className="icon-button workspace-sidebar-toggle" aria-label={sidebarLabel}
         title={sidebarLabel} aria-controls="workspace-sidebar-content" aria-expanded={sidebarExpanded}
         onClick={() => compactDrawer ? setCompactSidebarOpen(value => !value) : setSidebarCollapsed(value => !value)}><Icon name="panel" size={16} /></button>}
@@ -428,5 +453,31 @@ export default function App() {
         })}</ul>{snapshot && !snapshot.projects.length && <p className="sidebar-empty">暂无项目</p>}</>}
       {section === 'knowledge' && <p className="sidebar-empty">待定</p>}
 
-    </nav></aside>{sidebarOverlay && <button type="button" className="workspace-sidebar-backdrop" aria-label="关闭左侧抽屉" tabIndex={-1} onClick={closeSidebarOverlay} />}<div className="workspace-shell" inert={sidebarOverlay}>{section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}{error && <div className="error-banner" role="alert"><span><strong>操作未完成</strong>{error}</span>{failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}<button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button></div>}<div className="app-content"><div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div><div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div><div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>{section === 'feed' || section === 'notes' || section === 'canvases' ? null : section === 'settings' ? <Settings account={snapshot?.account ?? null} execute={execute} busy={busy} /> : section !== 'projects' ? <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main> : snapshot ? openProject && snapshot.selected ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} obscured={sidebarOverlay || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} /> : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} /> : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>}</div></div>{createOpen && <CreateProject execute={execute} busy={busy} onClose={() => setCreateOpen(false)} onCreated={openCreatedProject} />}{projectActions}{activeSetup && snapshot?.selected && <TemplateSetup key={activeSetup.id} projectId={activeSetup.id} projectRoot={snapshot.selected.project.root} execute={execute} progress={snapshot?.selected?.templateSetup} autoReuseOnCreate={activeSetup.autoReuseOnCreate} retryUnfinishedOnOpen={activeSetup.retryUnfinishedOnOpen} onClose={() => setSetupProject(current => current === activeSetup ? null : current)} />}</div>;
+    </nav></aside>
+    {sidebarOverlay && <button type="button" className="workspace-sidebar-backdrop" aria-label="关闭左侧抽屉" tabIndex={-1} onClick={closeSidebarOverlay} />}
+    <div className="workspace-shell" inert={projectObscured}>
+      {section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}
+      {!settingsError && errorBanner}
+      <div className="app-content" onFocusCapture={event => {
+        if (section === 'projects' && openProject && event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) projectFocus.current = event.target;
+      }}>
+        <div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div>
+        <div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div>
+        <div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>
+        {section === 'settings' && settingsPage}
+        {section === 'knowledge' && <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main>}
+        {section === 'projects' && (snapshot ? openProject && snapshot.selected
+          ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} />
+          : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} />
+          : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>)}
+      </div>
+    </div>
+    {settingsOverProject && <div className="workspace-shell project-settings-shell">
+      {settingsError && errorBanner}
+      <div className="app-content">{settingsPage}</div>
+    </div>}
+    {createOpen && <CreateProject execute={execute} busy={busy} onClose={() => setCreateOpen(false)} onCreated={openCreatedProject} />}
+    {projectActions}
+    {activeSetup && snapshot?.selected && <TemplateSetup key={activeSetup.id} projectId={activeSetup.id} projectRoot={snapshot.selected.project.root} execute={execute} progress={snapshot?.selected?.templateSetup} autoReuseOnCreate={activeSetup.autoReuseOnCreate} retryUnfinishedOnOpen={activeSetup.retryUnfinishedOnOpen} onClose={() => setSetupProject(current => current === activeSetup ? null : current)} />}
+  </div>;
 }

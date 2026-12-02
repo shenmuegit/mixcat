@@ -94,6 +94,9 @@
   content: "";
 }
 .review-date-day:focus-visible { z-index: 1; outline-offset: -2px; }
+.review-date-grid td:is([data-range-edge="start"], [data-range-edge="end"]) .review-date-day:focus-visible {
+  outline-color: currentColor;
+}
 .review-date-inline-info, .review-date-inline-actions {
   display: flex;
   justify-content: space-between;
@@ -244,4 +247,9 @@
 @media (prefers-reduced-motion: reduce) {
   .review-date-day { transition: none; }
   .review-date-popover { animation: none; }
+}
+@media (max-width: 360px) {
+  .review-main-inner:has(.review-date-inline) {
+    padding-inline: clamp(4px, calc((100% - 296px) / 2), 12px);
+  }
 }

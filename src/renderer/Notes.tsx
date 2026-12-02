@@ -74,6 +74,7 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
   const documentScroll = useRef<HTMLDivElement>(null);
   const noteScrollPosition = useRef<{ id: string; top: number } | null>(null);
   const restoringNoteScroll = useRef(false);
+  const wasActive = useRef(active);
   const [closeRequested, setCloseRequested] = useState<string | null>(null);
   const importingMedia = useRef(new Map<string, number>()), [mediaRevision, setMediaRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({}), draftsRef = useRef(drafts); draftsRef.current = drafts;
@@ -161,7 +162,9 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
   useEffect(() => { if (active) void reload(); }, [active, reload]);
   useLayoutEffect(() => {
     const viewport = documentScroll.current, saved = noteScrollPosition.current;
-    if (!active || !viewport || !saved || saved.id !== openedId) return;
+    const returning = active && !wasActive.current;
+    wasActive.current = active;
+    if (!returning || !viewport || !saved || saved.id !== openedId) return;
     // CodeMirror measures the editor again after its hidden workspace becomes visible.
     restoringNoteScroll.current = true;
     let frame = requestAnimationFrame(() => {
@@ -303,7 +306,7 @@ export function Notes({ active, execute, sidebar, obscured = false }: { active: 
     if (isEditing && !await save(id)) return;
     if (navigation !== navigationRevision.current) return;
     if (blockMediaNavigation()) return;
-    const scroll = workspace.current?.querySelector<HTMLElement>('.notes-document-scroll'), scrollTop = scroll?.scrollTop ?? 0;
+    const scroll = documentScroll.current, scrollTop = scroll?.scrollTop ?? 0;
     setEditing(current => { const next = new Set(current); isEditing ? next.delete(id) : next.add(id); return next; });
     requestAnimationFrame(() => requestAnimationFrame(() => { if (navigation === navigationRevision.current && scroll?.isConnected) scroll.scrollTop = scrollTop; }));
   }

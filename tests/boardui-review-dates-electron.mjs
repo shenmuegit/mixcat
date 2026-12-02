@@ -91,10 +91,13 @@ test('local execution results can be filtered by calendar date in the desktop re
     await resize(320);
     await poll(() => evaluate('innerWidth === 320'));
     const columns = await widths();
+    const fitsViewport = await evaluate("document.querySelector('main [role=grid]').getBoundingClientRect().right <= innerWidth");
+    const calendarWidth = await evaluate("document.querySelector('.review-date-inline').getBoundingClientRect().width");
+    await rpc('Emulation.clearDeviceMetricsOverride');
     assert.equal(columns.length, 7);
     assert(columns.every(width => width >= 32 && Math.abs(width - columns[0]) < 1));
-    assert(await evaluate(`document.querySelector('main [role=grid]').getBoundingClientRect().right <= innerWidth`));
-    await rpc('Emulation.clearDeviceMetricsOverride');
+    assert(fitsViewport);
+    assert(calendarWidth >= 296 && calendarWidth <= 320, `inline calendar width is ${calendarWidth}px`);
     await go('#/071/date-picker');
     await go('#/032/date-calendar');
     await click(day('2026-12-31'));
@@ -227,6 +230,25 @@ test('local execution results can be filtered by calendar date in the desktop re
     assert.deepEqual(await fields(), ['2026-02-28', '2026-03-08']);
     await animate();
     await screenshot('review-072-date-range-picker.png');
+    await evaluate(`document.querySelector(${JSON.stringify(day('2026-03-07'))}).focus()`);
+    await key('ArrowRight', 39);
+    await dayFocus('2026-03-08');
+    for (const theme of ['dark', 'light', 'violet', 'dark']) {
+      await evaluate(`(() => {
+        const input = document.querySelector('select[aria-label="主题"]');
+        input.value = ${JSON.stringify(theme)};
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await poll(() => evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`));
+      await evaluate('Promise.all(document.activeElement.getAnimations().map(animation => animation.finished))');
+      const endpoint = await evaluate(`(() => {
+        const button = document.activeElement, style = getComputedStyle(button);
+        return { visible: button.matches(':focus-visible'), outline: style.outlineColor, text: style.color, fill: style.backgroundColor };
+      })()`);
+      assert.equal(endpoint.visible, true);
+      assert.notEqual(endpoint.outline, endpoint.fill, `the focused range endpoint has a separate outline in ${theme}`);
+      assert.equal(endpoint.outline, endpoint.text);
+    }
     await window.fill(start, '2026-03-09');
     assert.deepEqual(await fields(), ['2026-03-09', '2026-03-08']);
     assert.match(await evaluate(`document.querySelector(${JSON.stringify(dialog)}).innerText`), /结束日期不得早于开始日期/);

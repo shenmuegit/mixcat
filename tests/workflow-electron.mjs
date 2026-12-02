@@ -227,6 +227,11 @@ try {
   await keyboardMenu('.react-flow__node[data-id="plan"]'); assert.equal(await evaluate("document.activeElement.textContent"), '新增关联节点');
   await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await poll(() => evaluate("document.activeElement?.matches('.react-flow__node[data-id=plan]')"));
+  const focusedNode = await evaluate(`(() => {
+    const node = document.activeElement.querySelector('.conversation-node'), style = getComputedStyle(node);
+    return { selected: node.classList.contains('is-selected'), outline: style.outlineStyle, width: style.outlineWidth };
+  })()`);
+  assert.deepEqual(focusedNode, { selected: false, outline: 'solid', width: '2px' }, 'keyboard focus is visible on the unselected node');
   await keyboardMenu('.react-flow__node[data-id="plan"]');
   await click('[role=menuitem]', '新增关联节点'); await poll(() => evaluate("!!document.querySelector('dialog[open]')"));
   await fill('dialog input', 'Keyboard related'); await chooseModel(); await click('dialog .modal-actions button:not(:disabled)', '创建关联节点');

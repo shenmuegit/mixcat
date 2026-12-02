@@ -334,7 +334,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const reviewWaits = snapshot.tasks.filter(task => task.nodeId === selected?.id && task.status === 'waiting_review');
   const runningTask = snapshot.tasks.find(task => task.nodeId === selected?.id && task.status === 'running');
   const ongoing = runningTask && nodeEntries.findLast(entry => entry.direction === 'event' && isCurrentActivity(entry, runningTask, nodeEntries));
-  const activitySequence = ongoing?.text && !ongoing.fromHistory ? ongoing.seq : 0;
+  const activitySequence = ongoing?.text ? ongoing.seq : 0;
+  const replayedActivity = !!ongoing?.fromHistory;
   const activityText = useRef<HTMLSpanElement>(null);
   const previousActivity = useRef({ projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id, sequence: activitySequence });
   const nodeStatus = selected ? nodeStatusLabels[selected.status] : '';
@@ -547,11 +548,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     const sameNode = previous.projectId === project.id && previous.nodeId === selected?.id;
     const seenSequence = sameNode && previous.taskId === runningTask?.id ? previous.sequence : 0;
     previousActivity.current = { projectId: project.id, nodeId: selected?.id, taskId: runningTask?.id, sequence: Math.max(seenSequence, activitySequence) };
-    if (!sameNode || !foregroundActivity || activitySequence <= seenSequence
+    if (!sameNode || !foregroundActivity || replayedActivity || activitySequence <= seenSequence
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const transition = activityText.current?.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: 140, easing: 'ease-out' });
     return () => transition?.cancel();
-  }, [activitySequence, foregroundActivity, project.id, runningTask?.id, selected?.id]);
+  }, [activitySequence, foregroundActivity, project.id, replayedActivity, runningTask?.id, selected?.id]);
   useEffect(() => {
     const destination = historyDestination.current;
     if (!destination || selected?.id !== destination || tab !== 'conversation' || !visible || modalOpen) return;

@@ -90,9 +90,11 @@ export function TemplateSetup({ projectId, projectRoot, autoReuseOnCreate = fals
   function renderItem(item: TemplateCapabilityItem) {
     const stateIcon = stateIcons[item.state];
     return <li key={item.id} className="template-setup-item progress-step" data-state={item.state}>
-      <div className="progress-step-icon" aria-hidden="true">{stateIcon ? <Icon name={stateIcon} size={16} /> : <span />}</div>
-      <div className="template-step-copy">
+      <div className="template-step-summary">
+        <div className="progress-step-icon" aria-hidden="true">{stateIcon ? <Icon name={stateIcon} size={16} /> : <span />}</div>
         <div className="progress-step-heading"><strong>{item.name}</strong><span className="progress-step-status">{labels[item.state]}</span></div>
+      </div>
+      <div className="template-step-copy">
         <p className="field-note">{item.kind === 'plugin' ? '原生插件' : '独立技能'}</p>
         {item.existing.length > 0 && <p className="field-note">{origin(item)}</p>}
         {item.skills.length > 0 && <details><summary>模板需要 {item.skills.length} 项技能</summary><p className="field-note">{item.skills.join('、')}</p></details>}

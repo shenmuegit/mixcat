@@ -16,7 +16,6 @@
 }
 :root .workspace-sidebar{background:var(--theme-sidebar)}
 :root :is(.app-shell,.workspace-shell,.window-titlebar,.icon-rail){background:var(--theme-chrome)}
-:is(input,select,textarea):where(:not(.excalidraw *)){border-radius:var(--theme-field-radius)}
 :root:not([data-theme=dark],[data-theme=violet]) :is(.project-card,.appearance-settings,.account-settings,.modal,.dialog){background:#fff}
 :root:not([data-theme=dark],[data-theme=violet]) .button.primary{background:var(--theme-text);border-color:var(--theme-text);color:var(--theme-on-primary)}
 :root:not([data-theme=dark],[data-theme=violet]) .button.primary:hover:not(:disabled){background:#3b3b3f;border-color:#3b3b3f}
