@@ -3,27 +3,24 @@
 @import './ReviewCount.css';
 
 .session-pane {
+  --session-heading-spacing: 12px;
   min-width: 0;
   background: var(--theme-surface);
   color: var(--theme-text);
 }
 
-.session-pane > .detail-heading {
-  display: flex;
-  flex: 0 1 auto;
-  flex-direction: column;
-  min-block-size: 0;
-  padding: 12px;
-}
+.session-pane > .detail-heading { display: contents; }
 
-.session-pane > .detail-heading > :not(.session-node-title) { flex: none; }
+.session-pane > .detail-heading > * { flex: none; margin-inline: 12px; }
+.session-pane > .detail-heading > :last-child { margin-block-end: var(--session-heading-spacing); }
 
 .session-pane .session-node-title {
   position: relative;
+  flex: 0 3 auto;
   align-items: flex-start;
   justify-content: flex-start;
   min-block-size: 32px;
-  margin-top: 0;
+  margin-block-start: var(--session-heading-spacing);
   gap: 8px;
 }
 
@@ -417,7 +414,7 @@ dialog.modal:has(> .session-attachment-preview) { width: min(640px, calc(100vw -
 .session-pane .composer-bottom .session-send { margin-inline-start: auto; }
 
 @media (max-height: 640px) {
-  .session-pane > .detail-heading { padding-block: 6px; }
+  .session-pane { --session-heading-spacing: 6px; }
   .comfy-session-actions { padding-block: 5px; }
   .session-pane .node-composer:has(.session-composer-context:not(:empty)) { padding-block: 4px; }
   .session-pane .node-composer:has(.session-composer-context:not(:empty)) .composer-header { min-height: 18px; margin-block-end: 4px; }

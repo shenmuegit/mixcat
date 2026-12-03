@@ -203,7 +203,7 @@ test('long node names wrap without moving the status and close controls in the n
       lines.set(top, (lines.get(top) ?? 0) + 1);
     }
     return { controls: [status.top - origin, button.top - origin], buttonSize: [button.width, button.height],
-      lines: [...lines.values()], overflow: heading.scrollWidth > heading.clientWidth };
+      lines: [...lines.values()], overflow: heading.scrollWidth > heading.clientWidth || heading.scrollHeight > heading.clientHeight };
   })()`);
 
   await click('.icon-rail button', '项目');
@@ -224,6 +224,9 @@ test('long node names wrap without moving the status and close controls in the n
   assert.deepEqual(chinese.controls, short.controls, 'The status and close controls stay at the top of the pane.');
   assert.deepEqual(chinese.buttonSize, [32, 32]);
   assert(chinese.lines.at(-1) > 1, JSON.stringify(chinese.lines));
+  await focus('.drawer-resizer');
+  await pressKey(app, 'Tab', 'Tab', 9);
+  assert(await evaluate(`document.activeElement.matches(${JSON.stringify(close)})`), 'a fully visible wrapped title adds no tab stop');
   await select(nodes[2]);
   const english = await measure();
   assert(english.lines.length > 1 && !english.overflow, JSON.stringify(english));
