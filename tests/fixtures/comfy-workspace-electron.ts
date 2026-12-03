@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, safeStorage, utilityProcess, type WebContents, type UtilityProcess, type WebContentsView } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, utilityProcess, type WebContents, type UtilityProcess, type WebContentsView } from 'electron';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -16,6 +16,14 @@ async function until<T>(read: () => T | Promise<T>, label: string, timeout = 450
 let win: BrowserWindow, core: UtilityProcess | undefined, quitting = false, decryptHeld = false, decryptReached = false, releaseDecrypt: (() => void) | undefined;
 const forks = utilityProcess.fork.bind(utilityProcess);
 (utilityProcess as any).fork = (...args: Parameters<typeof forks>) => { const child = forks(...args); if (String(args[0]).endsWith('worker.cjs')) core = child; return child; };
+const unsavedInputProjects = new Set<string>();
+const handle = ipcMain.handle.bind(ipcMain);
+ipcMain.handle = (channel, listener) => handle(channel, channel === 'mixcat:unsaved' ? async (event, projectId, dirty) => {
+  const result = await listener(event, projectId, dirty);
+  if (dirty) unsavedInputProjects.add(projectId);
+  else unsavedInputProjects.delete(projectId);
+  return result;
+} : listener);
 const originalDecrypt = safeStorage.decryptStringAsync.bind(safeStorage);
 (safeStorage as any).decryptStringAsync = async (value: Buffer) => { if (decryptHeld) { decryptReached = true; await new Promise<void>(done => { releaseDecrypt = done; }); } return originalDecrypt(value); };
 let quitDecision: ((value: { response: number; checkboxChecked: boolean }) => void) | undefined, warnings: string[] = [];
@@ -37,6 +45,12 @@ const vendor = createServer(async (req, res) => {
   textCreates++; res.end(JSON.stringify({ choices: [{ message: { content: 'controlled native workspace result' } }] }));
 });
 let vendorOrigin = '';
+const confirmNormalQuit = () => writeFileSync(join(fixture, 'normal-quit.json'), JSON.stringify({ pid: process.pid }));
+function quitFixture() {
+  app.once('will-quit', confirmNormalQuit);
+  vendor.close();
+  app.quit();
+}
 const native = String.raw`
 import { createInterface } from 'node:readline';
 import { appendFileSync, writeFileSync } from 'node:fs';
@@ -63,13 +77,33 @@ const view = () => win.contentView.children.find(child => 'webContents' in child
 const guest = (code: string) => { const contents = view()?.webContents; if (!contents) throw Error('Missing native guest'); return contents.executeJavaScript(code).catch(error => { console.error('native expression failed:', code); throw error; }); };
 async function click(selector: string, text?: string, contents = win.webContents) {
   win.focus(); contents.focus();
-  const point = await until(() => contents.executeJavaScript(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&${text ? `e.textContent.includes(${JSON.stringify(text)})` : 'true'});if(!e||e.disabled)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`), `click ${selector} ${text ?? ''}`);
+  const point = await until(() => contents.executeJavaScript(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.getClientRects().length&&!e.closest('[hidden],[inert]')&&${text ? `e.textContent.includes(${JSON.stringify(text)})` : 'true'});if(!e||e.disabled)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`), `click ${selector} ${text ?? ''}`);
   if (contents !== win.webContents) {
     contents.debugger.attach('1.3');
     try { await contents.debugger.sendCommand('Page.bringToFront'); await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point }); await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point }); await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point }); }
     finally { contents.debugger.detach(); }
   } else { contents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point }); contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point }); }
   await delay(60);
+}
+const projectsButton = '.icon-rail button[aria-label="项目"]';
+const projectName = 'Native workspace proof';
+const workspaceVisible = `(() => {
+  const workspace = document.querySelector('.comfy-workspace');
+  return !!workspace?.getClientRects().length && !workspace.closest('[hidden], [inert]');
+})()`;
+async function expectProofWorkspace() {
+  await until(() => evaluate(workspaceVisible), 'visible ComfyUI project route');
+  assert.equal((await command({ type: 'snapshot' })).snapshot.selected.project.id, projectId);
+}
+async function openProofProject() {
+  const projectsActive = await evaluate(`!!document.querySelector(${JSON.stringify(projectsButton + '[aria-current=page]')})`);
+  if (!projectsActive) await click(projectsButton);
+  if (!await evaluate(workspaceVisible)) await click('.sidebar-project-list button,.project-card', projectName);
+  await expectProofWorkspace();
+}
+async function closeSettings() {
+  await click(projectsButton);
+  await expectProofWorkspace();
 }
 async function fill(selector: string, text: string) { await click(selector); win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'A', modifiers: ['control'] }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'A', modifiers: ['control'] }); win.webContents.insertText(text); await delay(80); }
 async function saveNativeWorkflow(name: string) {
@@ -83,11 +117,38 @@ async function saveNativeWorkflow(name: string) {
   })()`);
   assert.equal(saved, true);
 }
+const savedNativeTabs = () => guest(`(() => {
+  const store = window.comfyAPI.app.app.extensionManager.workflow;
+  return { activePath: store.activeWorkflow.path, paths: store.openWorkflows.filter(tab => !tab.isTemporary).map(tab => tab.path) };
+})()`) as Promise<{ activePath: string; paths: string[] }>;
+async function activateNativeWorkflow(path: string) {
+  const activePath = await guest(`(async () => {
+    const store = window.comfyAPI.app.app.extensionManager.workflow;
+    await store.openWorkflow(store.getWorkflowByPath(${JSON.stringify(path)}));
+    return store.activeWorkflow.path;
+  })()`);
+  assert.equal(activePath, path);
+}
+const assistantEditor = '.node-composer [aria-label="节点消息"]';
+const assistantText = (): Promise<string | null> => evaluate(`(() => {
+  const editor = document.querySelector(${JSON.stringify(assistantEditor)});
+  if (!editor) return null;
+  return Array.from(editor.querySelectorAll('.cm-line'), line =>
+    Array.from(line.childNodes).filter(node => !node.classList?.contains('cm-placeholder')).map(node => node.textContent).join('')
+  ).join(String.fromCharCode(10));
+})()`);
 async function clearComposer() {
-  await click('[aria-label="节点消息"]');
+  await click(assistantEditor);
+  await until(() => evaluate(`(() => {
+    const editor = document.querySelector(${JSON.stringify(assistantEditor)});
+    if (!editor?.isContentEditable) return false;
+    editor.focus({ preventScroll: true });
+    return document.activeElement === editor;
+  })()`), 'focused assistant editor');
   for (const type of ['keyDown', 'keyUp'] as const) win.webContents.sendInputEvent({ type, keyCode: 'A', modifiers: ['control'] });
   for (const type of ['keyDown', 'keyUp'] as const) win.webContents.sendInputEvent({ type, keyCode: 'Backspace' });
-  await until(() => evaluate('document.querySelector("[aria-label=节点消息]").value === ""'), 'cleared composer');
+  await until(async () => await assistantText() === '', 'cleared composer');
+  await until(() => evaluate('!document.querySelector(".project-view-nav .draft-indicator")'), 'project input is clean');
 }
 async function select(selector: string, value: string) { await until(()=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e&&!e.disabled&&[...e.options].some(option=>option.value===${JSON.stringify(value)});})()`),'enabled select option'); await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('change',{bubbles:true}));})()`); }
 async function screenshot(name: string) {
@@ -100,7 +161,18 @@ async function screenshot(name: string) {
     writeFileSync(join(fixture, 'native-' + name), capture.toPNG());
   }
 }
-async function ready() { await until(async () => { const state=await evaluate('({status:document.querySelector(".comfy-workspace .project-statusbar")?.textContent,error:document.querySelector(".comfy-workspace [role=alert]")?.textContent})');if(state.status?.includes('准备未完成'))throw Error(state.error);return state.status?.includes('已就绪'); }, 'workspace ready', 180000); await until(() => view()?.getVisible(), 'native visible'); }
+async function ready() {
+  await until(async () => {
+    const state = await evaluate(`({
+      status: document.querySelector('.comfy-workspace .project-statusbar')?.textContent,
+      error: document.querySelector('.comfy-workspace [role=alert]')?.textContent,
+      retryPending: document.querySelector('.comfy-native-frame button')?.disabled
+    })`);
+    if (state.status?.includes('准备未完成') && !state.retryPending) throw Error(state.error);
+    return state.status?.includes('已就绪');
+  }, 'workspace ready', 180000);
+  await until(() => view()?.getVisible(), 'native visible');
+}
 async function finish(run: RunView) { return await until(async () => { const state = await comfy({ type: 'request', request: { type: 'read_run', runId: run.id } }) as RunView; if (state.status === 'failed') throw Error(JSON.stringify(state)); return state.status === 'succeeded' && state; }, 'native run completes'); }
 async function queue() { const prior = (await comfy({ type: 'runs' })).runs[0]?.id; await click('.comfy-workspace .project-controls button', '运行工作流'); return await until(async () => { const page = await comfy({ type: 'runs' }); return page.runs?.[0]?.id !== prior && page.runs[0]; }, 'run receipt') as RunView; }
 
@@ -116,24 +188,26 @@ void (async () => {
     const owner=await until(()=>core?.pid?core:undefined,'actual worker');const workerPid=owner.pid;
     await new Promise<void>(done=>{owner.once('exit',()=>done());owner.kill();});
     const timer=setTimeout(()=>{writeFileSync(join(fixture,'evidence-shutdown-lost.json'),JSON.stringify({passed:false,workerPid,warnings}));console.error('Normal Quit did not finish after confirmed worker exit');app.exit(1);},8000);
-    app.once('will-quit',()=>{clearTimeout(timer);writeFileSync(join(fixture,'evidence-shutdown-lost.json'),JSON.stringify({passed:true,workerPid,confirmedWorkerExit:true,normalQuit:true}));vendor.close();});app.quit();return;
+    app.once('will-quit',()=>{clearTimeout(timer);writeFileSync(join(fixture,'evidence-shutdown-lost.json'),JSON.stringify({passed:true,workerPid,confirmedWorkerExit:true,normalQuit:true}));confirmNormalQuit();vendor.close();});app.quit();return;
   }
   const shutdownMode=process.argv.find(arg=>arg==='--shutdown-reject'||arg==='--shutdown-timeout');
   if(shutdownMode){
     const owner=await until(()=>core?.pid?core:undefined,'actual worker'),workerPid=owner.pid;let kills=0;const kill=owner.kill.bind(owner);owner.kill=()=>{kills++;return kill();};
     const evidence=join(fixture,`evidence${shutdownMode.slice(1)}.json`);
     const timer=setTimeout(()=>{console.error('Core shutdown recovery did not finish');writeFileSync(evidence,JSON.stringify({passed:false,workerPid,kills,warnings}));app.exit(1);},30000);
-    app.once('will-quit',()=>{clearTimeout(timer);const attempts=JSON.parse(readFileSync(join(fixture,'shutdown-attempts.json'),'utf8'));assert.deepEqual(attempts.attempts,[false,true]);assert.equal(kills,1);writeFileSync(evidence,JSON.stringify({passed:true,workerPid,kills,warnings,attempts,foregroundBlocked:true,retainedUntilAcknowledged:true}));vendor.close();});
     app.quit();await until(()=>shutdownDecision,'shutdown recovery dialog',18000);assert.equal(kills,0);assert.equal(owner.pid,workerPid);assert.equal(win.isEnabled(),false);
     await assert.rejects(command({type:'snapshot'}),/安全关闭状态/);
+    const attemptsFile = join(fixture, 'shutdown-attempts.json');
+    const readAttempts = () => JSON.parse(readFileSync(attemptsFile, 'utf8'));
+    app.once('will-quit',()=>{clearTimeout(timer);const attempts=readAttempts();assert.deepEqual(attempts.attempts,[false,true]);assert.equal(kills,1);writeFileSync(evidence,JSON.stringify({passed:true,workerPid,kills,warnings,attempts,foregroundBlocked:true,retainedUntilAcknowledged:true}));confirmNormalQuit();vendor.close();});
     shutdownDecision!({response:0,checkboxChecked:false});
-    await until(()=>JSON.parse(readFileSync(join(fixture,'shutdown-attempts.json'),'utf8')).attempts.length===2,'explicit shutdown retry');
-    if(shutdownMode==='--shutdown-timeout'){const attempts=JSON.parse(readFileSync(join(fixture,'shutdown-attempts.json'),'utf8'));assert.equal(attempts.feedCalls,1);assert.equal(kills,0);writeFileSync(join(fixture,'release-shutdown'),'release owned pending shutdown');}
+    await until(()=>existsSync(attemptsFile)&&readAttempts().attempts.length===2,'explicit shutdown retry');
+    if(shutdownMode==='--shutdown-timeout'){const attempts=readAttempts();assert.equal(attempts.feedCalls,1);assert.equal(kills,0);writeFileSync(join(fixture,'release-shutdown'),'release owned pending shutdown');}
     return;
   }
   if(process.argv.includes('--status')){
-    projectId=(await command({type:'create_project',root:project,name:'Native workspace proof',template:'comfyui'})).snapshot.selected.project.id;
-    await click('.sidebar-project-list button,.project-card','Native workspace proof');await ready();
+    projectId=(await command({type:'create_project',root:project,name:projectName,template:'comfyui'})).snapshot.selected.project.id;
+    await openProofProject();await ready();
     await guest('window.nativeApp=window.comfyAPI.app.app;nativeApp.loadGraphData({nodes:[],links:[],groups:[],config:{},extra:{},version:0.4},true,false,"Live status proof").then(()=>{const a=LiteGraph.createNode("EmptyImage"),b=LiteGraph.createNode("SaveImage");nativeApp.rootGraph.add(a);nativeApp.rootGraph.add(b);a.connect(0,b,0);a.widgets.find(w=>w.name==="width").value=32;a.widgets.find(w=>w.name==="height").value=32;nativeApp.graph.change();return true;})');
     await saveNativeWorkflow('Live status proof');
     const originalFetch=globalThis.fetch;let release!:()=>void,inspections=0;const gate=new Promise<void>(done=>release=done);
@@ -179,11 +253,11 @@ void (async () => {
     await saveNativeWorkflow('Live status proof');
     await click('.comfy-canvas-footer button','安全关闭画布');await until(()=>evaluate('document.querySelector(".comfy-workspace .project-statusbar")?.textContent.includes("已安全关闭")'),'status proof safe close');
     writeFileSync(join(fixture, 'evidence-status.json'), JSON.stringify(evidence, null, 2));
-    vendor.close();app.quit();return;
+    quitFixture();return;
   }
   if (process.argv.includes('--interactive') || process.argv.includes('--keyboard')) {
-    projectId = (await command({ type: 'create_project', root: project, name: 'Native workspace proof', template: 'comfyui' })).snapshot.selected.project.id;
-    await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
+    projectId = (await command({ type: 'create_project', root: project, name: projectName, template: 'comfyui' })).snapshot.selected.project.id;
+    await openProofProject(); await ready();
     const beforeShow = { windowVisible: win.isVisible(), nativeVisible: view()!.getVisible(), bounds: view()!.getBounds(), attached: win.contentView.children.includes(view()!) };
     win.show(); win.focus(); win.setTitle('Mixcat — Task8 isolated native proof');
     await delay(250);
@@ -202,25 +276,23 @@ void (async () => {
       const after=await comfy({type:'request',request:{type:'read_graph'}}) as GraphView;
       const evidence={passed:after.selectedNodeIds.length===1,projectId,webContentsId:contents.id,instance:before.observation.instanceId,unchangedInstance:after.observation.instanceId===before.observation.instanceId,visible:await guest('document.visibilityState'),viewVisible:current.getVisible(),attached:win.contentView.children.includes(current),bounds:current.getBounds(),selectedNodeIds:after.selectedNodeIds,events:await guest('physicalKeys'),boundary};
       writeFileSync(join(fixture,'evidence-keyboard.json'),JSON.stringify(evidence,null,2));assert(evidence.passed,'native Control+A selects the real canvas node');assert(evidence.events.some((e:any)=>e.trusted));
-      await saveNativeWorkflow('Input proof');vendor.close();app.quit();return;
+      await saveNativeWorkflow('Input proof');quitFixture();return;
     }
     writeFileSync(join(fixture, 'interactive-ready.json'), JSON.stringify({ pid: process.pid, projectId, project, title: win.getTitle(), visible: win.isVisible(), focused: win.isFocused(), handle: win.getNativeWindowHandle().toString('hex') }));
     console.log('Interactive native proof ready');
     while (!existsSync(join(fixture, 'finish-interaction'))) await delay(200);
     writeFileSync(join(fixture, 'interactive-evidence.json'), JSON.stringify(await guest('({nodes:nativeApp.rootGraph.nodes.map(n=>({id:n.id,title:n.title})),selectedNodeIds:Object.keys(nativeApp.canvas.selected_nodes),keys:physicalKeys,focused:document.hasFocus(),active:document.activeElement?.id,dialogs:[...document.querySelectorAll("[role=dialog]")].map(d=>({text:d.textContent.slice(0,80),visible:d.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})}))})'), null, 2));
-    await saveNativeWorkflow('Input proof');vendor.close(); app.quit(); return;
+    await saveNativeWorkflow('Input proof');quitFixture(); return;
   }
   let graph!: GraphView, profile: any;
   if (!mediaPhase) {
-  projectId = (await command({ type: 'create_project', root: project, name: 'Native workspace proof', template: 'comfyui' })).snapshot.selected.project.id;
-  await click('nav[aria-label="工作空间"] button', '项目');
-  await click('.sidebar-project-list button,.project-card', 'Native workspace proof');
-  await until(() => evaluate('!!document.querySelector(".comfy-workspace")'), 'template route');
+  projectId = (await command({ type: 'create_project', root: project, name: projectName, template: 'comfyui' })).snapshot.selected.project.id;
+  await openProofProject();
   assert(await evaluate('document.querySelector(".comfy-workspace").textContent.includes("正在准备")'));
   await click('nav[aria-label="工作空间"] button', '笔记');
   await until(async () => (await comfy({ type: 'request', request: { type: 'summary' } })).runtime.status === 'ready', 'background native preparation', 120000);
   assert.equal(view()!.getVisible(), false, 'an earlier asynchronous layout cannot resurrect on Notes');
-  await click('.sidebar-project-list button,.project-card', 'Native workspace proof');
+  await openProofProject();
   await ready();
   graph = await comfy({ type: 'request', request: { type: 'read_graph' } }) as GraphView;
   assert.equal((graph.workflow.nodes as any[]).length, 0, 'brand new project must be empty');
@@ -231,29 +303,41 @@ void (async () => {
   await click('.comfy-workspace .project-controls button', '收起助手'); await until(() => nativeView.getBounds().width > oldBounds.width + 100, 'collapse expands native');
   await click('.comfy-workspace .project-controls button', '打开助手'); await until(() => nativeView.getBounds().width === oldBounds.width, 'restore assistant');
   for (const label of ['Issue', '文档']) { await click('.project-view-nav button', label); assert.equal(nativeView.getVisible(), false); await click('.project-view-nav button', '工作流'); await ready(); }
-  for (const label of ['笔记', '信息流']) { await click('nav[aria-label="工作空间"] button', label); await until(() => !nativeView.getVisible(), `${label} hides native`); await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready(); }
-  await click('button[aria-label="设置"]'); await until(() => !nativeView.getVisible(), 'settings hides native'); await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
-  await click('nav[aria-label="工作空间"] button', '项目'); await until(() => !nativeView.getVisible(), 'project list hides native'); await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
+  for (const label of ['笔记', '信息流']) { await click('nav[aria-label="工作空间"] button', label); await until(() => !nativeView.getVisible(), `${label} hides native`); await openProofProject(); await ready(); }
+  await click('button[aria-label="设置"]'); await until(() => !nativeView.getVisible(), 'settings hides native'); await closeSettings(); await ready();
+  await click(projectsButton); await until(() => !nativeView.getVisible(), 'project list hides native'); await openProofProject(); await ready();
   const oldBinding = await comfy({ type: 'bind' });
   await comfy({ type: 'layout', generation: oldBinding.generation, bounds: oldBounds });
-  win.webContents.reload(); await until(() => evaluate('!!document.querySelector(".workspace-sidebar")').catch(() => false), 'reload'); await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
+  const reloaded = new Promise<void>(done => win.webContents.once('did-finish-load', () => done()));
+  win.webContents.reload(); await reloaded; await openProofProject(); await ready();
   await comfy({ type: 'layout', generation: oldBinding.generation, bounds: null }); assert(view()!.getVisible(), 'old renderer generation cannot hide fresh binding');
-  await click('button[aria-label="设置"]'); await until(() => !view()!.getVisible(), 'reload surface hides native'); await comfy({ type: 'layout', generation: oldBinding.generation, bounds: oldBounds }); assert.equal(view()!.getVisible(), false, 'old renderer layout cannot resurrect a hidden view'); await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
+  await click('button[aria-label="设置"]'); await until(() => !view()!.getVisible(), 'reload surface hides native'); await comfy({ type: 'layout', generation: oldBinding.generation, bounds: oldBounds }); assert.equal(view()!.getVisible(), false, 'old renderer layout cannot resurrect a hidden view'); await closeSettings(); await ready();
   win.setSize(1260, 850); await until(() => view()!.getBounds().width !== oldBounds.width, 'native resized'); win.setSize(1560, 1000); await ready();
   check('assistant collapse, every app/project surface hide, remount/reload generation and actual window resize');
   await click('.comfy-workspace .project-controls button', '供应商'); await until(() => !view()!.getVisible(), 'provider modal hides native');
   await fill('[aria-label="连接名称"]', 'Local proof only'); await fill('[aria-label="完整 API 基址"]', vendorOrigin); await click('dialog input[type=checkbox]');
   await fill('[aria-label="text 模型 ID"]', 'native-text-model'); await fill('[aria-label="video 模型 ID"]', 'native-video-model'); await fill('[aria-label="API Key"]', key); await click('dialog button', '保存连接');
-  await until(() => evaluate('document.querySelector("dialog").textContent.includes("已配置，待实际调用验证")'), 'provider saved'); assert.equal(await evaluate(`document.querySelector('[aria-label="API Key"]').value`), '');
+  await until(() => evaluate('document.querySelector(".provider-connection-footer [role=status]")?.textContent === "连接已保存，待实际调用验证"'), 'provider save confirmed');
+  assert.equal(await evaluate(`document.querySelector('[aria-label="API Key"]').value`), '');
   await click('dialog [aria-label="关闭弹窗"]'); await ready();
   profile = (await evaluate(`window.mixcat.comfyProviders({projectId:${JSON.stringify(projectId)},op:'list'})`))[0];
   await guest('window.nativeApp=window.comfyAPI.app.app; true');
   view()!.webContents.sendInputEvent({ type: 'mouseDown', button: 'right', clickCount: 1, x: 160, y: 180 }); view()!.webContents.sendInputEvent({ type: 'mouseUp', button: 'right', clickCount: 1, x: 160, y: 180 });
   await until(() => guest('!!document.querySelector(".litecontextmenu")'), 'native menu'); view()!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); view()!.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-  await guest('nativeApp.rootGraph.add(LiteGraph.createNode("EmptyLatentImage"));nativeApp.rootGraph.convertToSubgraph(new Set(nativeApp.rootGraph.nodes));const sub=nativeApp.rootGraph.nodes[0];nativeApp.canvas.openSubgraph(sub.subgraph,sub);nativeApp.canvas.selectNode(sub.subgraph.nodes[0]); nativeApp.graph.change(); true');
-  await fill('[aria-label="节点消息"]', 'pending draft with @reference'); await click('.comfy-workspace .project-controls button', '引用选中节点');
-  await until(() => evaluate('document.querySelector("[aria-label=节点消息]").value.includes("选中节点")'), 'selected-node draft append');
-  assert((await evaluate('document.querySelector("[aria-label=节点消息]").value')).startsWith('pending draft with @reference'));
+  await guest('nativeApp.rootGraph.add(LiteGraph.createNode("EmptyLatentImage"));nativeApp.rootGraph.convertToSubgraph(new Set(nativeApp.rootGraph.nodes));true');
+  await guest('const sub=nativeApp.rootGraph.nodes[0];nativeApp.canvas.openSubgraph(sub.subgraph,sub);true');
+  await guest('nativeApp.canvas.selectNode(nativeApp.canvas.graph.nodes[0]);true');
+  const selectedGraph = await comfy({ type: 'request', request: { type: 'read_graph' } }) as GraphView;
+  assert.equal(selectedGraph.subgraphPath.length, 1);
+  assert.equal(selectedGraph.selectedNodeIds.length, 1);
+  await fill(assistantEditor, 'pending draft with @reference');
+  const graphAfterInput = await comfy({ type: 'request', request: { type: 'read_graph' } }) as GraphView;
+  assert.deepEqual(graphAfterInput.selectedNodeIds, selectedGraph.selectedNodeIds, 'assistant input preserves the native selection');
+  await click('.comfy-workspace .project-controls button', '引用选中节点');
+  const withNodes = await until(async () => { const text = await assistantText(); return text?.includes('选中节点') && text; }, 'selected-node draft append');
+  assert(withNodes.startsWith('pending draft with @reference'));
+  assert(withNodes.includes(`子图路径：${JSON.stringify(selectedGraph.subgraphPath)}`));
+  assert(withNodes.includes(`选中节点：${JSON.stringify(selectedGraph.selectedNodeIds)}`));
   await guest(`nativeApp.rootGraph.nodes[0].title='blocked unsaved edit';nativeApp.graph.change();true`);
   await click('.comfy-canvas-footer button', '安全关闭画布'); await until(() => evaluate('document.querySelector(".comfy-workspace [role=alert]")?.textContent.includes("尚未保存")'), 'uncommitted native workflow blocks close'); assert(view()!.getVisible());
   assert(await guest(`Object.keys(localStorage).every(key => !key.startsWith('Comfy.Workflow.Draft.v2:'))`));
@@ -264,18 +348,24 @@ void (async () => {
   await click('.comfy-native-frame button', '重新打开画布'); await until(() => evaluate('document.querySelector(".comfy-workspace .project-statusbar").textContent.includes("准备未完成")'), 'failed preparation is visible'); await new Promise<void>(done => blocker.close(() => done()));
   await click('.comfy-native-frame button', '重新打开画布'); await ready();
   graph = await comfy({ type: 'request', request: { type: 'read_graph' } }); assert.equal((graph.workflow.nodes as any[])[0].title, immediate);
-  assert((await evaluate('document.querySelector("[aria-label=节点消息]").value')).startsWith('pending draft'));
+  assert((await assistantText())?.startsWith('pending draft'));
   check('provider settings, selected-node context, close rejects unsaved workflows, and named file survives reopen');
+  const templateDialog = '[role=dialog]:has([data-testid="template-workflows-content"])';
+  const templateVisible = () => guest(`!!document.querySelector(${JSON.stringify(templateDialog)})?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})`);
+  await clearComposer();
+  await click('button[aria-label="模板"]', undefined, view()!.webContents);
+  await until(templateVisible, 'manual template dialog');
+  await click('nav[aria-label="工作空间"] button', '笔记');
+  await until(async () => !view()?.getVisible() && await evaluate('!!document.querySelector(\'.icon-rail button[aria-label="笔记"][aria-current="page"]\')'), 'notes hides native template dialog');
+  await openProofProject(); await ready();
+  assert(await templateVisible(), 'reuse must preserve a user-opened native dialog');
+  await click(`${templateDialog} button[aria-label="关闭对话框"]`, undefined, view()!.webContents);
+  await until(async () => !await templateVisible(), 'manual native dialog closes');
   await guest('window.nativeApp=window.comfyAPI.app.app; true');
-  await guest("nativeApp.extensionManager.command.execute('Comfy.BrowseTemplates').then(()=>true)"); await until(() => guest('[...document.querySelectorAll("[role=dialog]")].some(e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))'), 'manual template dialog');
-  await clearComposer(); await click('nav[aria-label="工作空间"] button', '笔记'); await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
-  assert(await guest('[...document.querySelectorAll("[role=dialog]")].some(e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))'), 'reuse must preserve a user-opened native dialog');
-  await click('[role=dialog] button[aria-label="关闭对话框"]', undefined, view()!.webContents);
-  await until(() => guest('![...document.querySelectorAll("[role=dialog]")].some(e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))'), 'manual native dialog closes');
   await fill('[aria-label="节点消息"]', 'Current assistant input');
   } else {
-    projectId = (await command({ type: 'create_project', root: project, name: 'Native workspace proof', template: 'comfyui' })).snapshot.selected.project.id;
-    await click('.sidebar-project-list button,.project-card', 'Native workspace proof'); await ready();
+    projectId = (await command({ type: 'create_project', root: project, name: projectName, template: 'comfyui' })).snapshot.selected.project.id;
+    await openProofProject(); await ready();
     const profiles = await evaluate(`window.mixcat.comfyProviders(${JSON.stringify({ projectId, op: 'save', expectedRevision: 0, input: { name: 'Bounded media proof', protocol: 'ark', baseUrl: vendorOrigin, allowInsecureHttp: true, key, models: { text: 'native-text-model', video: 'native-video-model' } } })})`);
     profile = profiles.at(-1);
     await guest('window.nativeApp=window.comfyAPI.app.app; nativeApp.loadGraphData({nodes:[],links:[],groups:[],config:{},extra:{},version:0.4},true,false,"Media proof").then(()=>{nativeApp.rootGraph.add(LiteGraph.createNode("EmptyLatentImage"));nativeApp.graph.change();return true;})');
@@ -324,8 +414,11 @@ void (async () => {
   check(`official file import${keyboardDeleted ? ', native keyboard' : ''} and actual Electron result video readiness/dimensions/playback`); await screenshot('02-video.png');
   }
   await click('.comfy-workspace .project-controls button', '运行记录'); await click('.comfy-run-row button', video.id.slice(0, 12)); await until(() => evaluate('!!document.querySelector(".comfy-output")'), 'verified output details'); await click('.comfy-output button', '引用到助手并反馈');
-  const composer = await evaluate('document.querySelector("[aria-label=节点消息]").value'); assert(composer.startsWith('Current assistant input')); assert(composer.includes(video.id)); assert(composer.includes(video.assets[0].sha256));
-  await click('#tab-config'); await until(() => evaluate('document.querySelector(".node-config select")?.options.length>1'), 'real controlled capability catalog'); await select('.node-config select', 'fixture-model'); await until(async () => (await command({ type: 'snapshot' })).snapshot.selected.nodes[0].model === 'fixture-model', 'config autosave');
+  await until(async () => {
+    const composer = await assistantText();
+    return composer?.startsWith('Current assistant input') && composer.includes(video.id) && composer.includes(video.assets[0].sha256);
+  }, 'verified output is appended to the existing assistant input');
+  await click('#tab-config'); await select('.node-config select[aria-label="模型"]', 'fixture-model'); await until(async () => (await command({ type: 'snapshot' })).snapshot.selected.nodes[0].model === 'fixture-model', 'config autosave');
   const priorTurns = (await command({ type: 'snapshot' })).snapshot.selected.tasks.length;
   await click('#tab-conversation'); await click('.node-composer button[type=submit]'); await until(async () => (await command({ type: 'snapshot' })).snapshot.selected.tasks.length === priorTurns + 1 && (await command({ type: 'snapshot' })).snapshot.selected.tasks.every((t: any) => t.status === 'completed'), 'controlled assistant accepts feedback');
   firstThread = (await command({ type: 'snapshot' })).snapshot.selected.nodes[0].threadId;
@@ -340,7 +433,7 @@ void (async () => {
   check('verified actual output appends to the open composer, same native assistant Thread and distinct explicitly requested run');
   if (feedbackPhase) {
     writeFileSync(proof, JSON.stringify({ passed: true, phase: 'feedback-restore', keyboardDeleted, checks, projectId, firstThread, videoRun: video.id, subsequentRun: nextRun.id, artifact: video.assets[0], electron: process.versions.electron }, null, 2));
-    await clearComposer(); await saveNativeWorkflow('Workspace proof'); vendor.close(); app.quit(); return;
+    await clearComposer(); await saveNativeWorkflow('Workspace proof'); quitFixture(); return;
   }
   }
   await guest(`(()=>{nativeApp.rootGraph.clear(); const a=LiteGraph.createNode('MixcatAPIText'),b=LiteGraph.createNode('SaveText');nativeApp.rootGraph.add(a);nativeApp.rootGraph.add(b);a.connect(0,b,0);a.widgets.find(w=>w.name==='connection').value=${JSON.stringify(profile.id + '@' + profile.revision)};a.widgets.find(w=>w.name==='prompt').value='task8';a.widgets.find(w=>w.name==='parameters').value='{}';nativeApp.graph.change();return true;})()`);
@@ -351,8 +444,20 @@ void (async () => {
   await finish(textRun); assert.equal(core!.pid, ownerPid); await evaluate('window.mixcat.setFeedUnsaved(false)');
   check('pending and cancelled quit prompt does not revoke accepted background credential/job ownership');
   await guest(`(()=>{nativeApp.rootGraph.clear();const a=LiteGraph.createNode('MixcatAPIVideo'),b=LiteGraph.createNode('SaveVideo');nativeApp.rootGraph.add(a);nativeApp.rootGraph.add(b);a.connect(0,b,0);a.widgets.find(w=>w.name==='connection').value=${JSON.stringify(profile.id + '@' + profile.revision)};a.widgets.find(w=>w.name==='model').value='native-video-model';a.widgets.find(w=>w.name==='prompt').value='held video';a.widgets.find(w=>w.name==='mode').value='text';a.widgets.find(w=>w.name==='parameters').value='{}';nativeApp.graph.change();return true;})()`);
-  videoHeld = true; const held = await queue(); await until(() => videoCreates === 1, 'remote acceptance');
-  await clearComposer(); app.quit(); await until(() => warnings.some(value => /活动运行|远端操作/.test(value)), 'blocked quit warning'); assert.equal(core!.pid, ownerPid); assert(!win.isDestroyed());
+  videoHeld = true; const held = await queue();
+  await until(async () => {
+    const state = await comfy({ type: 'request', request: { type: 'read_run', runId: held.id } }) as RunView;
+    return videoCreates === 1 && state.waiting !== false && state.providerJobs?.some(job => job.status === 'remote_running');
+  }, 'persisted active remote acceptance');
+  await until(() => unsavedInputProjects.has(projectId), 'desktop received the test input');
+  await clearComposer();
+  await until(() => unsavedInputProjects.size === 0, 'desktop received the clean input state');
+  const earlierWarnings = warnings.length;
+  app.quit();
+  await until(() => warnings.length > earlierWarnings || !!quitDecision, 'blocked quit feedback');
+  assert.equal(quitDecision, undefined, 'the cleared composer should not ask for an unsaved-input decision');
+  assert.match(warnings[earlierWarnings], /活动运行|远端操作/);
+  assert.equal(core!.pid, ownerPid); assert(!win.isDestroyed());
   await assert.rejects(command({ type: 'delete_project', projectId, confirmedRoot: project }), /Comfy/);
   await click('.comfy-workspace .project-controls button', '供应商'); await select('dialog [aria-label="连接"]', profile.id); await click('dialog button', '移除连接'); await until(() => evaluate('document.querySelector("dialog [role=alert]")?.textContent'), 'provider active-reference UI guard'); await click('dialog [aria-label="关闭弹窗"]');
   await comfy({ type: 'request', request: { type: 'stop_run', runId: held.id, action: 'stop_waiting' } });
@@ -361,16 +466,40 @@ void (async () => {
   videoHeld = false; const recovered = await until(async () => { const state = await comfy({ type: 'request', request: { type: 'read_run', runId: held.id } }); return state.recoveredAssets?.length && state; }, 'remote recovery as intermediate'); assert.equal(recovered.assets.length, 0); assert.notEqual(recovered.status, 'succeeded');
   await click('.comfy-workspace .project-controls button', '运行记录'); await click('.comfy-run-row button', held.id.slice(0, 12)); await until(() => evaluate('document.querySelector(".comfy-run-detail")?.textContent.includes("中间产物")'), 'recovered distinct'); await click('dialog [aria-label="关闭弹窗"]');
   await screenshot('03-workspace.png');
-  await saveNativeWorkflow('Workspace proof');
+  await saveNativeWorkflow('Workspace after recovered run');
+  const retainedTabs = await savedNativeTabs();
+  for (const path of retainedTabs.paths) {
+    if (path === retainedTabs.activePath) continue;
+    await activateNativeWorkflow(path);
+    await saveNativeWorkflow(path);
+  }
+  await activateNativeWorkflow(retainedTabs.activePath);
+  const readSavedWorkflows = () => retainedTabs.paths.map(path => readFileSync(
+    insideProject(project, join(project, '.mixcat', 'comfy', 'data', 'user', 'default', path)),
+  ));
+  const savedWorkflowsBeforeClose = readSavedWorkflows();
   await fill('[aria-label="节点消息"]', 'Unsent assistant input after native feedback');
-  await click('.comfy-canvas-footer button', '安全关闭画布'); await until(() => evaluate('document.querySelector(".comfy-workspace .project-statusbar").textContent.includes("已安全关闭")'), 'safe retained close');
+  await click('.comfy-canvas-footer button', '安全关闭画布');
+  await until(async () => {
+    const status = await evaluate(`[document.querySelector('.comfy-workspace .project-statusbar')?.textContent, document.querySelector('.comfy-workspace [role=alert]')?.textContent]`);
+    if (status[1]) throw Error(`Safe retained close rejected: ${status[1]}`);
+    return status[0]?.includes('已安全关闭');
+  }, 'safe retained close');
   await click('.comfy-native-frame button', '重新打开画布'); await ready(); assert.equal(videoCreates, 1);
-  assert.equal((await command({ type: 'snapshot' })).snapshot.selected.nodes[0].threadId, firstThread); assert.equal(await evaluate('document.querySelector("[aria-label=节点消息]").value'), 'Unsent assistant input after native feedback');
+  assert.deepEqual(await savedNativeTabs(), retainedTabs);
+  assert.deepEqual(readSavedWorkflows(), savedWorkflowsBeforeClose);
+  assert.equal((await command({ type: 'snapshot' })).snapshot.selected.nodes[0].threadId, firstThread); assert.equal(await assistantText(), 'Unsent assistant input after native feedback');
   check('safe retained close/reopen queries original remote task, keeps Thread and open composer, and distinguishes recovered intermediates');
   await clearComposer();
   const state = await command({ type: 'snapshot' }); assert(!JSON.stringify(state).includes(key)); assert(!JSON.stringify(await comfy({ type: 'runs' })).includes(key));
-  writeFileSync(proof, JSON.stringify({ passed: true, phase: quitPhase ? 'quit' : mediaPhase ? 'media-quit' : 'complete', keyboardDeleted, checks, projectId, firstThread, ...(!quitPhase ? { video: { runId: video!.id, asset: video!.assets[0], media }, nextRunId: nextRun!.id } : {}), remoteRunId: held.id, textCreates, videoCreates, workerPid: ownerPid, tabsBefore, electron: process.versions.electron }, null, 2));
-  quitting = true; vendor.close(); app.quit();
+  app.once('will-quit', () => {
+    writeFileSync(proof, JSON.stringify({ passed: true, phase: quitPhase ? 'quit' : mediaPhase ? 'media-quit' : 'complete', keyboardDeleted, checks, projectId, firstThread, ...(!quitPhase ? { video: { runId: video!.id, asset: video!.assets[0], media }, nextRunId: nextRun!.id } : {}), remoteRunId: held.id, textCreates, videoCreates, workerPid: ownerPid, tabsBefore, electron: process.versions.electron }, null, 2));
+  });
+  await until(() => unsavedInputProjects.size === 0, 'desktop received final clean input state');
+  const warningsBeforeQuit = warnings.length;
+  quitting = true; quitFixture();
+  await until(() => warnings.length > warningsBeforeQuit || quitDecision, 'normal application exit');
+  throw Error(warnings[warningsBeforeQuit] ?? 'Cleared workspace unexpectedly asked about unsaved input');
 })().catch(async error => { console.error(error); writeFileSync(join(fixture, 'failure.txt'), String(error.stack ?? error)); if (win && !win.isDestroyed()) await screenshot('failure.png').catch(() => {}); releaseDecrypt?.(); quitDecision?.({ response: 0, checkboxChecked: false }); decryptHeld = false; videoHeld = false;
   try { if (projectId && win && !win.isDestroyed()) { await evaluate('window.mixcat.setFeedUnsaved(false)'); for (const run of (await comfy({ type: 'runs' })).runs) await comfy({ type: 'request', request: { type: 'stop_run', runId: run.id, action: 'stop_waiting' } }).catch(() => {}); await comfy({ type: 'close' }); } } catch (cleanup) { console.error(cleanup); }
   vendor.close(); app.exit(1);
