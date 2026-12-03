@@ -524,6 +524,36 @@ test('project history and document references preserve the original targets', as
   await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && document.querySelector('.document-reading')?.innerText.includes('第二份说明')`));
   assert.deepEqual(await evaluate("(() => { const arrow=document.querySelector('.item-path > svg');return [arrow.getAttribute('width'),arrow.getAttribute('stroke-width'),getComputedStyle(arrow).transitionDuration]; })()"), ['12', '1.5', '0s']);
   await click('.document-file', '校对笔记');
-  await click('.document-sidebar .item-links .link-action', '查看引用记录');
-  await poll(() => evaluate(`/找不到|读取文档失败/.test(document.querySelector('.management-detail [role=alert]')?.textContent ?? '') && !document.querySelector('.document-reading')`));
+  const missingLinks = ['.document-reading .item-reference', reference];
+  const linkLabel = '缺失资料';
+  const referenceError = '.management-detail [role=alert]';
+  const focusLink = selector => poll(() => evaluate(`(() => {
+    const link = [...document.querySelectorAll(${JSON.stringify(selector)})].find(item => item.textContent.includes(${JSON.stringify(linkLabel)}));
+    if (!link) return false;
+    link.focus();
+    return document.activeElement === link;
+  })()`));
+  for (const selector of missingLinks) {
+    await focusLink(selector);
+    await key('Enter', 13);
+    const feedback = await poll(() => evaluate(`document.querySelector(${JSON.stringify(referenceError)})?.textContent`));
+    assert.match(feedback, /缺失资料/);
+    assert(await evaluate(`document.activeElement.matches(${JSON.stringify(selector)}) && document.activeElement.textContent.includes(${JSON.stringify(linkLabel)})`));
+    assert.equal(await evaluate("document.querySelector('.document-reading h1')?.textContent"), '校对笔记');
+    assert.equal(await evaluate("document.querySelector('.document-file.is-selected')?.dataset.documentPath"), 'docs/校对笔记.md');
+  }
+  await screenshot('037-document-reference-keeps-source.png');
+
+  const composerIsBusy = () => evaluate("document.querySelector('.session-send')?.disabled");
+  await poll(async () => await composerIsBusy() === false);
+  const pending = app.hold(command => command.type === 'get_project_item' && command.itemId === 'missing-record');
+  await focusLink(missingLinks[0]);
+  await key('Enter', 13);
+  assert.match((await pending.arrived).error, /找不到/);
+  await click('.document-file[data-document-path="docs/second/校对说明.md"]');
+  await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && document.querySelector('.document-reading')?.textContent.includes('第二份说明')`));
+  assert.equal(await composerIsBusy(), true);
+  pending.release();
+  await poll(async () => await composerIsBusy() === false);
+  assert(await evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && !document.querySelector('.management-detail [role=alert]')`));
 });

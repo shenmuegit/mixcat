@@ -84,6 +84,7 @@
 .document-workspace .item-detail-heading .reading-failure{max-width:min(220px,38cqi)}
 .document-workspace .item-detail-heading>.document-toolbar-actions{grid-area:actions;display:flex;gap:14px;white-space:nowrap}
 .document-workspace .item-detail-heading>.document-save-notice{grid-column:1/-1;margin-block:4px 0}
+.document-workspace .item-detail-heading>.document-reference-failure{grid-column:1/-1;margin:0;overflow-wrap:anywhere}
 .document-workspace .item-detail-heading:has(>.document-save-notice){top:calc(-1 * var(--document-top-padding))}
 @container document-detail (max-width:460px){
   .document-workspace .item-detail-heading{

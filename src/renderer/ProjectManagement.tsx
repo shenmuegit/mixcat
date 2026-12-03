@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type MouseEvent, type Ref } from 'react';
 import { Workbench } from './Workbench';
 import { ComfyWorkspace } from './ComfyWorkspace';
-import { ProjectMarkdown, ReferenceNavigation, itemKinds, itemStatuses, markdownHeadings } from './ProjectMarkdown';
+import { ProjectMarkdown, ReferenceNavigation, itemKinds, itemStatuses, markdownHeadings, type OpenProjectReference } from './ProjectMarkdown';
 import { DocumentTree, documentFolders } from './DocumentTree';
 import { Dialog } from './Dialog';
 import { DocumentEditorPane } from './DocumentEditorPane';
@@ -17,7 +17,7 @@ import { RemovableTag } from './RemovableTag';
 import { PathBreadcrumb } from './PathBreadcrumb';
 import { ReadingFailure, ReadingPlaceholder, ReadingStatus } from './ReadingFeedback';
 import { ImportantNotice } from './ImportantNotices';
-import { documentDeleteCleanupMessage, issueTypeOf, itemLink, itemNumber, parseItemReference, referencesIn, todoProgress, type ItemDetail, type ItemMutation, type ItemReference, type ItemSummary, type ProjectItem, type WorkContext } from '../shared/project-items';
+import { documentDeleteCleanupMessage, issueTypeOf, itemLink, itemNumber, parseItemReference, referenceLinksIn, referencesIn, todoProgress, type ItemDetail, type ItemMutation, type ItemReference, type ItemSummary, type ProjectItem, type WorkContext } from '../shared/project-items';
 import type { AppCommand, CommandReceipt, NativeInput, ProjectSnapshot } from '../shared/types';
 
 import { commandMessage, type Execute } from './execute-command';
@@ -67,10 +67,16 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
   const [request, setRequest] = useState<WorkbenchRequest>(), [managementDirty, setManagementDirty] = useState(false), [loading, setLoading] = useState(false);
   const [workflowDirty, setWorkflowDirty] = useState(false), dirty = managementDirty || workflowDirty;
   const [documentMediaPending, setDocumentMediaPending] = useState(false);
+  const mediaPendingNow = useRef(false), referenceAttempt = useRef(0);
+  const changeDocumentMedia = useCallback((pending: boolean) => {
+    mediaPendingNow.current = pending;
+    setDocumentMediaPending(pending);
+  }, []);
   const [commentFocus, setCommentFocus] = useState<{ itemId: string; commentId: string; token: string }>();
   const executor = useRef(props.execute); executor.current = props.execute;
   const epoch = useRef(0);
   const [navigation, setNavigation] = useState(0);
+  useEffect(() => () => { referenceAttempt.current++; }, [projectId]);
   const reload = useCallback(async () => {
     const generation = ++epoch.current; setLoading(true);
     const collected: ItemSummary[] = [], warnings = new Set<string>();
@@ -112,12 +118,25 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
   }
   function changeView(next: ProjectView) {
     if (next !== 'issue' && !leaveIssue()) return;
+    referenceAttempt.current++;
     setNavigation(value => value + 1);
     setView(next);
     if (next !== 'workflow') setKind(next);
   }
-  function open(reference: ItemReference, commentId?: string) {
+  async function open(reference: ItemReference, commentId?: string): Promise<string | undefined> {
     if (reference.projectId !== projectId || documentMediaPending) return;
+    const attempt = ++referenceAttempt.current;
+    if (!items.some(item => item.id === reference.id && item.kind === reference.kind)) {
+      // Deleted documents are absent from the list but can still have a historical record.
+      let reason = '';
+      const result = await executor.current({ type: 'get_project_item', projectId, itemId: reference.id, commentId },
+        undefined, { handleFailure: 'caller' }).catch(caught => {
+          reason = commandMessage(caught);
+          return null;
+        });
+      if (attempt !== referenceAttempt.current || mediaPendingNow.current) return;
+      if (!result?.projectItem || result.projectItem.item.kind !== reference.kind) return reason || '找不到对应的项目工作项。';
+    }
     const targetKind = reference.kind === 'document' ? 'document' : 'issue';
     if ((targetKind !== 'issue' || reference.id !== selection.issue) && !leaveIssue()) return;
     setNavigation(value => value + 1); setKind(targetKind); setView(targetKind); setSelection(current => ({ ...current, [targetKind]: reference.id }));
@@ -126,14 +145,15 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
   function locate(taskId: string, messageId?: string) {
     const task = snapshot.tasks.find(task => task.id === taskId); if (!task) { props.onError('找不到关联执行。'); return; }
     if (!leaveIssue()) return;
+    referenceAttempt.current++;
     setRequest({ id: crypto.randomUUID(), nodeId: task.nodeId, taskId, messageId }); setView('workflow');
   }
   return <ReferenceNavigation.Provider value={{ projectId, items, open }}><div className="project-workspace" data-view={view}>
     <nav className="project-view-nav" aria-label="项目视图">{([['workflow', '工作流'], ['issue', 'Issue'], ['document', '文档']] as const).map(([id, label]) => <button key={id} type="button" disabled={documentMediaPending} aria-current={view === id ? 'page' : undefined} className={view === id ? 'active' : ''} onClick={() => changeView(id)}>{label}</button>)}{dirty && <span className="draft-indicator">有未保存内容</span>}</nav>
     <div className="workspace-view" hidden={view !== 'workflow'}><Workspace {...props} obscured={props.obscured || view !== 'workflow'} workRequest={request} onDirty={setWorkflowDirty} /></div>
     <div className="workspace-view" hidden={view === 'workflow'}><ProjectManagement ref={issueEditor} navigation={navigation} snapshot={snapshot} kind={kind} items={items} selectedId={selection[kind] ?? null} loading={loading} documentWarnings={documentWarnings}
-      execute={props.execute} onSelect={id => { setNavigation(value => value + 1); setSelection(current => ({ ...current, [kind]: id })); setCommentFocus(undefined); }} reload={reload} onDirty={setManagementDirty} onOpen={open} onLocate={locate} commentFocus={commentFocus} mediaPending={documentMediaPending} onPendingMediaChange={setDocumentMediaPending}
-      onDispatch={(nodeId, context, text) => { if (!leaveIssue()) return; setRequest({ id: crypto.randomUUID(), nodeId, context, text }); setView('workflow'); }} /></div>
+      execute={props.execute} onSelect={id => { referenceAttempt.current++; setNavigation(value => value + 1); setSelection(current => ({ ...current, [kind]: id })); setCommentFocus(undefined); }} reload={reload} onDirty={setManagementDirty} onOpen={open} onLocate={locate} commentFocus={commentFocus} mediaPending={documentMediaPending} onPendingMediaChange={changeDocumentMedia}
+      onDispatch={(nodeId, context, text) => { if (!leaveIssue()) return; referenceAttempt.current++; setRequest({ id: crypto.randomUUID(), nodeId, context, text }); setView('workflow'); }} /></div>
   </div></ReferenceNavigation.Provider>;
 }
 
@@ -141,7 +161,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   ref?: Ref<IssueEditorHandle>;
   navigation?: number; snapshot: ProjectSnapshot; kind: 'issue' | 'document'; items: ItemSummary[]; selectedId: string | null; loading: boolean; execute: Execute;
   documentWarnings?: string[];
-  onSelect(id: string): void; reload(): Promise<void>; onDirty(dirty: boolean): void; onOpen(reference: ItemReference, commentId?: string): void; onLocate(taskId: string, messageId?: string): void;
+  onSelect(id: string): void; reload(): Promise<void>; onDirty(dirty: boolean): void; onOpen: OpenProjectReference; onLocate(taskId: string, messageId?: string): void;
   commentFocus?: { itemId: string; commentId: string; token: string };
   mediaPending?: boolean; onPendingMediaChange?(pending: boolean): void;
   onDispatch(nodeId: string, context: WorkContext, text: string): void;
@@ -150,6 +170,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const [detail, setDetail] = useState<ItemDetail | null>(null), [error, setError] = useState(''), [pending, setPending] = useState(false);
   const [documentCreationFeedback, setDocumentCreationFeedback] = useState('');
   const [documentReadFailure, setDocumentReadFailure] = useState<{ id: string; message: string }>();
+  const [referenceFailure, setReferenceFailure] = useState<string>();
   const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, DocumentSaveFailure>>({});
   const [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState(new Set<string>());
   const [matches, setMatches] = useState<{ text: string; items: ItemSummary[] } | null>(null);
@@ -238,7 +259,10 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       : { ...current, [id]: { ...draftOf(loaded), reason: loaded.item.deletedAt ? '' : current[id]?.reason ?? '' } });
     if (loaded.item.kind === 'document') setDocumentMode(loaded.item.archived && !loaded.item.deletedAt ? 'archived' : 'active');
   }, [projectId, commentFocus, kind]);
-  useEffect(() => setDeleteTarget(current => current === selectedId ? current : null), [selectedId]);
+  useEffect(() => {
+    setDeleteTarget(current => current === selectedId ? current : null);
+    setReferenceFailure(undefined);
+  }, [kind, selectedId]);
   useEffect(() => { if (selectedId) void loadDetail(selectedId); else setDetail(null); return () => { requestEpoch.current++; }; }, [selectedId, loadDetail, snapshot.managementRevision, navigation]);
   const searchText = search.trim();
   useEffect(() => {
@@ -593,6 +617,8 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     else if (event.key === 'ArrowDown' && index < siblings.length - 1) void move(row.id, row.parentId, siblings[index + 2]?.id ?? null);
   }
   const fresh = detail?.item.id === selectedId ? detail : null;
+  const savedReferenceLinks = useMemo(() => fresh && referenceLinksIn(
+    [fresh.item.body, fresh.item.acceptance, ...fresh.item.comments.map(comment => comment.body)].join('\n\n'), projectId), [fresh, projectId]);
   const creatingIssue = kind === 'issue' && isNew(selectedId ?? '');
   const discussion = fresh ? [...(fresh.focusedComment && !fresh.item.comments.some(comment => comment.id === fresh.focusedComment!.id) ? [fresh.focusedComment] : []), ...fresh.item.comments] : [];
   const conflicted = !!draft && hasDraftChanges(draft) && !!fresh && !fresh.error && (fresh.item.revision !== item?.revision || item?.kind === 'document' && fresh.hash !== draft.hash);
@@ -612,6 +638,11 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   ].filter(Boolean).join(' · '));
   const headingPrefix = `document-${selectedId}`, headings = documentItem ? markdownHeadings(documentItem.body, headingPrefix) : [];
   const documentPath = documentFolders(documentItem?.path ?? '').map(({ name, path }) => ({ id: path, label: name, open: () => revealFolder(path) }));
+  async function followReference(reference: ItemReference, label: string, commentId?: string) {
+    setReferenceFailure(undefined);
+    const reason = await onOpen(reference, commentId);
+    if (reason && selectionRef.current === selectedId) setReferenceFailure(`无法打开「${label || reference.id}」。${reason}`);
+  }
   const actions = <div className="management-actions">
     {kind === 'document' && (documentMode === 'archived' || documentItem?.deletedAt) && <button type="button" className="button secondary compact" disabled={pending} onClick={showDocuments}>返回文档</button>}
     {kind !== 'document' && <button type="button" className="button secondary compact" disabled={pending} onClick={() => { void reload(); if (selectedId && !isNew(selectedId)) void loadDetail(selectedId); }}>刷新</button>}
@@ -621,13 +652,16 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     <h2>引用了</h2>
     {fresh?.references.length ? fresh.references.map(reference => {
       const target = items.find(item => item.id === reference.id && item.kind === reference.kind);
-      return <LinkAction key={`${reference.kind}:${reference.id}`} onClick={() => onOpen(reference)}>
-        {target ? `${itemNumber(target)} ${target.title}${target.archived ? '（已归档）' : ''}` : '查看引用记录'}
+      const key = `${reference.kind}:${reference.id}`;
+      const savedLabel = savedReferenceLinks?.get(key)?.label;
+      const label = target ? `${itemNumber(target)} ${target.title}${target.archived ? '（已归档）' : ''}` : savedLabel || '查看引用记录';
+      return <LinkAction key={key} onClick={() => followReference(reference, target?.title || savedLabel || reference.id)}>
+        {label}
       </LinkAction>;
     }) : <p>暂无已保存引用</p>}
     <h2>被引用</h2>
     {fresh?.backlinks.length ? fresh.backlinks.map((link, index) => <LinkAction key={index} data-message-id={link.messageId} icon={link.taskId ? 'back' : 'arrow'}
-      onClick={() => link.taskId ? onLocate(link.taskId, link.messageId) : onOpen({ projectId, kind: link.kind, id: link.itemId }, link.commentId)}>
+      onClick={() => link.taskId ? onLocate(link.taskId, link.messageId) : followReference({ projectId, kind: link.kind, id: link.itemId }, link.title, link.commentId)}>
       {link.title}{link.commentId && ' · 评论'}{link.taskId && ' · 会话消息'}
     </LinkAction>) : <p>暂无反向引用</p>}
     {fresh?.referenceErrors?.map(message => <p className="inline-warning" key={message}>{message}</p>)}
@@ -740,6 +774,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       </div>}
       {mediaPending && <p className="document-resource-status" role="status">正在插入媒体，请稍后切换文档或阅读模式。</p>}
       {error && <p className="inline-error" role="alert">{error}</p>}
+      {kind !== 'document' && referenceFailure && <p className="inline-error" role="alert">{referenceFailure}</p>}
       {kind === 'document' && <div ref={documentToolbarRef} className="item-detail-heading" aria-hidden={!documentItem} style={documentItem ? undefined : { visibility: 'hidden' }}>
         {documentItem && !documentItem.deletedAt && <PathBreadcrumb key={documentItem.id} label="文档路径"
           root={{ id: 'docs', label: '项目文档', open: () => revealFolder(null) }} ancestors={documentPath} current={documentItem.title} />}
@@ -753,6 +788,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           </button>}
           <button type="button" className="text-button" disabled={!documentItem} aria-expanded={sidebar} onClick={() => setSidebar(value => !value)}>{sidebar ? '收起大纲与引用' : '展开大纲与引用'}</button>
         </div>
+        {referenceFailure && <p className="inline-error document-reference-failure" role="alert">{referenceFailure}</p>}
         {documentItem && documentSaveFailure && documentEditing && !conflicted && !readFailure && <ImportantNotice key={documentItem.id} kind="document"
           title={documentItem.title} time={documentSaveFailure.time} detail={documentSaveFailure.message}
           locationError={documentSaveFailure.locationError} onLocate={() => locateDocumentEditor(documentItem.id)}>
@@ -774,16 +810,17 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
         {item.kind === 'document' && !item.deletedAt && <form className="management-form document-form" key={item.id} onSubmit={event => { void save(event); }}>
           {readableDocument && <DocumentEditorPane identity={`project:${projectId}:${item.id}`} title={item.title} content={item.body} editing={documentEditing} disabled={pending && !savingDocument.current || item.archived} onTitleChange={title => edit({ title })} onContentChange={body => edit({ body })} headingPrefix={headingPrefix} referenceProjectId={projectId}
             referenceDocumentId={item.id} referenceExecute={execute}
-            onOpenLink={href => { const reference = parseItemReference(href); if (reference?.projectId === projectId) onOpen(reference); }}
+            onOpenLink={href => { const reference = parseItemReference(href); if (reference?.projectId === projectId) void followReference(reference, reference.id); }}
             renderLink={(href, children) => {
               const reference = parseItemReference(href);
               if (!reference || reference.projectId !== projectId) return <span className="unresolved-reference" title="该引用属于其他项目或当前环境无法打开">{children}</span>;
               const target = items.find(item => item.id === reference.id && item.kind === reference.kind);
               const title = target ? `${itemKinds[target.kind]} · ${target.deletedAt ? '已删除' : target.archived ? '已归档' : itemStatuses[target.status]}` : '查看引用；目标可能尚未加载或已缺失';
               const label = <>{target ? `@${itemNumber(target)} ${target.title}` : children}{target?.deletedAt ? '（已删除）' : target?.archived ? '（归档）' : ''}</>;
+              const follow = (event: MouseEvent<HTMLButtonElement>) => followReference(reference, event.currentTarget.textContent?.trim() ?? '');
               return documentEditing
-                ? <button type="button" className="project-reference-token" data-reference-id={reference.id} title={title} onClick={() => onOpen(reference)}><Icon name={referenceIcon(reference.kind)} size={16} /><span>{label}</span></button>
-                : <button type="button" className="item-reference" title={title} onClick={() => onOpen(reference)}>{label}</button>;
+                ? <button type="button" className="project-reference-token" data-reference-id={reference.id} title={title} onClick={follow}><Icon name={referenceIcon(reference.kind)} size={16} /><span>{label}</span></button>
+                : <button type="button" className="item-reference" title={title} onClick={follow}>{label}</button>;
             }} onPasteImage={media.importImages} onInsertMedia={media.importMedia} onPendingMediaChange={onPendingMediaChange} resolveResource={media.resolveResource} />}
           <details className="document-file-operations"><summary>文件操作</summary><label>项目内路径<div className="document-path-control"><input aria-label="文档路径" disabled={pending || item.archived} value={draft!.path} onChange={event => setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], path: event.target.value } }))} /><button type="button" className="button secondary" disabled={!canManage || !draft!.path || draft!.path === item.path} onClick={() => void mutate({ operation: fresh?.error ? 'relink' : 'move', id: item.id, expected_revision: fresh?.error ? fresh.item.revision : item.revision, expected_hash: fresh?.error ? fresh.hash : draft!.hash, path: draft!.path })}>{fresh?.error ? '重新关联' : '移动文件'}</button></div></label></details>
           {documentEditing && hasDraftChanges(draft) && <button type="button" className="text-button" disabled={pending} onClick={() => {

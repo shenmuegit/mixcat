@@ -1,4 +1,5 @@
-import { createElement, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from 'react';
+import type { Nodes, Root } from 'mdast';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { isMediaDataUrl, markdownUrlTransform } from './markdown-url';
@@ -29,22 +30,50 @@ function Resource({ href, alt, title, resolveResource }: { href: string; alt?: s
   return <img src={url} alt={alt ?? ''} title={title} loading="lazy" decoding="async" />;
 }
 
-export function SharedMarkdown({ content, headingPrefix, headingOffset = 0, onOpenLink, renderLink, resolveResource }: MarkdownSourceHooks & { content: string; headingPrefix?: string; headingOffset?: number }) {
-  const [error, setError] = useState('');
-  let headingIndex = headingOffset;
-  const components: Components = {
-    img: ({ src, alt, title }) => <Resource href={typeof src === 'string' ? src : ''} alt={alt} title={title} resolveResource={resolveResource} />,
-    a: ({ href = '', children }) => {
-      if (!href) return <span>{children}</span>;
-      if (/^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noreferrer" onClick={event => {
-        if (window.mixcat?.openExternal) { event.preventDefault(); void window.mixcat.openExternal(href).catch(error => setError(String(error))); }
-      }}>{children}</a>;
-      if (renderLink) return renderLink(href, children);
-      return onOpenLink ? <button type="button" className="item-reference" onClick={() => onOpenLink(href)}>{children}</button> : <span className="unresolved-reference">{children}</span>;
-    },
-    pre: ({ children }) => <pre className="markdown-raw">{children}</pre>,
-    table: ({ children }) => <div className="markdown-table"><table>{children}</table></div>,
+const MarkdownActions = createContext<MarkdownSourceHooks & { reportError?(message: string): void }>({});
+
+function MarkdownLink({ href = '', children }: ComponentProps<'a'>) {
+  const { onOpenLink, renderLink, reportError } = useContext(MarkdownActions);
+  if (!href) return <span>{children}</span>;
+  if (/^https?:\/\//i.test(href)) return <a href={href} target="_blank" rel="noreferrer" onClick={event => {
+    if (window.mixcat?.openExternal) { event.preventDefault(); void window.mixcat.openExternal(href).catch(error => reportError?.(String(error))); }
+  }}>{children}</a>;
+  if (renderLink) return renderLink(href, children);
+  return onOpenLink ? <button type="button" className="item-reference" onClick={() => onOpenLink(href)}>{children}</button> : <span className="unresolved-reference">{children}</span>;
+}
+
+function MarkdownImage({ src, alt, title }: ComponentProps<'img'>) {
+  const { resolveResource } = useContext(MarkdownActions);
+  return <Resource href={typeof src === 'string' ? src : ''} alt={alt} title={title} resolveResource={resolveResource} />;
+}
+
+const components: Components = {
+  img: MarkdownImage,
+  a: MarkdownLink,
+  pre: ({ children }) => <pre className="markdown-raw">{children}</pre>,
+  table: ({ children }) => <div className="markdown-table"><table>{children}</table></div>,
+};
+
+function headingAnchors(prefix: string, offset: number) {
+  return (tree: Root) => {
+    let index = offset;
+    function indexHeading(node: Nodes) {
+      if (node.type === 'heading') {
+        node.data = { ...node.data, hProperties: { ...node.data?.hProperties, id: `${prefix}-${index++}`, tabIndex: -1 } };
+      }
+      if ('children' in node) node.children.forEach(indexHeading);
+    }
+    indexHeading(tree);
   };
-  for (const level of [1, 2, 3, 4, 5, 6] as const) components[`h${level}`] = ({ children }) => createElement(`h${level}`, { id: headingPrefix ? `${headingPrefix}-${headingIndex++}` : undefined, tabIndex: headingPrefix ? -1 : undefined }, children);
-  return <div className="project-markdown markdown-document"><ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={markdownUrlTransform} components={components}>{content}</ReactMarkdown>{error && <p role="alert" className="inline-error">{error}</p>}</div>;
+}
+
+export function SharedMarkdown({ content, headingPrefix, headingOffset = 0, ...actions }: MarkdownSourceHooks & { content: string; headingPrefix?: string; headingOffset?: number }) {
+  const [error, setError] = useState('');
+  return <MarkdownActions.Provider value={{ ...actions, reportError: setError }}>
+    <div className="project-markdown markdown-document">
+      <ReactMarkdown remarkPlugins={headingPrefix ? [remarkGfm, [headingAnchors, headingPrefix, headingOffset]] : [remarkGfm]}
+        urlTransform={markdownUrlTransform} components={components}>{content}</ReactMarkdown>
+      {error && <p role="alert" className="inline-error">{error}</p>}
+    </div>
+  </MarkdownActions.Provider>;
 }

@@ -89,14 +89,18 @@ export function parseWorkContext(value: unknown): WorkContext {
   return { ...(Object.hasOwn(input, 'primary_issue_id')
     ? { primary_issue_id: input.primary_issue_id as string | null } : { primary_todo_id: (input.primary_todo_id ?? null) as string | null }), references: structuredClone(references) };
 }
-export function referencesIn(markdown: string, projectId: string): ItemReference[] {
-  const found = new Map<string, ItemReference>();
+export function referenceLinksIn(markdown: string, projectId: string) {
+  const found = new Map<string, { reference: ItemReference; label: string }>();
   marked.walkTokens(marked.lexer(markdown), token => {
     if (token.type !== 'link') return;
     const reference = parseItemReference(token.href);
-    if (reference?.projectId === projectId) found.set(`${reference.kind}:${reference.id}`, reference);
+    if (reference?.projectId === projectId) found.set(`${reference.kind}:${reference.id}`, { reference, label: token.text });
   });
-  return [...found.values()];
+  return found;
+}
+
+export function referencesIn(markdown: string, projectId: string): ItemReference[] {
+  return [...referenceLinksIn(markdown, projectId).values()].map(({ reference }) => reference);
 }
 export function itemLink(projectId: string, item: Pick<ProjectItem, 'id' | 'kind' | 'title' | 'number'>): string {
   const label = `@${itemNumber(item)} ${item.title}`.replace(/[\r\n]/g, ' ').replace(/[\\[\]]/g, '\\$&');
