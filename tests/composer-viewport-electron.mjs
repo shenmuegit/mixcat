@@ -12,11 +12,19 @@ const send = '.session-send';
 const add = '.session-attach';
 const rail = '.session-attachments .attachment-list:not(.session-file-attachments)';
 const history = '.session-scroll';
-const copy = Array.from({ length: 14 }, (_, index) => `附件核对说明第 ${index + 1} 行`).join('\n');
+const title = '.session-node-title h2';
+const inputScroll = '.session-editor .cm-scroller';
+const longNodeName = '跨部门上线资料核对需求与缺陷复核发布记录更新实施交接和项目成员最终验收确认'.repeat(3).slice(0, 80);
+const copy = Array.from({ length: 21 }, (_, index) => `附件核对说明第 ${index + 1} 行`).join('\n');
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
-for (const template of ['workflow', 'comfyui']) {
-  test(`094 and 095 keep a busy ${template} composer usable at 125 percent`, async t => {
+const layouts = [
+  { template: 'workflow', longTitle: false }, { template: 'workflow', longTitle: true },
+  { template: 'comfyui', longTitle: false }, { template: 'comfyui', longTitle: true },
+  { template: 'comfyui', longTitle: true, state: 'paused' }, { template: 'comfyui', longTitle: true, state: 'pausing' },
+];
+for (const { template, longTitle, state: nodeStatus = 'running' } of layouts) {
+  test(`094 and 095 keep a ${nodeStatus} ${template} composer usable with a ${longTitle ? 'long' : 'short'} title`, async t => {
     const comfy = template === 'comfyui';
     const projectName = comfy ? '图像助手长消息验收' : '工作流长消息验收';
     const submitted = [];
@@ -28,13 +36,14 @@ for (const template of ['workflow', 'comfyui']) {
         project = reply.snapshot.selected.project;
         const state = engine.states.get(project.id);
         node = state.nodes[0];
-        node.status = 'running';
+        if (longTitle) node.name = longNodeName;
+        node.status = nodeStatus;
         node.threadId = 'active-thread';
         const createdAt = new Date(1795161600000).toISOString();
         const task = { nodeId: node.id, nodeSnapshot: node, attempt: 1, result: null, error: null,
           createdAt, finishedAt: null, runId: 'fixture-run', terminal: null };
-        state.tasks.push({ ...task, id: 'active', status: 'running', instruction: '核对提交内容',
-          input: [], threadId: node.threadId, turnId: 'active-turn' });
+        state.tasks.push({ ...task, id: 'active', status: nodeStatus === 'paused' ? 'paused' : 'running',
+          pauseRequested: nodeStatus === 'pausing', instruction: '核对提交内容', input: [], threadId: node.threadId, turnId: 'active-turn' });
         for (let index = 0; index < 4; index++) {
           const text = `等待回复后发送的第 ${index + 1} 条消息`;
           state.tasks.push({ ...task, id: `waiting-${index}`, status: 'queued', userMessage: true,
@@ -92,25 +101,31 @@ for (const template of ['workflow', 'comfyui']) {
     assert.equal(await evaluate(editorText(editor)), copy);
     assert(await evaluate(`(() => {
       const context = ${query('.session-composer-context')};
-      const input = ${query('.session-editor .cm-scroller')};
-      return context.scrollHeight > context.clientHeight && ${query(history)}.clientHeight >= 96 && input.clientHeight === 132;
-    })()`), 'a regular window can read history and six editor lines beside the scrollable queue and attachments');
+      const input = ${query(inputScroll)};
+      return context.scrollHeight > context.clientHeight && ${query(history)}.clientHeight >= 96 && ${longTitle ? 'input.clientHeight >= 66' : 'input.clientHeight === 132'}
+        && input.scrollHeight > input.clientHeight && ${query(send)}.getBoundingClientRect().bottom <= innerHeight;
+    })()`), 'a regular window keeps history, editing, the queue and the bottom controls usable together');
 
-    await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
-    await poll(() => evaluate(`innerWidth === 880 && !!${query('.app-shell-compact .node-composer')}`));
+    // The Comfy assistant reaches its CSS minimum width at a smaller content viewport.
+    const viewportWidth = comfy && longTitle ? 800 : 880;
+    await rpc('Emulation.setDeviceMetricsOverride', { width: viewportWidth, height: 576, deviceScaleFactor: 1.25, mobile: false });
+    await poll(() => evaluate(`innerWidth === ${viewportWidth} && !!${query('.app-shell-compact .node-composer')}`));
     if (!comfy) {
       await evaluate(`${query('.drawer-resizer')}.focus()`);
       for (let index = 0; index < 5; index++) await pressKey('ArrowRight', 'ArrowRight', 39);
-      await poll(() => evaluate(`${query('#node-details-drawer')}.getBoundingClientRect().width === 320`));
     }
+    await poll(() => evaluate(`${query('#node-details-drawer')}.getBoundingClientRect().width === ${comfy && !longTitle ? 360 : 320}`));
     await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     const layout = await evaluate(`(() => {
       function button(selector) {
         const el = document.querySelector(selector), r = el.getBoundingClientRect();
         return { height: r.height, bottom: r.bottom, hit: el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
       }
-      const scroll = ${query(history)}, input = ${query('.session-editor .cm-scroller')};
+      const scroll = ${query(history)}, input = ${query(inputScroll)}, title = ${query(title)};
+      const controls = document.querySelector('.detail-heading .node-controls').getBoundingClientRect();
+      const tabs = document.querySelector('.detail-tabs').getBoundingClientRect();
       return { messages: scroll.clientHeight, input: input.clientHeight, inputScrollable: input.scrollHeight > input.clientHeight,
+        title: [title.clientHeight, title.scrollHeight], controlsBottom: controls.bottom, tabsTop: tabs.top,
         add: button(${JSON.stringify(add)}), send: button(${JSON.stringify(send)}), height: innerHeight };
     })()`);
     t.diagnostic(JSON.stringify(layout));
@@ -119,6 +134,36 @@ for (const template of ['workflow', 'comfyui']) {
       'both actions stay at their full size and take the pointer');
     assert(layout.messages >= 44 && layout.input >= 66 && layout.inputScrollable,
       'history and at least three editor lines remain separately scrollable');
+    assert(layout.controlsBottom <= layout.tabsTop, 'shrinking the title leaves the node controls and tabs separated');
+
+    if (nodeStatus !== 'running') {
+      const context = '.session-composer-context';
+      await evaluate(`${query(context)}.scrollTop = 0`);
+      assert(await evaluate(`${query(context + ' .session-delivery-note')}.textContent.includes('启用节点后处理')`));
+      if (nodeStatus === 'pausing') {
+        assert(await evaluate(`${query(context + ' .field-note')}.textContent.includes('等待原生轮次停止')`));
+      }
+      await click(send, '发送');
+      await poll(() => submitted.length === 1);
+      return;
+    }
+
+    if (longTitle) {
+      assert.equal(await evaluate(`${query(title)}.textContent`), longNodeName);
+      assert(layout.title[0] < layout.title[1], 'the full node name remains available without taking space from the composer');
+      await evaluate(`${query('.session-node-title button[aria-label="收起节点详情"]')}.focus()`);
+      await pressKey('Tab', 'Tab', 9, 8);
+      assert(await evaluate(`document.activeElement === ${query(title)}`), 'the overflowing title is reachable by keyboard');
+      await pressKey('End', 'End', 35);
+      await poll(() => evaluate(`(() => { const name = ${query(title)}; return name.scrollTop + name.clientHeight >= name.scrollHeight - 1; })()`));
+    }
+
+    await evaluate(`${query(inputScroll)}.scrollTop = 88`);
+    await poll(() => evaluate(`${query(inputScroll)}.scrollTop === 88`));
+    await click('#tab-config');
+    await click('#tab-conversation');
+    assert.equal(await evaluate(editorText(editor)), copy);
+    assert.equal(await evaluate(`${query(inputScroll)}.scrollTop`), 88, 'configuration preserves the current composer scroll');
 
     await evaluate(`${query(history)}.scrollTop = 96`);
     await poll(() => evaluate(`${query(history)}.scrollTop === 96`));

@@ -858,6 +858,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       setAttachmentErrors(current => current[id] ? { ...current, [id]: undefined } : current);
     }
   }));
+  const nodeControlFeedback = <>
+    {reconciliationReason && <p className="field-note" role="status">{reconciliationReason}</p>}
+    {selected?.status === 'pausing' && <p className="field-note">正在等待原生轮次停止；可直接启用节点覆盖暂停。</p>}
+    {selected?.status === 'resuming' && <p className="field-note">已请求启用，等待原生轮次停止后续接。</p>}
+  </>;
   return <div className="session-pane" onKeyDown={event => {
     if (!event.defaultPrevented && event.key === 'Escape' && !event.nativeEvent.isComposing) {
       event.stopPropagation();
@@ -868,7 +873,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       <div className="detail-heading">
         <div className="session-node-title">
           {selected && <NodeAvatar name={selected.name} nodeId={selected.id} detail />}
-          <h2 title={selected?.name}>{selected?.name ?? '节点详情'}</h2>
+          <h2 key={selected?.id} title={selected?.name}>{selected?.name ?? '节点详情'}</h2>
           {selected && <span className="session-node-status status-chip" data-status={selected.status}>
             <span className="node-status-dot" aria-hidden="true" />{nodeStatus}
           </span>}
@@ -881,9 +886,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
               <button className="button secondary compact" disabled={!!reconciliationReason || !['paused', 'pausing'].includes(selected.status)} title={reconciliationReason} onClick={() => void execute({ type: 'resume_node', projectId: project.id, nodeId: selected.id })}>启用节点</button>
             </div>
           </div>
-          {reconciliationReason && <p className="field-note" role="status">{reconciliationReason}</p>}
-          {selected.status === 'pausing' && <p className="field-note">正在等待原生轮次停止；可直接启用节点覆盖暂停。</p>}
-          {selected.status === 'resuming' && <p className="field-note">已请求启用，等待原生轮次停止后续接。</p>}
+          {tab !== 'conversation' && nodeControlFeedback}
         </>}
       </div>
       {selected ? <>
@@ -935,8 +938,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             {pendingTasks > 0 && <span>{pendingTasks} 条排队中</span>}
             <div className="session-jump-slot" ref={setJumpTarget} />
           </div>
-          {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}
           <div ref={composerContext} className="session-composer-context">
+            {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}
+            {nodeControlFeedback}
             <SessionMessageQueue messages={queuedMessages} active={runningTask} paused={['paused', 'pausing', 'resuming'].includes(selected.status)} busy={busy}
               onSteer={(task, trigger) => {
                 if (runningTask?.turnId) queueAction({ type: 'steer_node_message', projectId: project.id, nodeId: selected.id,
