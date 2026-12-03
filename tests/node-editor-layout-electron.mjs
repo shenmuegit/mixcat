@@ -166,6 +166,73 @@ test('node creation keeps its actions visible while roles and capabilities scrol
   assert.equal(creates.length, 2);
 });
 
+test('long node names wrap without moving the status and close controls in the narrow pane', async t => {
+  const names = ['计划', '真实会话文字层级验收的超长中文节点名称可以在窄栏完整阅读',
+    'ReviewWorkspaceWithLongReferencePathAndContinuousEnglishCharacters'];
+  const nodes = names.map((name, index) => ({ id: crypto.randomUUID(), name, instructions: '核对节点布局。',
+    position: { x: index * 300, y: 0 }, tools: [], resultSchema: {}, model: 'fixture-model', skills: [], plugins: [] }));
+  let project;
+  const app = await openFeedFixture(t, {
+    async prepare(engine, fixture) {
+      project = (await engine.command({ type: 'create_project', name: '节点标题验收',
+        root: projectDirectory(fixture, 'node-title-workspace') })).snapshot.selected.project;
+      for (const node of nodes) await engine.command({ type: 'save_node', projectId: project.id, node });
+    },
+  });
+  const { click, evaluate, poll, rpc, screenshot } = app;
+  const open = 'button[aria-label="展开节点详情"]';
+  const close = 'button[aria-label="收起节点详情"]';
+  const focus = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  const selected = name => poll(() => evaluate(`document.querySelector('#node-details-drawer:not([hidden]) h2')?.textContent === ${JSON.stringify(name)}`));
+  const select = async node => {
+    await openNodeMenu(app, `.react-flow__node[data-id="${node.id}"]`);
+    await click('[role=menuitem]', '配置此节点');
+    await selected(node.name);
+  };
+  const measure = () => evaluate(`(() => {
+    const title = document.querySelector('.session-node-title');
+    const heading = title.querySelector('h2');
+    const origin = title.getBoundingClientRect().top;
+    const status = title.querySelector('.session-node-status').getBoundingClientRect();
+    const button = title.querySelector(${JSON.stringify(close)}).getBoundingClientRect();
+    const lines = new Map();
+    const range = document.createRange();
+    for (let index = 0; index < heading.firstChild.length; index++) {
+      range.setStart(heading.firstChild, index); range.setEnd(heading.firstChild, index + 1);
+      const { top } = range.getBoundingClientRect();
+      lines.set(top, (lines.get(top) ?? 0) + 1);
+    }
+    return { controls: [status.top - origin, button.top - origin], buttonSize: [button.width, button.height],
+      lines: [...lines.values()], overflow: heading.scrollWidth > heading.clientWidth };
+  })()`);
+
+  await click('.icon-rail button', '项目');
+  await click('#sidebar-project-list button', project.name);
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+  await select(nodes[0]);
+  await focus('.drawer-resizer');
+  for (let step = 0; step < 5; step++) await pressKey(app, 'ArrowRight', 'ArrowRight', 39);
+  await poll(() => evaluate("document.querySelector('#node-details-drawer').getBoundingClientRect().width === 320"));
+  const short = await measure();
+  await select(nodes[1]);
+  const chinese = await measure();
+  await screenshot('006-narrow-chinese-title.png');
+  assert(chinese.lines.length > 1 && !chinese.overflow, JSON.stringify(chinese));
+  assert.deepEqual(chinese.controls, short.controls, 'The status and close controls stay at the top of the pane.');
+  assert.deepEqual(chinese.buttonSize, [32, 32]);
+  assert(chinese.lines.at(-1) > 1, JSON.stringify(chinese.lines));
+  await select(nodes[2]);
+  const english = await measure();
+  assert(english.lines.length > 1 && !english.overflow, JSON.stringify(english));
+  assert.deepEqual(english.controls, short.controls);
+
+  await focus(close);
+  await pressKey(app, 'Enter', 'Enter', 13);
+  await poll(() => evaluate(`document.activeElement.matches(${JSON.stringify(open)})`));
+  await pressKey(app, 'Enter', 'Enter', 13);
+  await selected(nodes[2].name);
+});
+
 test('both node creation entry points protect edited input on cancel, close and Escape', async t => {
   let project, source;
   const writes = [];
