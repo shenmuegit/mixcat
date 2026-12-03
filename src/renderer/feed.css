@@ -28,8 +28,9 @@
 .sidebar-feed-list>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 10px;margin-bottom:12px;min-height:32px}
 .sidebar-feed-list>header h2{margin:0;font-size:13px;font-weight:600;color:var(--theme-muted,#737373)}
 .workspace-sidebar nav .sidebar-feed-list>header button{width:28px;height:28px;padding:5px;justify-content:center;flex:none}
-.feed-new{max-width:780px;padding:5px}
+.feed-new{max-width:780px;padding:5px;scroll-padding-block:5px}
 .feed-new h2{margin:24px 0}
+.feed-new .input-with-button>.button{flex:none;white-space:nowrap}
 .feed-workspace textarea{min-width:0;max-width:100%}
 .feed-detail-page>.page-heading{display:none}
 .feed-collection{display:flex;flex:1;min-height:0;flex-direction:column;overflow-wrap:anywhere}

@@ -117,8 +117,8 @@ function useAttachmentMedia(projectId: string, nodeId: string, artifactId: strin
   return media;
 }
 
-function AttachmentTile({ projectId, nodeId, item, label, mime, arriving, departing, onPreview, onRemove }: {
-  projectId: string; nodeId: string; item: NativeInput; label: string; mime?: string; arriving: boolean; departing: boolean;
+function AttachmentTile({ projectId, nodeId, item, label, ordinal, mime, arriving, departing, onPreview, onRemove }: {
+  projectId: string; nodeId: string; item: NativeInput; label: string; ordinal?: number; mime?: string; arriving: boolean; departing: boolean;
   onPreview?(trigger: HTMLButtonElement): void; onRemove(): void;
 }) {
   const tile = useRef<HTMLDivElement>(null);
@@ -141,10 +141,13 @@ function AttachmentTile({ projectId, nodeId, item, label, mime, arriving, depart
   const visual = thumbnail && 'url' in thumbnail && !thumbnailFailed
     ? <img src={thumbnail.url} alt="" onError={() => setThumbnailFailed(true)} />
     : <Icon name={unavailable ? 'alert' : image ? 'canvas' : mime ? 'play' : 'note'} size={onPreview ? 20 : 16} />;
-  const previewLabel = `预览 ${label}${unavailable ? '，缩略图不可用' : ''}`;
-  const name = <span className="session-attachment-label" title={label}>{label}</span>;
+  const duplicateLabel = ordinal ? `同名附件第 ${ordinal} 项 ${label}` : null;
+  const ordinalMark = ordinal ? <span className="session-attachment-ordinal" aria-hidden="true">{ordinal}</span> : null;
+  const previewLabel = `预览${duplicateLabel ?? ` ${label}`}${unavailable ? '，缩略图不可用' : ''}`;
+  const removeLabel = `移除${duplicateLabel ?? `附件 ${label}`}`;
+  const name = <span className="session-attachment-label" title={duplicateLabel ?? label}>{!onPreview && ordinalMark}{label}</span>;
   const removeButton = <button type="button" className="icon-button attachment-remove-button"
-    title={`移除附件 ${label}`} aria-label={`移除附件 ${label}`} onClick={event => {
+    title={removeLabel} aria-label={removeLabel} onClick={event => {
       const remove = event.currentTarget;
       if (document.activeElement === remove) {
         const controls = Array.from(remove.closest('.session-attachments')?.querySelectorAll<HTMLButtonElement>('.session-attachment:not([inert]) .attachment-remove-button') ?? []);
@@ -160,6 +163,7 @@ function AttachmentTile({ projectId, nodeId, item, label, mime, arriving, depart
       <div className="session-attachment-visual">
         <button type="button" className="session-attachment-surface attachment-preview-button" title={previewLabel}
           data-unavailable={unavailable || undefined} aria-label={previewLabel} onClick={event => onPreview(event.currentTarget)}>{visual}</button>
+        {ordinalMark}
         {removeButton}
       </div>
       {name}
@@ -642,7 +646,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       setDepartingAttachments(current => [...current, departing]);
       const timer = window.setTimeout(() => {
         removalTimers.current.delete(timer);
-        setDepartingAttachments(current => current.filter(entry => entry !== departing));
+        // Keep the original positions until overlapping departures finish.
+        if (!removalTimers.current.size) setDepartingAttachments([]);
       }, attachmentPreviewMime(attachmentLabel(item)) ? 140 : 120);
       removalTimers.current.add(timer);
     }
@@ -777,8 +782,13 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     if (!selected || !tiles.length) return null;
     const nodeId = selected.id;
     const media: ReactElement[] = [], files: ReactElement[] = [];
+    const labels = tiles.map(({ item }) => attachmentLabel(item));
+    const nameCounts = new Map<string, number>(), ordinals = new Map<string, number>();
+    for (const label of labels) nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
     for (const [index, { item, departing }] of tiles.entries()) {
-      const label = attachmentLabel(item);
+      const label = labels[index];
+      const ordinal = (ordinals.get(label) ?? 0) + 1;
+      ordinals.set(label, ordinal);
       const artifactId = item.mixcatAttachment?.artifact_id;
       const mime = attachmentPreviewMime(label) ?? undefined;
       const preview = artifactId && mime
@@ -793,6 +803,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         : undefined;
       const group = preview ? media : files;
       group.push(<AttachmentTile key={artifactId ?? index} projectId={project.id} nodeId={nodeId} item={item} label={label} mime={mime}
+        ordinal={nameCounts.get(label) === 1 ? undefined : ordinal}
         arriving={!!artifactId && arrivingAttachments.has(artifactId)} departing={departing} onPreview={preview}
         onRemove={() => removeAttachment(item, index)} />);
     }

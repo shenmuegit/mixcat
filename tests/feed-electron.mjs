@@ -8,8 +8,8 @@ import { openFeedFixture, openCollection, createCollection, saveResult } from '.
 test('new collection keyboard focus rings remain fully visible at wide and narrow sizes', async t => {
   const f = await openFeedFixture(t);
   await f.click('.feed-workspace button', '新建采集');
-  for (const [width, height] of [[1460, 850], [850, 720], [850, 400]]) {
-    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  for (const [width, height, deviceScaleFactor = 1] of [[1460, 850], [850, 720], [850, 400], [880, 576, 1.25]]) {
+    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
     await f.click('.feed-new>button', '返回信息流');
     await f.click('.feed-workspace button', '新建采集');
     await f.evaluate('document.querySelector(".feed-new>button").focus()');
@@ -33,6 +33,12 @@ test('new collection keyboard focus rings remain fully visible at wide and narro
       assert.deepEqual(focus.clipped, [], `${label} focus ring is clipped at ${width}×${height}`);
     }
     assert(await f.evaluate('document.documentElement.scrollWidth <= innerWidth && document.querySelector(".feed-new").scrollWidth <= document.querySelector(".feed-new").clientWidth'));
+    assert(await f.evaluate(`(() => {
+      const button = document.activeElement;
+      const label = document.createRange();
+      label.selectNodeContents(button);
+      return label.getClientRects().length === 1;
+    })()`), `directory action label must stay on one line at ${width}×${height}`);
     await f.fill('[aria-label="采集需求"]', '滚动后仍可编辑和发送');
     for (let i = 0; i < 2; i++) for (const type of ['keyDown', 'keyUp']) await f.rpc('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     assert(await f.evaluate(`(() => {
