@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionSummary } from '../shared/feed';
 import { feedTime, feedRunLabel, scheduleLabel } from './FeedCollection';
 import { useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
@@ -51,10 +51,14 @@ function FeedDeleteCollection({ item, execute, memory, onClose, onDone, onRefres
     <div className="modal-actions"><button ref={cancel} type="button" className="button secondary" disabled={form.busy} onClick={onClose}>取消</button><button className="button primary danger-button" disabled={disabled || blocked || form.busy}>{form.busy ? '删除中…' : form.value.pending ? '重试删除' : '永久删除'}</button></div>
   </form></Dialog>;
 }
-export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, memory, disabled = false, active = true, compact = false, selectedId, onDeleted, beforeCollections }: { execute: FeedExecute; revision: string; onOpen(id: string, button: HTMLButtonElement): void; onNew(button: HTMLButtonElement): void; onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; compact?: boolean; selectedId?: string; onDeleted?(id: string): void; beforeCollections?: ReactNode }) {
+export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, memory, disabled = false, active = true, compact = false, selectedId, onDeleted, beforeCollections, rememberedPageCount }: {
+  execute: FeedExecute; revision: string; onOpen(id: string, button: HTMLButtonElement): void; onNew(button: HTMLButtonElement): void;
+  onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; compact?: boolean; selectedId?: string;
+  onDeleted?(id: string): void; beforeCollections?: ReactNode; rememberedPageCount?: RefObject<number>;
+}) {
   const [refresh, setRefresh] = useState(0), [menu, setMenu] = useState<{ item: FeedCollectionSummary; x: number; y: number } | null>(null), [deleting, setDeleting] = useState<FeedCollectionSummary | null>(null), [editing, setEditing] = useState<FeedCollectionSummary | null>(null);
   const list = useRef<HTMLElement>(null), menuRef = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement | null>(null);
-  const page = useFeedPage<FeedCollectionSummary>({ type: 'list_feed_collections' }, 'collectionPage', execute, `${revision}:${refresh}`, onError);
+  const page = useFeedPage<FeedCollectionSummary>({ type: 'list_feed_collections' }, 'collectionPage', execute, `${revision}:${refresh}`, onError, undefined, rememberedPageCount);
   useEffect(() => { if (!active || disabled) { setMenu(null); setDeleting(null); setEditing(null); } }, [active, disabled]);
   useEffect(() => {
     if (!menu) return;

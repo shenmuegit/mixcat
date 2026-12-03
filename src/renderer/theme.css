@@ -95,7 +95,7 @@
 :root[data-theme=violet] .project-card:hover:not(:disabled){background-color:#3b317d;background-image:linear-gradient(135deg,#3b317d,#29205d);box-shadow:inset 0 1px 0 #d9c5ff44,0 0 24px #9166f54d}
 :root[data-theme=violet] .project-card{border-color:var(--theme-border-strong)}
 :root[data-theme=violet] .page-heading h1{color:#e5c5ff;text-shadow:0 0 20px #a475ff4d}
-:root[data-theme=violet] :is(.icon-rail button[aria-current=page],.workspace-sidebar nav button.active:not(.sidebar-project-list button),.project-view-nav>button.active){color:#fff;background-color:#4054cc;background-image:linear-gradient(110deg,#4054cc,#7543be);box-shadow:0 0 18px #8054ef55}
+:root[data-theme=violet] :is(.workspace-sidebar nav button.active:not(.sidebar-project-list button),.project-view-nav>button.active){color:#fff;background-color:#4054cc;background-image:linear-gradient(110deg,#4054cc,#7543be);box-shadow:0 0 18px #8054ef55}
 :root[data-theme=violet] .workspace-sidebar .workspace-list button.active small{color:var(--theme-text)}
 :root[data-theme=violet] .button.primary{color:#fff;background-color:#4054cc;background-image:linear-gradient(110deg,#4054cc,#7543be);border-color:var(--theme-border-strong);box-shadow:0 0 18px #8054ef44}
 :root[data-theme=violet] .button.primary:hover:not(:disabled){color:#fff;background-color:#4e64de;background-image:linear-gradient(110deg,#4e64de,#8650d3);box-shadow:0 0 24px #9468ff66}
