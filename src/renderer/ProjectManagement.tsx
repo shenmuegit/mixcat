@@ -90,6 +90,7 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
   const [workflowDirty, setWorkflowDirty] = useState(false), dirty = managementDirty || workflowDirty;
   const [documentMediaPending, setDocumentMediaPending] = useState(false);
   const mediaPendingNow = useRef(false), referenceAttempt = useRef(0);
+  const cancelPendingReference = useCallback(() => { referenceAttempt.current++; }, []);
   const openedReference = useRef<ItemDetail | undefined>(undefined);
   const takeOpenedReference = useCallback((id: string) => {
     const detail = openedReference.current;
@@ -158,14 +159,13 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
     let resolved: ItemDetail | undefined;
     if (reference.kind === 'document' || commentId || !items.some(item => item.id === reference.id && item.kind === reference.kind)) {
       // A file can be missing even while its document is still in the list.
-      const startedFocused = trigger && document.activeElement === trigger;
       let reason = '';
       const result = await executor.current({ type: 'get_project_item', projectId, itemId: reference.id, commentId },
         undefined, { handleFailure: 'caller' }).catch(caught => {
           reason = commandMessage(caught);
           return null;
         });
-      if (attempt !== referenceAttempt.current || mediaPendingNow.current || (trigger && (!trigger.isConnected || (startedFocused && document.activeElement !== trigger)))) return;
+      if (attempt !== referenceAttempt.current || mediaPendingNow.current || (trigger && (!trigger.isConnected || trigger.closest('[hidden]')))) return;
       resolved = result?.projectItem;
       if (!resolved || resolved.item.kind !== reference.kind || resolved.error) return reason || resolved?.error || '找不到对应的项目工作项。';
     }
@@ -181,7 +181,7 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
     referenceAttempt.current++;
     setRequest({ id: crypto.randomUUID(), nodeId: task.nodeId, taskId, messageId }); setView('workflow');
   }
-  return <ReferenceNavigation.Provider value={{ projectId, items, open }}><div className="project-workspace" data-view={view}>
+  return <ReferenceNavigation.Provider value={{ projectId, items, open, cancelPending: cancelPendingReference }}><div className="project-workspace" data-view={view}>
     <nav className="project-view-nav" aria-label="项目视图">{([['workflow', '工作流'], ['issue', 'Issue'], ['document', '文档']] as const).map(([id, label]) => <button key={id} type="button" disabled={documentMediaPending} aria-current={view === id ? 'page' : undefined} className={view === id ? 'active' : ''} onClick={() => changeView(id)}>{label}</button>)}{dirty && <span className="draft-indicator">有未保存内容</span>}</nav>
     <div className="workspace-view" hidden={view !== 'workflow'}><Workspace {...props} obscured={props.obscured || view !== 'workflow'} workRequest={request} onDirty={setWorkflowDirty} /></div>
     <div className="workspace-view" hidden={view === 'workflow'}><ProjectManagement ref={issueEditor} navigation={navigation} snapshot={snapshot} kind={kind} items={items} selectedId={selection[kind] ?? null} loading={loading} documentWarnings={documentWarnings}
@@ -680,9 +680,12 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       return <ReferenceAction key={key} reference={reference} onOpen={onOpen}>{label}</ReferenceAction>;
     }) : <p>暂无已保存引用</p>}
     <h2>被引用</h2>
-    {fresh?.backlinks.length ? fresh.backlinks.map((link, index) => link.taskId
-      ? <LinkAction key={index} data-message-id={link.messageId} icon="back" onClick={() => onLocate(link.taskId!, link.messageId)}>{link.title} · 会话消息</LinkAction>
-      : <ReferenceAction key={index} reference={{ projectId, kind: link.kind, id: link.itemId }} commentId={link.commentId} onOpen={onOpen}>{link.title}{link.commentId && ' · 评论'}</ReferenceAction>) : <p>暂无反向引用</p>}
+    {fresh?.backlinks.length ? fresh.backlinks.map(link => {
+      const key = link.messageId ?? `${link.kind}:${link.itemId}:${link.commentId ?? ''}`;
+      return link.taskId
+        ? <LinkAction key={key} data-message-id={link.messageId} icon="back" onClick={() => onLocate(link.taskId!, link.messageId)}>{link.title} · 会话消息</LinkAction>
+        : <ReferenceAction key={key} reference={{ projectId, kind: link.kind, id: link.itemId }} commentId={link.commentId} onOpen={onOpen}>{link.title}{link.commentId && ' · 评论'}</ReferenceAction>;
+    }) : <p>暂无反向引用</p>}
     {fresh?.referenceErrors?.map(message => <p className="inline-warning" key={message}>{message}</p>)}
   </section>;
   return <main className={`project-management${kind === 'document' ? ` document-workspace${sidebar ? ' with-sidebar' : ''}` : ` table-workspace ${kind}-workspace${selectedId ? ' with-item-detail' : ''}`}`} aria-label={`${itemKinds[kind]}管理`}>
@@ -833,7 +836,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
               const target = items.find(item => item.id === reference.id && item.kind === reference.kind);
               const title = target ? `${itemKinds[target.kind]} · ${target.deletedAt ? '已删除' : target.archived ? '已归档' : itemStatuses[target.status]}` : '查看引用；目标可能尚未加载或已缺失';
               const label = <>{target ? `@${itemNumber(target)} ${target.title}` : children}{target?.deletedAt ? '（已删除）' : target?.archived ? '（归档）' : ''}</>;
-              return <ReferenceAction reference={reference} title={title} presentation={documentEditing ? 'editing' : 'reading'} onOpen={onOpen}>{label}</ReferenceAction>;
+              return <ReferenceAction key={`${reference.kind}:${reference.id}`} reference={reference} title={title} presentation={documentEditing ? 'editing' : 'reading'} onOpen={onOpen}>{label}</ReferenceAction>;
             }} onPasteImage={media.importImages} onInsertMedia={media.importMedia} onPendingMediaChange={onPendingMediaChange} resolveResource={media.resolveResource} />}
           <details className="document-file-operations"><summary>文件操作</summary><label>项目内路径<div className="document-path-control"><input aria-label="文档路径" disabled={pending || item.archived} value={draft!.path} onChange={event => setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], path: event.target.value } }))} /><button type="button" className="button secondary" disabled={!canManage || !draft!.path || draft!.path === item.path} onClick={() => void mutate({ operation: fresh?.error ? 'relink' : 'move', id: item.id, expected_revision: fresh?.error ? fresh.item.revision : item.revision, expected_hash: fresh?.error ? fresh.hash : draft!.hash, path: draft!.path })}>{fresh?.error ? '重新关联' : '移动文件'}</button></div></label></details>
           {documentEditing && hasDraftChanges(draft) && <button type="button" className="text-button" disabled={pending} onClick={() => {

@@ -563,6 +563,16 @@ test('project history and document references preserve the original targets', as
   await poll(async () => await composerIsBusy() === false);
   assert(await evaluate(`!!document.querySelector(${JSON.stringify(firstDocument + '.is-selected')}) && !document.querySelector('.project-management .reference-failure')`));
 
+  await click('.document-file', '校对笔记');
+  const tabbedRead = app.hold(command => command.type === 'get_project_item' && command.itemId === targetDocument.id);
+  await focusLink(missingLinks[0], itemNumber(targetDocument));
+  await key('Enter', 13);
+  assert.equal((await tabbedRead.arrived).projectItem.item.id, targetDocument.id);
+  await key('Tab', 9);
+  assert(await evaluate(`!document.activeElement.textContent.includes(${JSON.stringify(itemNumber(targetDocument) + ' 校对说明')})`));
+  tabbedRead.release();
+  await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && document.querySelector('.document-reading')?.textContent.includes('第二份说明')`));
+
   const path = join(project.root, targetDocument.path);
   renameSync(path, `${path}.moved`);
   await click('.document-file', '校对笔记');
