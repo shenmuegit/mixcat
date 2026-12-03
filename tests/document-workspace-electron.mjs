@@ -138,8 +138,12 @@ try {
   assert.equal(await evaluate("new Set([...document.querySelectorAll('.document-canvas [id]')].map(e=>e.id)).size"), 2, 'duplicate heading labels retain distinct identities in edit mode');
   await click('[aria-label="文档大纲"] button', '同名');
   await poll(() => evaluate("document.activeElement?.id.endsWith('-0')"));
-  const titleStyle = await evaluate("(()=>{const e=document.querySelector('.document-title'),s=getComputedStyle(e);return {padding:s.padding,fontSize:s.fontSize,border:s.borderTopWidth};})()");
-  assert.deepEqual(titleStyle, { padding: '0px', fontSize: '48px', border: '0px' }, 'editing title uses the Grove scale on the same borderless canvas');
+  const titleStyle = await evaluate(`(() => {
+    const style = getComputedStyle(document.querySelector('.document-title'));
+    return { top: style.paddingBlockStart, left: style.paddingInlineStart, right: style.paddingInlineEnd, fontSize: style.fontSize, border: style.borderTopWidth };
+  })()`);
+  assert.deepEqual(titleStyle, { top: '0px', left: '0px', right: '0px', fontSize: '48px', border: '0px' },
+    'editing title keeps the Grove scale and aligns with the top and sides of the borderless canvas');
   await screenshot('live-preview.png');
   await click('.document-preview-block strong', '加粗');
   await poll(async () => (await text()).includes('第一段 **加粗** [官方][official]'));
