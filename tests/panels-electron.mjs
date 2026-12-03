@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import electron from 'electron';
+import { createResearchWorkflow } from './research-workflow-electron-fixture.mjs';
 import { openWorkflowCanvasMenu } from './workflow-menu-electron-fixture.mjs';
 import { createServer as httpServer } from 'node:http';
 
@@ -87,9 +88,30 @@ async function guest(panelId,expression){return host(`__testPanels().entries.get
 async function guestClick(panelId,selector){const point=await guest(panelId,`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();if(!e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))throw Error('Guest hit target covered');window.__panelProofClicks=[];e.addEventListener('click',event=>window.__panelProofClicks.push({trusted:event.isTrusted,target:event.target.id}),{once:true});return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);lastGuestInput={panelId,selector,point};await host(`(()=>{const w=__testPanels().entries.get(${JSON.stringify(panelId)}).view.webContents;__testWindow().focus();w.focus();w.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...${JSON.stringify(point)}});w.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...${JSON.stringify(point)}})})()`);}
 async function capture(panelId,name){const data=await poll(async()=>{try{return await host(`__testPanels().entries.get(${JSON.stringify(panelId)}).view.webContents.capturePage().then(image=>image.toPNG().toString('base64'))`);}catch{return null;}});writeFileSync(safe(join(evidence,name)),Buffer.from(data,'base64'));}
 panelChecks: try {
-  await launch(); await click('button','新建项目');await poll(()=>evaluate("!!document.querySelector('dialog[open]')"));
-  await fill('dialog input','节点面板验收');await fill('dialog .input-with-button input',project);await click('dialog .modal-actions button','创建项目');await poll(()=>evaluate("!!document.querySelector('#tab-panels')"));
-  const projectId=await evaluate("window.mixcat.command({id:crypto.randomUUID(),command:{type:'snapshot'}}).then(r=>r.snapshot.selected.project.id)");
+  await launch();
+  const driver = { click, fill, evaluate, poll };
+  const { project: created, nodes: [primary, secondary] } = await createResearchWorkflow(driver, '节点面板验收', project);
+  const projectId = created.id;
+  const projectGuestIds = () => host(`[...__testPanels().entries.values()].filter(e=>e.panel.projectId===${JSON.stringify(projectId)}).map(e=>e.view.webContents.id)`);
+  const checkProjectPanelsRemoved = ids => poll(() => host(`[...__testPanels().entries.values()].every(e=>e.panel.projectId!==${JSON.stringify(projectId)}) && !__testPanels().projects.has(${JSON.stringify(projectId)})
+    && ${JSON.stringify(ids)}.every(id=>!__testRequire('electron').webContents.fromId(id))`));
+  const finishPendingRemoval = async () => {
+    assert(existsSync(join(project, 'readme.txt')));
+    const catalog = JSON.parse(readFileSync(join(fixture, '.runtime/client/projects.json'), 'utf8'));
+    assert(!catalog.includes(project));
+    await host('setImmediate(() => __testRequire("electron").app.quit()); true');
+    socket.close(); hostSocket.close();
+    await poll(() => child.exitCode !== null);
+    assert.equal(child.exitCode, 0);
+    assert.match(readFileSync(join(fixture, '.runtime/client/desktop/logs/desktop.log'), 'utf8'), /core shutdown: complete/);
+    await launch();
+    await poll(() => !existsSync(project));
+  };
+  const selectNode = async node => {
+    await click(`.react-flow__node[data-id=${JSON.stringify(node.id)}] h3`);
+    await poll(() => evaluate(`document.querySelector('.detail-heading h2')?.textContent===${JSON.stringify(node.name)}`));
+  };
+  await selectNode(primary);
   await click('#tab-panels');
   assert.equal(await evaluate("document.querySelector('.node-composer').hidden"),true);
   assert.equal(await evaluate("document.querySelector('.panel-tab-bar')"),null);
@@ -101,6 +123,7 @@ panelChecks: try {
   await screenshot('node-work-panel-address-aligned.png');
   await fill('input[aria-label="网页地址"]',url);await click('.browser-address button','打开');
   const browser=await poll(async()=>{const views=await visible();return views.find(view=>view.url===url+'/');});
+  assert.equal(browser.nodeId, primary.id);
   assert.deepEqual(await guest(browser.id,"({require:typeof require,api:typeof window.mixcat})"),{require:'undefined',api:'undefined'});
   if (process.argv.includes('--settings-theme-only')) {
     await poll(() => guest(browser.id, "document.readyState==='complete' && !!document.querySelector('#next')"));
@@ -133,21 +156,12 @@ panelChecks: try {
     await projectMenu('项目面板重命名');await click('.project-context-menu button','删除项目');
     await poll(()=>evaluate("!!document.querySelector('dialog[open]')"));assert.equal((await visible()).length,0);
     await click('dialog button','取消');await poll(async()=>(await visible())[0]?.id===browser.id);
+    const removedGuests = await projectGuestIds(); assert(removedGuests.length > 0);
     await projectMenu('项目面板重命名');await click('.project-context-menu button','删除项目');await click('dialog button','确认删除');
     const deletion = await poll(async()=>!existsSync(project) ? 'removed' : (await evaluate("document.querySelector('dialog .inline-error')?.textContent.includes('安全重启')")) ? 'pending' : null);
-    await poll(()=>host(`[...__testPanels().entries.values()].every(e=>e.panel.projectId!==${JSON.stringify(projectId)}) && !__testPanels().projects.has(${JSON.stringify(projectId)})`));
+    await checkProjectPanelsRemoved(removedGuests);
     await assert.rejects(panelCall({type:'list',projectId,nodeId:browser.nodeId}),/节点|项目/);
-    if (deletion === 'pending') {
-      assert(existsSync(join(project, 'readme.txt')));
-      const catalog = JSON.parse(readFileSync(join(fixture, '.runtime/client/projects.json'), 'utf8'));
-      assert(!catalog.includes(project));
-      await host('setImmediate(() => __testRequire("electron").app.quit()); true');
-      socket.close(); hostSocket.close();
-      await poll(()=>child.exitCode !== null);
-      assert.equal(child.exitCode, 0);
-      assert.match(readFileSync(join(fixture, '.runtime/client/desktop/logs/desktop.log'), 'utf8'), /core shutdown: complete/);
-      await launch();
-    }
+    if (deletion === 'pending') await finishPendingRemoval();
     assert.equal(existsSync(project), false);
     writeFileSync(safe(join(evidence,'project-removal-panels-result.json')),JSON.stringify({passed:true,fixture,project,finishedAfterRestart:deletion==='pending',checks:['project context menu and dialogs hide native views','rename and cancel restore the original browser tab','confirmed project deletion closes all owned views and scope','project files and state removed'],nativeModels:false},null,2));
     console.log('PASS Project management real worker and native panel lifecycle');
@@ -240,13 +254,18 @@ panelChecks: try {
     async function begin(){await click('#tab-conversation');await click('.composer-bottom button','添加附件');await poll(()=>host('globalThis.__dialogPending===true'));await poll(()=>evaluate("document.querySelector('.composer-bottom button').textContent==='添加中…'"));await click('#tab-panels');await poll(async()=>(await visible()).length===0);}
     async function end(error=false){await host(error?"globalThis.__dialogPending=false;globalThis.__dialogReject(new Error('fixture chooser failure'))":"globalThis.__dialogPending=false;globalThis.__dialogResolve({canceled:true,filePaths:[]})");await poll(()=>evaluate("document.querySelector('.composer-bottom button').textContent.includes('添加附件')"));}
     await begin();await end();await poll(async()=>(await visible())[0]?.id===browser.id);
-    await begin();await end(true);await poll(async()=>(await visible())[0]?.id===browser.id);await click('button[aria-label="关闭错误提示"]');
+    await begin();await end(true);await poll(async()=>(await visible())[0]?.id===browser.id);
+    await click('#tab-conversation');
+    await poll(() => evaluate("document.querySelector('.session-attachment-error')?.textContent.includes('fixture chooser failure')"));
+    await click('#tab-panels');
     const generationA=await host('__testPanels().presentation.generation');
-    const other=await panelCall({type:'open',projectId,nodeId:'implement',target:{type:'url',url:url+'/next'}});
+    const other=await panelCall({type:'open',projectId,nodeId:secondary.id,target:{type:'url',url:url+'/next'}});
     const otherId=other.activePanelId;
-    await begin();await click('.react-flow__node[data-id="implement"] h3');await poll(()=>evaluate("document.querySelector('.detail-heading h2').textContent==='执行'"));await end();await poll(async()=>(await visible())[0]?.id===otherId);
-    await panelCall({type:'layout',projectId,nodeId:'plan',generation:generationA,bounds:{x:0,y:0,width:300,height:300}});assert.equal((await visible())[0].id,otherId);
-    await begin();await click('nav button', '项目');await poll(()=>evaluate("!!document.querySelector('.project-card')"));await host("globalThis.__dialogPending=false;globalThis.__dialogResolve({canceled:true,filePaths:[]})");await delay(150);assert.equal((await visible()).length,0,'old chooser completion cannot revive a view after leaving the project');
+    await begin();
+    assert.equal(await evaluate("!!document.querySelector('.session-attachment-error')"), false);
+    await selectNode(secondary);await end();await poll(async()=>(await visible())[0]?.id===otherId);
+    await panelCall({type:'layout',projectId,nodeId:primary.id,generation:generationA,bounds:{x:0,y:0,width:300,height:300}});assert.equal((await visible())[0].id,otherId);
+    await begin();await click('.icon-rail button[aria-label="项目"]');await poll(()=>evaluate("!!document.querySelector('.project-card')"));await host("globalThis.__dialogPending=false;globalThis.__dialogResolve({canceled:true,filePaths:[]})");await delay(150);assert.equal((await visible()).length,0,'old chooser completion cannot revive a view after leaving the project');
     writeFileSync(safe(join(evidence,'task-7-fix1-attachments-result.json')),JSON.stringify({passed:true,fixture,project,checks:['cancel restores current browser view','chooser rejection restores current browser view','chooser pending hides native view','node switch restores only current binding','old binding layout cannot revive prior node','unmounted project chooser completion cannot revive native view'],nativeDialog:'fixture cancellation/rejection; actual Electron host/renderer lifecycle',nativeModels:false},null,2));
     console.log('PASS Task7 attachment cancel/error/current-binding Electron checks');
   }else{
@@ -268,19 +287,19 @@ panelChecks: try {
   await click('dialog button[aria-label="关闭弹窗"]');
   await poll(async () => (await visible()).length === 1);
   const generationA=await host('__testPanels().presentation.generation');
-  const slow=await panelCall({type:'open',projectId,nodeId:'plan',target:{type:'url',url:url+'/slow'}});
+  await panelCall({type:'open',projectId,nodeId:primary.id,target:{type:'url',url:url+'/slow'}});
   const beforePicker=await host('__testPanels().entries.size');
   await host("__testRequire('electron').dialog.showOpenDialog=()=>new Promise(resolve=>{globalThis.__fileDialogResolve=resolve;globalThis.__fileDialogPending=true})");
   await click('.panel-add');await click('.panel-open-types button','项目文件');await click('button[aria-label="选择项目文件"]');
   await poll(()=>host('globalThis.__fileDialogPending===true'));
-  await click('.react-flow__node[data-id="implement"] h3');await poll(()=>evaluate("document.querySelector('.detail-heading h2').textContent==='执行'"));await poll(async()=>(await visible()).length===0);
+  await selectNode(secondary);await poll(async()=>(await visible()).length===0);
   await host("globalThis.__fileDialogPending=false;globalThis.__fileDialogResolve({canceled:false,filePaths:["+JSON.stringify(join(project,'readme.txt'))+"]});__testRequire('electron').dialog.showOpenDialog=globalThis.__realFileDialog");
   const generationB=await host('__testPanels().presentation.generation');assert(generationB>generationA);
-  await panelCall({type:'layout',projectId,nodeId:'plan',generation:generationA,bounds:{x:0,y:0,width:300,height:300}});await delay(850);assert.equal((await visible()).length,0,'late A load/layout cannot show A over B');
+  await panelCall({type:'layout',projectId,nodeId:primary.id,generation:generationA,bounds:{x:0,y:0,width:300,height:300}});await delay(850);assert.equal((await visible()).length,0,'late A load/layout cannot show A over B');
   assert.equal(await host('__testPanels().entries.size'),beforePicker,'stale file chooser must not open a resource after switching nodes');
-  await click('.panel-start button','打开网页');await fill('input[aria-label="网页地址"]',url+'/next');await click('.browser-address button','打开');await poll(async()=>(await visible())[0]?.nodeId==='implement');
-  const staleList=await panelCall({type:'list',projectId,nodeId:'implement'});
-  await panelCall({type:'layout',projectId,nodeId:'plan',generation:generationA,bounds:null});assert.equal((await visible())[0].nodeId,'implement','late A hide cannot hide B');
+  await click('.panel-start button','打开网页');await fill('input[aria-label="网页地址"]',url+'/next');await click('.browser-address button','打开');await poll(async()=>(await visible())[0]?.nodeId===secondary.id);
+  const staleList=await panelCall({type:'list',projectId,nodeId:secondary.id});
+  await panelCall({type:'layout',projectId,nodeId:primary.id,generation:generationA,bounds:null});assert.equal((await visible())[0].nodeId,secondary.id,'late A hide cannot hide B');
   const previews=[];
   await host('__testWindow().setSize(1600,1200)');await delay(250);
   for(const name of ['readme.txt','image.svg','design.html','document.pdf']){
@@ -301,17 +320,27 @@ panelChecks: try {
   await host(`__testWindow().webContents.send('mixcat:panels',${JSON.stringify(staleList)})`);await delay(150);assert.match(await evaluate("document.querySelector('.panel-tabs>div.active').textContent"),/document.pdf/,'late list snapshot cannot overwrite a newer active file panel');
   const bounds=(await visible())[0].bounds,rect=await evaluate("(()=>{const r=document.querySelector('.native-panel-viewport').getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}})()");for(const key of ['x','y','width','height'])assert(Math.abs(bounds[key]-rect[key])<=1);
   const frameDenied=await guest(browser.id,`(async()=>{try{const p=window.parent;return typeof p.mixcat}catch{return 'blocked'}})()`);assert.equal(frameDenied,'undefined');
-  await rpc('Page.reload');await poll(()=>evaluate("!!document.querySelector('.project-card')"));await click('.project-card');await poll(()=>evaluate("!!document.querySelector('#tab-panels')"));await click('#tab-panels');await poll(async()=>(await visible())[0]?.nodeId==='plan');
-  await click('.react-flow__node[data-id="implement"] h3');await poll(async()=>(await visible())[0]?.nodeId==='implement');
+  const generationBeforeReload = await host('__testPanels().presentation.generation');
+  await rpc('Page.reload');await poll(()=>evaluate("!!document.querySelector('.project-card')"));await click('.project-card');await selectNode(primary);await click('#tab-panels');await poll(async()=>(await visible())[0]?.nodeId===primary.id);
+  assert((await host('__testPanels().presentation.generation')) > generationBeforeReload);
+  await selectNode(secondary);await poll(async()=>(await visible())[0]?.nodeId===secondary.id);
   const oldGeneration=await host('__testPanels().presentation.generation');
-  await click('nav button', '项目');await poll(async()=>(await visible()).length===0);
+  await click('.icon-rail button[aria-label="项目"]');await poll(async()=>(await visible()).length===0);
   const other=safe(join(fixture,'other-project'));mkdirSync(other);
-  await click('button','新建项目');await fill('dialog input','另一个项目');await fill('dialog .input-with-button input',other);await click('dialog .modal-actions button','创建项目');await poll(()=>evaluate("document.querySelector('.sidebar-project-list button[aria-current=page]')?.textContent==='另一个项目'"));
-  await panelCall({type:'bind',projectId,nodeId:'implement'});await panelCall({type:'layout',projectId,nodeId:'implement',generation:oldGeneration,bounds:{x:0,y:0,width:300,height:300}});assert.equal((await visible()).length,0,'late old project bind/layout cannot revive old native view');
+  await createResearchWorkflow(driver, '另一个项目', other);
+  await panelCall({type:'bind',projectId,nodeId:secondary.id});await panelCall({type:'layout',projectId,nodeId:secondary.id,generation:oldGeneration,bounds:{x:0,y:0,width:300,height:300}});assert.equal((await visible()).length,0,'late old project bind/layout cannot revive old native view');
+  const removedGuests = await projectGuestIds(); assert(removedGuests.length > 0);
   assert(await host(`[...__testPanels().entries.values()].some(e=>e.panel.projectId===${JSON.stringify(projectId)})`));
-  await evaluate(`window.mixcat.command({id:crypto.randomUUID(),command:{type:'delete_project',projectId:${JSON.stringify(projectId)},confirmedRoot:${JSON.stringify(project)}}})`);
-  await poll(()=>host(`[...__testPanels().entries.values()].every(e=>e.panel.projectId!==${JSON.stringify(projectId)})`));
-  assert.equal(await host(`__testPanels().projects.has(${JSON.stringify(projectId)})`),false,'removing a project clears its native views and scope');
+  let pendingRemoval = false;
+  try {
+    await evaluate(`window.mixcat.command({id:crypto.randomUUID(),command:{type:'delete_project',projectId:${JSON.stringify(projectId)},confirmedRoot:${JSON.stringify(project)}}})`);
+  } catch (error) {
+    if (!/项目目录仍被占用.*安全重启/.test(error.message)) throw error;
+    pendingRemoval = true;
+  }
+  await checkProjectPanelsRemoved(removedGuests);
+  if (pendingRemoval) await finishPendingRemoval();
+  assert.equal(existsSync(project), false, 'the confirmed project directory is removed');
   writeFileSync(safe(join(evidence,'task-7-electron-result.json')),JSON.stringify({passed:true,fixture,project,version:await host('process.versions'),bounds,rect,previews,checks:['real WebContentsView navigation/back/popup','native file picker cancel and project boundary validation','pointer and keyboard drawer resize with native view alignment','resource tab keyboard navigation and active close','loading progress and retry after real navigation failure','file-specific toolbar and full-height preview','drawer hides native view and restores the same panel','no Node or main IPC in pages','project download directory','real modal/menu hides native view and hit targets work','node switch late load/layout/hide fences','late list cannot overwrite newer panel snapshot','renderer reload uses fresh host generation and restores correct node','old project bind/layout cannot revive view','project text/SVG/HTML with sibling asset/PDF pixels','view bounds match actual viewport'],nativeModels:false},null,2));
   console.log('PASS Task7 real Electron panel host and renderer checks');
   }
