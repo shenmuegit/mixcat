@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture, createCollection, openCollection, reloadFeed } from './feed-electron-fixture.mjs';
@@ -219,6 +219,117 @@ test('076 desktop pages keep their gutters and actions at the supported window s
       await f.screenshot('076-feed-125.png');
     }
   }
+});
+
+test('document creation feedback follows the confirmed write when a reply is lost', async t => {
+  const isCreate = command => command.type === 'update_project_item' && command.input.kind === 'document' && command.input.operation === 'create';
+  const attempts = [], receipts = [];
+  const f = await openFeedFixture(t, {
+    onCommand(command, id) { if (isCreate(command)) attempts.push({ id, requestId: command.input.request_id }); },
+    inspectCommands(receipt) { receipts.push({ id: receipt.id, status: receipt.status, itemId: receipt.result?.projectItem?.item.id }); return receipt; }
+  });
+  const root = projectDirectory(f.fixture, 'document-creation');
+  const { project: { id: projectId } } = (await f.engine.command({ type: 'create_project', root, name: '新建文档反馈验收' })).snapshot.selected;
+  const { item: existing } = (await f.engine.command({ type: 'update_project_item', projectId, input: { request_id: 'existing-document', operation: 'create', kind: 'document', title: '已有文档', body: '原内容' } })).projectItem;
+  const documentsPath = projectDirectory(root, 'docs');
+  for (let index = 1; index <= 32; index++) writeFileSync(join(documentsPath, `验收资料 ${index}.md`), `验收正文 ${index}`);
+  const listDocuments = async () => (await f.engine.command({ type: 'search_project_items', projectId, query: { kind: 'document', limit: 100 } })).projectItems.items;
+  const diskDocuments = () => readdirSync(documentsPath).filter(name => name.endsWith('.md'));
+  const create = () => f.click('.management-actions button', '新建文档');
+  const activeFile = id => f.evaluate(`document.querySelector('.document-file.is-selected')?.dataset.documentKey === ${JSON.stringify(`file:${id}`)}`);
+  const globalError = () => f.evaluate("document.querySelector('.error-banner')?.textContent ?? ''");
+
+  await reloadFeed(f);
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
+  await f.click('.icon-rail button[aria-label=项目]');
+  await f.click('.project-card', '新建文档反馈验收');
+  await f.click('.project-view-nav button', '文档');
+  const before = (await listDocuments()).length;
+  const beforeFiles = diskDocuments().length;
+  f.rejectCommitted(isCreate);
+  await create();
+  const recovered = await f.poll(async () => {
+    const receipt = receipts.find(value => value.id === attempts[0]?.id && value.status === 'succeeded');
+    return receipt && await activeFile(receipt.itemId) && receipt.itemId;
+  });
+  assert.equal(attempts.length, 1);
+  assert.equal((await listDocuments()).length, before + 1);
+  assert.equal(diskDocuments().length, beforeFiles + 1);
+  await f.screenshot('069-document-confirmed-after-lost-reply.png');
+  assert.equal(await globalError(), '');
+  await f.fill('.document-editing [aria-label=工作项标题]', '回执核对后的文档');
+  const saved = await f.poll(async () => {
+    const item = (await listDocuments()).find(doc => doc.id === recovered);
+    return item?.title === '回执核对后的文档' && item;
+  });
+  await f.fill('.document-editing [aria-label=工作项正文]', '回执核对后继续编辑');
+  await f.poll(() => readFileSync(join(root, saved.path), 'utf8').includes('回执核对后继续编辑'));
+  assert.equal(await globalError(), '');
+
+  const delayed = f.hold(isCreate, { before: true });
+  f.rejectNext(isCreate, '创建消息在写入前丢失');
+  await create();
+  await delayed.arrived;
+  await f.click('.project-view-nav button', 'Issue');
+  delayed.release();
+  await f.poll(() => receipts.some(value => value.id === attempts[1]?.id && value.status === 'unknown'));
+  await f.evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  assert.equal(await f.evaluate("[...document.querySelectorAll('[role=alert]')].some(alert=>alert.textContent.includes('文档创建'))"), false);
+  assert.equal(await globalError(), '');
+  await f.click('.project-view-nav button', '文档');
+  const createFeedback = () => f.evaluate("document.querySelector('.document-workspace .management-list [role=alert]')?.textContent");
+  const unresolved = await f.poll(createFeedback);
+  assert.match(unresolved, /尚未确认.*新建文档.*重试/);
+  assert(await activeFile(recovered));
+  await f.click(`[data-document-key="file:${existing.id}"]`);
+  await f.poll(() => activeFile(existing.id));
+  assert.equal(await createFeedback(), unresolved);
+  assert.equal((await listDocuments()).length, before + 1);
+  assert.equal(diskDocuments().length, beforeFiles + 1);
+  await f.screenshot('069-document-create-unconfirmed.png');
+
+  await f.poll(() => f.evaluate(`(() => {
+    const list = document.querySelector('.document-workspace .management-list');
+    list.scrollTop = list.scrollHeight;
+    return list.scrollTop > 80;
+  })()`));
+  const heldDirectory = join(root, 'fixture-existing-documents');
+  renameSync(documentsPath, heldDirectory);
+  try {
+    writeFileSync(documentsPath, 'temporary fixture blocker');
+    await create();
+    await f.poll(() => receipts.some(value => value.id === attempts[2]?.id && value.status === 'failed'));
+    await f.poll(async () => /文档创建失败.*新建文档.*重试/.test(await createFeedback() ?? ''));
+  } finally {
+    if (existsSync(documentsPath)) unlinkSync(documentsPath);
+    renameSync(heldDirectory, documentsPath);
+  }
+  assert.equal(await globalError(), '');
+  assert.equal((await listDocuments()).length, before + 1);
+  assert.equal(diskDocuments().length, beforeFiles + 1);
+  assert(await f.evaluate(`(() => {
+    const list = document.querySelector('.document-workspace .management-list');
+    const feedback = list.querySelector('[role=alert]').getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    return list.scrollTop > 80 && list.scrollWidth <= list.clientWidth && feedback.top >= viewport.top && feedback.bottom <= viewport.bottom;
+  })()`), 'creation feedback remains visible while the document list is scrolled');
+  await f.screenshot('069-document-create-local-failure.png');
+
+  const previousFailure = await createFeedback();
+  const retry = f.hold(isCreate, { before: true });
+  await create();
+  await retry.arrived;
+  assert.equal(await createFeedback(), previousFailure, 'keep the existing creation feedback until the retry is confirmed');
+  retry.release();
+  await f.poll(async () => {
+    const docs = await listDocuments();
+    return docs.length === before + 2 && !await createFeedback();
+  });
+  assert.equal(attempts.length, 4);
+  assert.equal(attempts[1].requestId, attempts[2].requestId);
+  assert.equal(attempts[2].requestId, attempts[3].requestId);
+  assert.equal(diskDocuments().length, beforeFiles + 2);
+  assert.equal(await globalError(), '');
 });
 
 test('document save feedback follows its own file and retries through the editor', async t => {
