@@ -23,6 +23,8 @@ const directories=[...cases.map(([, , , directory])=>projectDirectory(fixture,di
 process.env.MIXCAT_HOST_CODEX_HOME=projectDirectory(fixture,'host');
 const skillNames={ecc:['research-ops','deep-research','article-writing','content-engine','coding-standards','verification-loop','product-lens','product-capability','frontend-patterns','backend-patterns','e2e-testing','architecture-decision-records'],superpowers:['systematic-debugging'],'planning-with-files':['planning-with-files'],ponytail:['ponytail'],gitnexus:['gitnexus-exploring','gitnexus-debugging','gitnexus-impact-analysis']};
 const skillFailure='技能下载暂不可用。\n'+'模板准备没有收到技能下载完成回执，请稍后重试。\n'.repeat(10);
+const catalogFailure = ['Fixture catalog read failed', ...Array.from({length: 40}, (_, index) =>
+  `第 ${index + 1} 项能力目录读取尚未确认，请检查当前项目的能力来源。`)].join('\n');
 const installations=new Map(),calls=[];let failPony=true, failImpeccable=true, failNextRead=false, releaseResearch, releaseNavigation;
 const researchGate=new Promise(done=>releaseResearch=done);
 const navigationGate=new Promise(done=>releaseNavigation=done);
@@ -49,7 +51,7 @@ const options={workbenchRoot:fixture,executable:'fixture',accountFactory:account
   }};
 }};
 const engine=new WorkflowEngine(options);await engine.init();await engine.command({type:'create_project',root:directories.at(-1),name:'Legacy project'});
-const bridge=createServer((request,response)=>{let body='';request.on('data',data=>body+=data);request.on('end',()=>void(async()=>{try{const envelope=JSON.parse(body);if(failNextRead&&envelope.command.type==='template_setup'&&envelope.command.phase==='inspect'){failNextRead=false;throw Error('Fixture catalog read failed');}response.setHeader('Content-Type','application/json');response.end(JSON.stringify(await engine.command(envelope.command,envelope.id)))}catch(error){response.statusCode=500;response.end(JSON.stringify({error:String(error)}))}})())});
+const bridge=createServer((request,response)=>{let body='';request.on('data',data=>body+=data);request.on('end',()=>void(async()=>{try{const envelope=JSON.parse(body);if(failNextRead&&envelope.command.type==='template_setup'&&envelope.command.phase==='inspect'){failNextRead=false;throw Error(catalogFailure);}response.setHeader('Content-Type','application/json');response.end(JSON.stringify(await engine.command(envelope.command,envelope.id)))}catch(error){response.statusCode=500;response.end(JSON.stringify({error:String(error)}))}})())});
 bridge.listen(0,'127.0.0.1');await once(bridge,'listening');const url=`http://127.0.0.1:${bridge.address().port}`;
 writeFileSync(path('preload.cjs'),`const{contextBridge,ipcRenderer}=require('electron');const listeners=[];contextBridge.exposeInMainWorld('mixcat',{command:e=>ipcRenderer.invoke('command',e),subscribe:f=>{listeners.push(f);return()=>listeners.splice(listeners.indexOf(f),1)},chooseDirectory:()=>ipcRenderer.invoke('choose-directory'),chooseAttachments:async()=>[],setUnsaved:async()=>{},panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{}});contextBridge.exposeInMainWorld('fixture',{push:update=>listeners.forEach(f=>f(update))});`);
 writeFileSync(path('main.cjs'),`const{app,BrowserWindow,ipcMain}=require('electron');const{join}=require('node:path');for(const name of ['userData','sessionData','logs','crashDumps','temp'])app.setPath(name,join(${JSON.stringify(fixture)},name));app.commandLine.appendSwitch('disk-cache-dir',join(${JSON.stringify(fixture)},'cache'));let choice=0;ipcMain.handle('choose-directory',()=>${JSON.stringify(directories)}[choice++]);ipcMain.handle('command',async(_,body)=>{const response=await fetch(${JSON.stringify(url)},{method:'POST',body:JSON.stringify(body)});const result=await response.json();if(!response.ok)throw Error(result.error);return result});app.whenReady().then(()=>{const win=new BrowserWindow({width:1600,height:1100,show:false,webPreferences:{preload:${JSON.stringify(path('preload.cjs'))},backgroundThrottling:false}});win.webContents.once('did-finish-load',()=>win.showInactive());win.loadFile(${JSON.stringify(join(root,'dist/client/renderer/index.html'))})});app.on('window-all-closed',()=>app.quit());`);
@@ -64,6 +66,43 @@ try{
     await openProjectMenu();
     await click('[role="menuitem"]','准备模板能力');
     await poll(()=>evaluate('!!document.querySelector(\'select[aria-label="ECC 已有能力处理"]\')'));
+  };
+  const measurePreparation = () => evaluate(`(async () => {
+    const dialog = document.querySelector('.template-setup-dialog[open]');
+    await Promise.all(dialog.getAnimations().map(animation => animation.finished.catch(() => {})));
+    const heading = dialog.querySelector('.modal-heading').getBoundingClientRect();
+    const body = dialog.querySelector('.template-setup');
+    const bodyBounds = body.getBoundingClientRect();
+    const footer = dialog.querySelector('.modal-actions').getBoundingClientRect();
+    const bounds = dialog.getBoundingClientRect();
+    const buttons = [...dialog.querySelectorAll('.dialog-close, .modal-actions button')].map(button => {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return { label: button.getAttribute('aria-label') ?? button.textContent, top: rect.top, bottom: rect.bottom,
+        visible: rect.top >= bounds.top && rect.bottom <= bounds.bottom && !!hit && button.contains(hit) };
+    });
+    return { headingTop: heading.top, footerTop: footer.top, dialogBottom: bounds.bottom, dialogScroll: dialog.scrollTop, buttons,
+      contentScroll: body.scrollTop, bodyPoint: { x: bodyBounds.left + 32, y: bodyBounds.top + 32 },
+      animation: getComputedStyle(dialog).animationDuration };
+  })()`);
+  const assertPreparationActions = (layout, labels) => {
+    assert.deepEqual(layout.buttons.map(button=>button.label), ['关闭弹窗', ...labels]);
+    assert(layout.buttons.every(button=>button.visible), JSON.stringify(layout));
+  };
+  const assertPreparationScroll = async (labels, evidence) => {
+    await evaluate("document.querySelector('.template-setup').scrollTop=0");
+    const before = await measurePreparation();
+    await screenshot(evidence);
+    assertPreparationActions(before, labels);
+    await rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...before.bodyPoint, deltaY: 420, deltaX: 0 });
+    const after = await poll(async () => {
+      const layout = await measurePreparation();
+      return layout.contentScroll > before.contentScroll && layout;
+    });
+    assertPreparationActions(after, labels);
+    assert.deepEqual([after.headingTop, after.footerTop, after.dialogScroll],
+      [before.headingTop, before.footerTop, 0], 'only the preparation body scrolls');
+    return before;
   };
   await click('nav[aria-label="工作空间"] button[aria-label="项目"]');await poll(()=>evaluate("document.querySelectorAll('.project-card').length===1"));
   assert.equal(calls.filter(call=>call.method==='plugin/install').length,0,'Startup and ordinary projects do not install capabilities');
@@ -124,8 +163,16 @@ try{
       assert.equal(calls.filter(call=>call.cwd===cwd&&call.method==='plugin/install').length,0);
       await click('dialog button','准备所选能力');
     }
-    if(template==='research-analysis'){await poll(()=>evaluate('!!document.querySelector(\'.template-setup-item[data-state="installing"]\')'));await screenshot('native-install-progress.png');assert.equal(await evaluate('!!document.querySelector(".error-banner")'),false,'Preparation must allow background project observations');releaseResearch();}
-    await poll(()=>evaluate('!!document.querySelector(".template-setup-results")'),500);
+    const runsInBackground = template==='research-analysis';
+    if (runsInBackground) {
+      await poll(()=>evaluate('!!document.querySelector(\'.template-setup-item[data-state="installing"]\')'));
+      await screenshot('native-install-progress.png');
+      await click('.template-setup-dialog .modal-actions button', '后台继续');
+      await poll(()=>evaluate("!document.querySelector('.template-setup-dialog[open]')"));
+      assert(engine.snapshot().selected?.templateSetup?.items.some(item=>item.state==='installing'));
+      releaseResearch();
+      await poll(()=>engine.snapshot().selected?.templateSetup?.status==='ready',500);
+    } else await poll(()=>evaluate('!!document.querySelector(".template-setup-results")'),500);
     if(template==='bug-fix'){
       assert(await evaluate('document.querySelector(\'dialog[aria-label="准备模板能力"]\').textContent.includes("Fixture network failure")'));
       assert.equal(await evaluate('document.querySelector("[role=progressbar]").getAttribute("aria-valuetext")'),'已处理 4/5');
@@ -148,6 +195,12 @@ try{
       failNextRead=true;
       await click('.progress-step-retry');
       await poll(()=>evaluate('document.querySelector("dialog [role=alert]")?.textContent.includes("Fixture catalog read failed")'));
+      assert(await evaluate(`(() => {
+        const body = document.querySelector('.template-setup'), alert = body.querySelector('[role=alert]');
+        return !!alert && alert.textContent.includes('第 40 项能力目录')
+          && alert.scrollHeight <= alert.clientHeight + 1 && body.scrollHeight > body.clientHeight;
+      })()`), 'a long check failure scrolls with preparation content');
+      await assertPreparationScroll(['重新检查', '暂不准备'], '015-template-check-failed.png');
       assert.equal(await evaluate('document.querySelector("[role=progressbar]").getAttribute("aria-valuetext")'),'已处理 4/5');
       failPony=false;
       await click('dialog button','重新检查');
@@ -163,7 +216,7 @@ try{
       const errorDetails='.template-setup-item[data-state=failed] details.inline-warning';
       await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
       await poll(()=>evaluate(`document.querySelector('${summary}')?.textContent.includes('已满足（5）')`));
-      const trigger=await evaluate(`(() => {const s=document.querySelector('${summary}');return {height:s.getBoundingClientRect().height,
+      const trigger=await evaluate(`(() => {const s=document.querySelector('${summary}');return {height:s.offsetHeight,
         arrow:getComputedStyle(s.querySelector('svg')).transitionDuration,
         content:getComputedStyle(s.parentElement,'::details-content').transitionDuration};})()`);
       assert(trigger.height>=36&&trigger.arrow==='0.15s'&&trigger.content.split(', ').every(duration=>duration==='0.15s'),JSON.stringify(trigger));
@@ -173,6 +226,17 @@ try{
         const details=document.querySelector('${errorDetails}');
         return details.open && details.querySelector('pre').textContent.startsWith('技能下载暂不可用');
       })()`));
+      await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+      await poll(()=>evaluate('innerWidth===880&&innerHeight===576&&devicePixelRatio===1.25'));
+      const beforeScroll = await assertPreparationScroll(['进入项目'], '015-template-preparation-narrow.png');
+      console.log('015 narrow template preparation', JSON.stringify(beforeScroll));
+      assert.equal(beforeScroll.animation, '0.16s');
+      await evaluate(`document.querySelector('${summary}').focus()`);
+      await key('Tab','Tab',9);
+      assert(await evaluate("document.activeElement.matches('.template-setup-dialog .modal-actions button')"));
+      await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+      await poll(()=>evaluate('innerWidth===1100'));
+      await evaluate(`document.querySelector('${errorDetails} summary').focus()`);
       await key('Enter','Enter',13);
       await poll(()=>evaluate(`!document.querySelector('${errorDetails}').open`));
       await key('Tab','Tab',9);
@@ -193,7 +257,7 @@ try{
       await poll(()=>evaluate(`!document.querySelector('${group}').open`));
       await evaluate(`Promise.all(document.querySelector('${group}').getAnimations({subtree:true}).map(effect=>effect.finished.catch(()=>{})))`);
       assert(await evaluate(`(() => {
-        const viewport=document.querySelector('.progress-steps-body').getBoundingClientRect(), retry=document.querySelector('.progress-step-retry').getBoundingClientRect();
+        const viewport=document.querySelector('.template-setup').getBoundingClientRect(), retry=document.querySelector('.progress-step-retry').getBoundingClientRect();
         const error=document.querySelector('${errorDetails} summary').getBoundingClientRect();
         const button=document.querySelector('${summary}').getBoundingClientRect();
         return document.activeElement.matches('${summary}')&&retry.top>=viewport.top&&retry.bottom<=viewport.bottom
@@ -203,6 +267,7 @@ try{
       await screenshot('020-template-collapsed-with-retry.png');
       await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
       assert.equal(await evaluate(`getComputedStyle(document.querySelector('${group}'),'::details-content').transitionDuration`),'0s');
+      assert.equal(await evaluate("getComputedStyle(document.querySelector('.template-setup-dialog')).animationName"), 'none');
       await key('Enter','Enter',13);
       await key('Tab','Tab',9);
       assert(await evaluate(`document.activeElement.matches('${group} li details > summary') && document.activeElement.parentElement.open`));
@@ -225,7 +290,12 @@ try{
     const installs=calls.filter(call=>call.cwd===cwd&&call.method==='plugin/install').map(call=>call.params.pluginName);
     assert.deepEqual([...new Set(installs)],expected);if(template==='bug-fix')assert.equal(installs.filter(id=>id==='ecc').length,1);
     if(template==='web-product')assert.equal(calls.filter(call=>call.cwd===cwd&&call.method==='skill/install').length,2);
-    await screenshot(`setup-${directory}.png`);await click('dialog button','进入项目');await poll(()=>evaluate(`document.querySelectorAll('.conversation-node').length===${count}`));
+    await screenshot(`setup-${directory}.png`);
+    if (template==='web-product') {
+      await key('Escape','Escape',27);
+      await poll(()=>evaluate("!document.querySelector('.template-setup-dialog[open]')"));
+    } else if (!runsInBackground) await click('dialog button','进入项目');
+    await poll(()=>evaluate(`document.querySelectorAll('.conversation-node').length===${count}`));
     assert.equal(await evaluate('!!document.querySelector(".error-banner")'),false);await click('nav[aria-label="工作空间"] button[aria-label="项目"]');
   }
   await click('button','新建项目');await fill('dialog input','Abandoned check');await click('dialog button','浏览');
@@ -242,6 +312,6 @@ try{
   await click('nav[aria-label="工作空间"] button[aria-label="项目"]');
   const before=calls.filter(call=>call.method==='plugin/install').length;await click('button','新建项目');await fill('dialog input','Restore existing');await click('dialog button','浏览');await click('dialog .primary');await poll(()=>evaluate('document.querySelectorAll(".conversation-node").length===3'));
   assert.equal(await evaluate('!!document.querySelector(\'dialog[aria-label="准备模板能力"]\')'),false);assert.equal(calls.filter(call=>call.method==='plugin/install').length,before);
-  console.log(JSON.stringify({passed:true,fixture,directExistingReuse:true,skippedItemsComplete:true,optionalPreparationMenu:true,selectedTemplateOnly:true,existingOverwriteOrSkip:true,defaultSkip:true,partialRetry:true,noStartupOrRestoreInstall:true,noModelWork:true}));
+  console.log(JSON.stringify({passed:true,fixture,directExistingReuse:true,skippedItemsComplete:true,optionalPreparationMenu:true,selectedTemplateOnly:true,existingOverwriteOrSkip:true,defaultSkip:true,partialRetry:true,backgroundContinuation:true,noStartupOrRestoreInstall:true,noModelWork:true}));
 }catch(error){await driver?.screenshot('failure.png');throw error}
 finally{releaseResearch();releaseNavigation();unsubscribe();await driver?.close();await new Promise(done=>bridge.close(done));await engine.close();}
