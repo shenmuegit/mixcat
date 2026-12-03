@@ -214,6 +214,9 @@ test('long node names wrap without moving the status and close controls in the n
   for (let step = 0; step < 5; step++) await pressKey(app, 'ArrowRight', 'ArrowRight', 39);
   await poll(() => evaluate("document.querySelector('#node-details-drawer').getBoundingClientRect().width === 320"));
   const short = await measure();
+  await focus('.drawer-resizer');
+  await pressKey(app, 'Tab', 'Tab', 9);
+  assert(await evaluate(`document.activeElement.matches(${JSON.stringify(close)})`), 'a title without overflow adds no tab stop');
   await select(nodes[1]);
   const chinese = await measure();
   await screenshot('006-narrow-chinese-title.png');

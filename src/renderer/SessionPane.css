@@ -9,20 +9,27 @@
 }
 
 .session-pane > .detail-heading {
-  flex: none;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
   padding: 12px;
 }
+
+.session-pane > .detail-heading > :not(.session-node-title) { flex: none; }
 
 .session-pane .session-node-title {
   position: relative;
   align-items: flex-start;
   justify-content: flex-start;
+  min-block-size: 32px;
   margin-top: 0;
   gap: 8px;
 }
 
 .session-node-title h2 {
   flex: 0 1 auto;
+  align-self: stretch;
   min-width: 0;
   margin: 4px 0 0;
   font-size: 16px;
@@ -31,8 +38,12 @@
   white-space: normal;
   text-wrap: balance;
   overflow-wrap: anywhere;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
 }
 
+.session-node-title h2:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .session-node-status { flex: none; margin-block-start: 5px; }
 .session-node-title .icon-button { flex: none; width: 32px; height: 32px; margin-inline-start: auto; }
 .session-pane .session-node-title .session-node-status > .node-status-dot {

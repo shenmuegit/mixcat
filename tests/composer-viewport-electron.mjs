@@ -12,7 +12,10 @@ const send = '.session-send';
 const add = '.session-attach';
 const rail = '.session-attachments .attachment-list:not(.session-file-attachments)';
 const history = '.session-scroll';
-const copy = Array.from({ length: 14 }, (_, index) => `附件核对说明第 ${index + 1} 行`).join('\n');
+const title = '.session-node-title h2';
+const inputScroll = '.session-editor .cm-scroller';
+const longNodeName = '跨部门上线资料核对需求与缺陷复核发布记录更新实施交接和项目成员最终验收确认'.repeat(3).slice(0, 80);
+const copy = Array.from({ length: 21 }, (_, index) => `附件核对说明第 ${index + 1} 行`).join('\n');
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mNgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==';
 
 for (const template of ['workflow', 'comfyui']) {
@@ -28,6 +31,7 @@ for (const template of ['workflow', 'comfyui']) {
         project = reply.snapshot.selected.project;
         const state = engine.states.get(project.id);
         node = state.nodes[0];
+        node.name = longNodeName;
         node.status = 'running';
         node.threadId = 'active-thread';
         const createdAt = new Date(1795161600000).toISOString();
@@ -92,9 +96,10 @@ for (const template of ['workflow', 'comfyui']) {
     assert.equal(await evaluate(editorText(editor)), copy);
     assert(await evaluate(`(() => {
       const context = ${query('.session-composer-context')};
-      const input = ${query('.session-editor .cm-scroller')};
-      return context.scrollHeight > context.clientHeight && ${query(history)}.clientHeight >= 96 && input.clientHeight === 132;
-    })()`), 'a regular window can read history and six editor lines beside the scrollable queue and attachments');
+      const input = ${query(inputScroll)};
+      return context.scrollHeight > context.clientHeight && ${query(history)}.clientHeight >= 96 && input.clientHeight >= 66
+        && input.scrollHeight > input.clientHeight && ${query(send)}.getBoundingClientRect().bottom <= innerHeight;
+    })()`), 'a regular window keeps history, editing, the queue and the bottom controls usable together');
 
     await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
     await poll(() => evaluate(`innerWidth === 880 && !!${query('.app-shell-compact .node-composer')}`));
@@ -109,9 +114,9 @@ for (const template of ['workflow', 'comfyui']) {
         const el = document.querySelector(selector), r = el.getBoundingClientRect();
         return { height: r.height, bottom: r.bottom, hit: el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
       }
-      const scroll = ${query(history)}, input = ${query('.session-editor .cm-scroller')};
+      const scroll = ${query(history)}, input = ${query(inputScroll)}, title = ${query(title)};
       return { messages: scroll.clientHeight, input: input.clientHeight, inputScrollable: input.scrollHeight > input.clientHeight,
-        add: button(${JSON.stringify(add)}), send: button(${JSON.stringify(send)}), height: innerHeight };
+        title: [title.clientHeight, title.scrollHeight], add: button(${JSON.stringify(add)}), send: button(${JSON.stringify(send)}), height: innerHeight };
     })()`);
     t.diagnostic(JSON.stringify(layout));
     await screenshot(`094-queue-${template}.png`);
@@ -119,6 +124,23 @@ for (const template of ['workflow', 'comfyui']) {
       'both actions stay at their full size and take the pointer');
     assert(layout.messages >= 44 && layout.input >= 66 && layout.inputScrollable,
       'history and at least three editor lines remain separately scrollable');
+
+    assert.equal(await evaluate(`${query(title)}.textContent`), longNodeName);
+    assert(layout.title[0] < layout.title[1], 'the full node name remains available without taking space from the composer');
+    await evaluate(`${query('.session-node-title button[aria-label="收起节点详情"]')}.focus()`);
+    await pressKey('Tab', 'Tab', 9, 8);
+    assert(await evaluate(`document.activeElement === ${query(title)}`), 'the overflowing title is reachable by keyboard');
+    await pressKey('End', 'End', 35);
+    await poll(() => evaluate(`(() => { const name = ${query(title)}; return name.scrollTop + name.clientHeight >= name.scrollHeight - 1; })()`));
+    await pressKey('Home', 'Home', 36);
+    await poll(() => evaluate(`${query(title)}.scrollTop === 0`));
+
+    await evaluate(`${query(inputScroll)}.scrollTop = 88`);
+    await poll(() => evaluate(`${query(inputScroll)}.scrollTop === 88`));
+    await click('#tab-config');
+    await click('#tab-conversation');
+    assert.equal(await evaluate(editorText(editor)), copy);
+    assert.equal(await evaluate(`${query(inputScroll)}.scrollTop`), 88, 'configuration preserves the current composer scroll');
 
     await evaluate(`${query(history)}.scrollTop = 96`);
     await poll(() => evaluate(`${query(history)}.scrollTop === 96`));
