@@ -152,6 +152,7 @@
 .issue-filter-chips strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--theme-text);font-weight:600}
 .issue-search-feedback{flex-shrink:0;padding:0 var(--issue-gutter) 10px}
 :is(.issue-search-feedback,.document-search-feedback){gap:8px;font-size:12px;line-height:18px;color:var(--theme-danger)}
+:is(.issue-search-feedback,.document-search-feedback)>span{min-width:0;overflow-wrap:anywhere}
 .document-search-feedback{display:flex;align-items:center;flex-wrap:wrap;padding:0 12px 8px}
 :is(.issue-search-feedback,.document-search-feedback) button{min-height:24px;color:var(--theme-danger);text-decoration:underline;text-underline-offset:2px}
 .management-search-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

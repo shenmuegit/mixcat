@@ -79,7 +79,7 @@ export function confirmProjectNavigation() {
   return window.dispatchEvent(new Event('mixcat:before-project-navigation', { cancelable: true }));
 }
 
-export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
+export function ProjectWorkspace({ settingsOverlayOpen = false, ...props }: ComponentProps<typeof Workbench> & { settingsOverlayOpen?: boolean }) {
   const { snapshot } = props, projectId = snapshot.project.id;
   const Workspace = snapshot.project.template === 'comfyui' ? ComfyWorkspace : Workbench;
   const [view, setView] = useState<ProjectView>('workflow'), [kind, setKind] = useState<'issue' | 'document'>('issue');
@@ -184,14 +184,15 @@ export function ProjectWorkspace(props: ComponentProps<typeof Workbench>) {
   return <ReferenceNavigation.Provider value={{ projectId, items, open, cancelPending: cancelPendingReference }}><div className="project-workspace" data-view={view}>
     <nav className="project-view-nav" aria-label="项目视图">{([['workflow', '工作流'], ['issue', 'Issue'], ['document', '文档']] as const).map(([id, label]) => <button key={id} type="button" disabled={documentMediaPending} aria-current={view === id ? 'page' : undefined} className={view === id ? 'active' : ''} onClick={() => changeView(id)}>{label}</button>)}{dirty && <span className="draft-indicator">有未保存内容</span>}</nav>
     <div className="workspace-view" hidden={view !== 'workflow'}><Workspace {...props} obscured={props.obscured || view !== 'workflow'} workRequest={request} onDirty={setWorkflowDirty} /></div>
-    <div className="workspace-view" hidden={view === 'workflow'}><ProjectManagement ref={issueEditor} navigation={navigation} snapshot={snapshot} kind={kind} items={items} selectedId={selection[kind] ?? null} loading={loading} documentWarnings={documentWarnings}
+    <div className="workspace-view" hidden={view === 'workflow'}><ProjectManagement ref={issueEditor} searchActive={view !== 'workflow' && !settingsOverlayOpen} navigation={navigation} snapshot={snapshot} kind={kind} items={items} selectedId={selection[kind] ?? null} loading={loading} documentWarnings={documentWarnings}
       execute={props.execute} onSelect={id => { referenceAttempt.current++; openedReference.current = undefined; setNavigation(value => value + 1); setSelection(current => ({ ...current, [kind]: id })); setCommentFocus(undefined); }} reload={reload} onDirty={setManagementDirty} onOpen={open} onLocate={locate} commentFocus={commentFocus} takeOpenedReference={takeOpenedReference} mediaPending={documentMediaPending} onPendingMediaChange={changeDocumentMedia}
       onDispatch={(nodeId, context, text) => { if (!leaveIssue()) return; referenceAttempt.current++; setRequest({ id: crypto.randomUUID(), nodeId, context, text }); setView('workflow'); }} /></div>
   </div></ReferenceNavigation.Provider>;
 }
 
-export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, selectedId, loading, documentWarnings = [], execute, onSelect, reload, onDirty, onOpen, onLocate, onDispatch, commentFocus, takeOpenedReference, mediaPending = false, onPendingMediaChange }: {
+export function ProjectManagement({ ref, searchActive = true, navigation = 0, snapshot, kind, items, selectedId, loading, documentWarnings = [], execute, onSelect, reload, onDirty, onOpen, onLocate, onDispatch, commentFocus, takeOpenedReference, mediaPending = false, onPendingMediaChange }: {
   ref?: Ref<IssueEditorHandle>;
+  searchActive?: boolean;
   navigation?: number; snapshot: ProjectSnapshot; kind: 'issue' | 'document'; items: ItemSummary[]; selectedId: string | null; loading: boolean; execute: Execute;
   documentWarnings?: string[];
   onSelect(id: string): void; reload(): Promise<void>; onDirty(dirty: boolean): void; onOpen: OpenProjectReference; onLocate(taskId: string, messageId?: string): void;
@@ -206,8 +207,8 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   const [documentReadFailure, setDocumentReadFailure] = useState<{ id: string; message: string }>();
   const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, DocumentSaveFailure>>({});
   const [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState(new Set<string>());
-  const [matches, setMatches] = useState<{ text: string; items: ItemSummary[] } | null>(null);
-  const [searchFailure, setSearchFailure] = useState('');
+  const [matches, setMatches] = useState<{ key: string; items: ItemSummary[] } | null>(null);
+  const [searchFailure, setSearchFailure] = useState<{ key: string; reason: string } | null>(null);
   const [searchRetry, setSearchRetry] = useState(0);
   const [statusFilter, setStatusFilter] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('');
@@ -263,7 +264,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     const element = document.getElementById(`comment-${commentFocus.commentId}`); if (!element) return;
     element.scrollIntoView({ block: 'center' }); element.focus({ preventScroll: true }); consumedComment.current = commentFocus.token;
   }, [commentFocus, detail]);
-  useEffect(() => { setSearch(''); setMatches(null); setSearchFailure(''); setDeleteTarget(null); setDraggingTodo(null); setDropTarget(null); setFolderRequest(undefined); }, [kind]);
+  useEffect(() => { setSearch(''); setMatches(null); setSearchFailure(null); setDeleteTarget(null); setDraggingTodo(null); setDropTarget(null); setFolderRequest(undefined); }, [kind]);
   useEffect(() => { if (!snapshot.nodes.some(node => node.id === targetNode)) setTargetNode(snapshot.nodes[0]?.id ?? ''); }, [snapshot.nodes, targetNode]);
   const loadDetail = useCallback(async (id: string) => {
     const generation = ++requestEpoch.current;
@@ -294,32 +295,35 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   useEffect(() => setDeleteTarget(current => current === selectedId ? current : null), [selectedId]);
   useEffect(() => { if (selectedId) void loadDetail(selectedId); else setDetail(null); return () => { requestEpoch.current++; }; }, [selectedId, loadDetail, snapshot.managementRevision, navigation]);
   const searchText = search.trim();
+  const searchArchived = kind === 'document' && documentMode === 'archived';
+  const searchKey = JSON.stringify([projectId, kind, searchArchived, searchText]);
   useEffect(() => {
-    if (!searchText) { setMatches(null); setSearchFailure(''); return; }
+    if (!searchActive || !searchText) {
+      setMatches(null);
+      setSearchFailure(null);
+      return;
+    }
     let cancelled = false;
     async function findItems() {
       const found: ItemSummary[] = [];
       let cursor: string | undefined;
       try {
         do {
-          const result = await executor.current({ type: 'search_project_items', projectId, query: { kind, archived: kind === 'document' && documentMode !== 'active', text: searchText, limit: 200, cursor } });
+          const result = await executor.current({ type: 'search_project_items', projectId, query: { kind, archived: searchArchived, text: searchText, limit: 200, cursor } }, undefined, { handleFailure: 'caller' });
           if (cancelled) return;
-          if (!result?.projectItems) {
-            setSearchFailure(searchText);
-            return;
-          }
+          if (!result?.projectItems) throw new Error('未收到搜索结果。');
           found.push(...result.projectItems.items);
           cursor = result.projectItems.nextCursor ?? undefined;
         } while (cursor);
-        setSearchFailure('');
-        setMatches({ text: searchText, items: found });
-      } catch {
-        if (!cancelled) setSearchFailure(searchText);
+        setSearchFailure(null);
+        setMatches({ key: searchKey, items: found });
+      } catch (error) {
+        if (!cancelled) setSearchFailure({ key: searchKey, reason: commandMessage(error) });
       }
     }
     const timer = setTimeout(() => { void findItems(); }, 180);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [searchText, documentMode, kind, projectId, snapshot.managementRevision, items, searchRetry]);
+  }, [searchActive, searchArchived, searchKey, searchText, kind, projectId, snapshot.managementRevision, items, searchRetry]);
 
   function clearIssueSearch() {
     setSearch('');
@@ -544,9 +548,9 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     requestAnimationFrame(() => requestAnimationFrame(() => { if (detailRef.current && selectionRef.current === targetId && navigation === editorNavigation.current.revision) detailRef.current.scrollTop = scrollTop; }));
   }
   const searching = !!searchText;
-  const searchFailed = searching && searchFailure === searchText;
-  const searchPending = searching && !searchFailed && matches?.text !== searchText;
-  const searchResults = kind !== 'issue' || matches?.text === searchText ? matches?.items : undefined;
+  const searchFailed = searchActive && searching && searchFailure?.key === searchKey;
+  const searchPending = searchActive && searching && !searchFailed && matches?.key !== searchKey;
+  const searchResults = kind !== 'issue' || matches?.key === searchKey ? matches?.items : undefined;
   const todoItems = kind === 'issue' ? items.filter(item => item.kind !== 'document' && !item.archived) : [];
   const todoById = new Map(todoItems.map(item => [item.id, item]));
   const currentItems = !searching ? items : kind === 'issue'
@@ -694,7 +698,10 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     {kind === 'document' && documentWarnings.length > 0 && <details className="document-warnings" open><summary>文档提示（{documentWarnings.length}）</summary>{documentWarnings.map(warning => <p key={warning}>{warning}</p>)}<p>文件缺失或移动时，请打开原文档，进入编辑并使用“重新关联”。</p></details>}
     <div ref={split.bodyRef} className="management-body" style={split.style}><aside ref={listRef} id={kind === 'document' ? `document-list-${projectId}` : undefined} className="management-list">
       <div ref={split.toolbarRef} className="management-filters">
-        <SearchField key={`${projectId}:${kind}`} inputRef={filterSearchRef} value={search} onChange={setSearch} label="搜索工作项"
+        <SearchField key={`${projectId}:${kind}`} inputRef={filterSearchRef} value={search} onChange={value => {
+          if (value.trim() !== searchText) setSearchFailure(null);
+          setSearch(value);
+        }} label="搜索工作项"
           className={kind === 'document' ? 'document-tree-search' : 'issue-search'}
           placeholder={kind === 'document' ? '搜索文档' : '搜索 Issue 标题、编号或正文'}
           clearLabel={kind === 'document' ? '清除文档搜索' : '清除 Issue 搜索'} busy={searchPending} />
@@ -718,7 +725,10 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           {ownerFilter && <RemovableTag removeLabel="清除负责人筛选" title={ownerLabel(ownerFilter)} onRemove={() => { setOwnerFilter(''); ownerFilterRef.current?.focus(); }}><span>负责人</span><strong>{ownerLabel(ownerFilter)}</strong></RemovableTag>}
         </div>}
       </div>
-      {searchFailed && <div className={kind === 'document' ? 'document-search-feedback' : 'issue-search-feedback'} role="alert"><span>{kind === 'document' ? '文档搜索失败。' : 'Issue 搜索失败。'}</span><button type="button" className="text-button" onClick={() => { setSearchFailure(''); setSearchRetry(current => current + 1); filterSearchRef.current?.focus(); }}>重试搜索</button></div>}
+      {searchFailed && <div className={kind === 'document' ? 'document-search-feedback' : 'issue-search-feedback'} role="alert">
+        <span>{kind === 'document' ? '文档搜索失败。' : 'Issue 搜索失败。'} {searchFailure.reason}</span>
+        <button type="button" className="text-button" onClick={() => { setSearchFailure(null); setSearchRetry(current => current + 1); filterSearchRef.current?.focus(); }}>重试搜索</button>
+      </div>}
       <span className="management-search-status" role="status">{searchPending ? (kind === 'document' ? '正在搜索文档…' : '正在搜索 Issue…') : ''}</span>
       {kind !== 'document' && !selectedId && error && <p className="inline-error management-list-error" role="alert">{error}</p>}
       {kind === 'document' && <DocumentTree focusFolder={folderRequest} items={visible.map(row => {

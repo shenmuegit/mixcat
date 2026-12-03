@@ -639,6 +639,8 @@ test('standard project entry points keep document and issue navigation, read ret
   f.rejectCommitted(command => command.type === 'search_project_items' && command.query.kind === 'document' && command.query.text === query);
   await f.rpc('Input.insertText', { text: query });
   await f.poll(() => f.evaluate('document.querySelector(".document-search-feedback")?.textContent.includes("文档搜索失败")'));
+  assert.match(await f.evaluate('document.querySelector(".document-search-feedback").textContent'), /已提交但确认丢失/);
+  assert.equal(await f.evaluate('document.querySelector(".error-banner")?.textContent.includes("已提交但确认丢失") ?? false'), false);
   await f.click('.document-search-feedback button', '重试搜索');
   await f.poll(() => f.evaluate('document.querySelector(".document-workspace .management-empty")?.textContent.includes("没有匹配的")'));
   await f.click('button[aria-label=清除文档搜索]');
