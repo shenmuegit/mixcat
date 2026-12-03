@@ -300,6 +300,7 @@ export default function App() {
         }
         reply = confirmedReceipt.result;
       } else reply = await window.mixcat.command(envelope);
+      if (!reply?.snapshot) throw new Error('未收到完整的操作回执。请核对后重试。');
       const accept = () => receiver.current!.accept({ kind: 'full', snapshot: reply.snapshot }, navigationToken);
       // Publish the saved revision before the configuration editor releases its draft.
       if (command.type === 'save_node') flushSync(accept);

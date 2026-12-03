@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { WorkflowEngine } from '../src/core/engine.ts';
 import { DocumentMediaStore } from '../src/core/document-media.ts';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
-import { openRendererFixture } from './human-review-electron-fixture.mjs';
+import { editorText, openRendererFixture } from './human-review-electron-fixture.mjs';
 
 const root = resolve('.'), evidence = projectDirectory(root, '.runtime', 'implementation', 'document-experience');
 const fixture = mkdtempSync(insideProject(root, join(evidence, 'electron-')));
@@ -132,7 +132,7 @@ try{
   await click('.document-file','项目正文甲');
   if(!await evaluate('!!document.querySelector(".document-editing")'))await click('.item-detail-heading button','编辑');
   await endBody();failWrite=true;await rpc('Input.insertText',{text:'过期模式切换验证'});
-  await poll(()=>evaluate("[...document.querySelectorAll('[role=alert]')].some(e=>e.textContent.includes('保存未完成'))"));
+  await poll(()=>evaluate("document.querySelector('.document-save-notice [role=alert]')?.textContent.includes('Simulated save failure')"));
   holdWrite();await click('.item-detail-heading button','阅读');await poll(()=>writeGate?.entered);
   await click('.document-file','项目正文乙');await poll(()=>evaluate(`document.querySelector('.shared-document')?.dataset.contentIdentity==='project:${project.id}:${other.item.id}'`));
   await click('.document-file','项目正文甲');await poll(()=>evaluate(`document.querySelector('.shared-document')?.dataset.contentIdentity==='project:${project.id}:${doc.item.id}'`));
@@ -140,7 +140,7 @@ try{
   assert.equal(await evaluate('!!document.querySelector(".document-editing")'),true,'a saved reading request from A cannot change the mode after A to B to A navigation');
   checks.push('old save completion cannot change a newly reopened editor');
   await endBody();failWrite=true;await rpc('Input.insertText',{text:'保存期间开始导入验证'});
-  await poll(()=>evaluate("[...document.querySelectorAll('[role=alert]')].some(e=>e.textContent.includes('保存未完成'))"));
+  await poll(()=>evaluate("document.querySelector('.document-save-notice [role=alert]')?.textContent.includes('Simulated save failure')"));
   holdWrite();await click('.item-detail-heading button','阅读');await poll(()=>writeGate?.entered);
   holdMedia();await endBody();await pasteImage();await poll(()=>mediaGate?.entered);
   releaseWrite();await poll(async()=> (await item(doc.item.id)).item.body.includes('保存期间开始导入验证'));await frame();
@@ -148,19 +148,25 @@ try{
   releaseMedia();await poll(async()=> ((await item(doc.item.id)).item.body.match(/!\[图片\]/g)||[]).length===2);
   checks.push('mode saves recheck media before hiding the editor');
   for(const [index,target] of firstLoadTargets.entries()){
-    await endBody();holdWrite();await rpc('Input.insertText',{text:`失败后保留草稿${index}`});await poll(()=>writeGate?.entered);
+    const retainedInput = `失败后保留输入${index}`;
+    const sourceError = index === 0 ? 'Simulated save failure' : '未收到完整的操作回执';
+    await endBody();holdWrite();await rpc('Input.insertText',{text:retainedInput});await poll(()=>writeGate?.entered);
     holdDetail(target.item.id);await click('.document-file',target.item.title);await poll(()=>detailGate?.entered);
     if(index===0)failWrite=true;else emptyWriteReply=true;
-    releaseWrite();await poll(()=>evaluate("document.querySelector('.management-detail .inline-error')?.textContent.includes('保存未完成')"));
+    releaseWrite();await poll(()=>!failWrite&&!emptyWriteReply);await frame();
+    assert(!await evaluate("!!document.querySelector('.document-save-notice')"),'the loading document does not show the prior document’s save failure');
     releaseDetail();await poll(()=>evaluate(`document.querySelector('.shared-document')?.dataset.contentIdentity==='project:${project.id}:${target.item.id}'`));
     assert.equal((await item(target.item.id)).item.body,target.item.body,'old failure cannot overwrite the newly selected document');
-    await click('.document-file','项目正文甲');await poll(()=>evaluate('!!document.querySelector(".document-editing .cm-content")'));
+    await click('.document-file','项目正文甲');
+    await poll(()=>evaluate(`document.querySelector('.shared-document')?.dataset.contentIdentity==='project:${project.id}:${doc.item.id}' && !!document.querySelector('.document-editing .cm-content')`));
     await endBody();await frame();
-    assert.equal(await evaluate(`document.querySelector('.cm-content').textContent.includes('失败后保留草稿${index}')`),true,'the failed source retains its draft after returning');
-    await click('.item-detail-heading button','阅读');await poll(async()=> (await item(doc.item.id)).item.body.includes(`失败后保留草稿${index}`));
+    assert.match(await evaluate(editorText('.document-editing .cm-content')),new RegExp(retainedInput),'the failed source retains its input after returning');
+    await poll(()=>evaluate(`document.querySelector('.document-save-notice [role=alert]')?.textContent.includes(${JSON.stringify(sourceError)})`));
+    await click('.item-detail-heading button','阅读');await poll(async()=> (await item(doc.item.id)).item.body.includes(retainedInput));
     await click('.item-detail-heading button','编辑');
   }
   checks.push('failed and empty save responses preserve another document first load and the original retryable draft');
+  console.log('PASS: delayed failed and empty document save replies stay scoped and preserve the input for retry');
   if(await evaluate('!!document.querySelector(".document-editing")'))await click('.item-detail-heading button','阅读');
   const metrics=()=>evaluate(`(()=>{const root=document.querySelector('.shared-document'),active=[...root.querySelectorAll('.project-markdown')].find(e=>e.getClientRects().length),title=root.querySelector('.document-title'),styles=e=>{const s=getComputedStyle(e);return{size:s.fontSize,line:s.lineHeight,weight:s.fontWeight}};return{title:styles(title),body:styles(active),h1:styles(active.querySelector('h1')),h2:styles(active.querySelector('h2')),table:styles(active.querySelector('table'))}})()`);
   const projectMetrics=await metrics();

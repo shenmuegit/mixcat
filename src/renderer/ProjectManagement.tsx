@@ -736,20 +736,20 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
         <span>{readFeedback && readableDocument && !documentItem?.deletedAt
           ? <ReadingFailure compact {...readFeedback} />
           : documentStatus}</span>
-        <div>
+        <div className="document-toolbar-actions">
           {!documentItem?.deletedAt && <button type="button" className="text-button" disabled={!readableDocument || pending || documentItem?.archived || conflicted} onClick={() => void toggleDocumentMode()}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d={documentEditing ? 'M3 5h7l2 2 2-2h7v15h-7l-2 2-2-2H3z M12 7v15' : 'm4 17-1 4 4-1L21 6l-3-3z M15 6l3 3'} /></svg>
             {documentEditing ? '阅读' : '编辑'}
           </button>}
           <button type="button" className="text-button" disabled={!documentItem} aria-expanded={sidebar} onClick={() => setSidebar(value => !value)}>{sidebar ? '收起大纲与引用' : '展开大纲与引用'}</button>
         </div>
+        {documentItem && documentSaveFailure && documentEditing && !conflicted && !readFailure && <ImportantNotice key={documentItem.id} kind="document"
+          title={documentItem.title} time={documentSaveFailure.time} detail={documentSaveFailure.message}
+          locationError={documentSaveFailure.locationError} onLocate={() => locateDocumentEditor(documentItem.id)}>
+          <button type="button" className="button secondary compact" disabled={pending || mediaPending} onClick={() => void save()}>重试保存</button>
+        </ImportantNotice>}
       </div>}
       {kind === 'document' && readFeedback && !readableDocument && <ReadingFailure {...readFeedback} />}
-      {documentItem && documentSaveFailure && documentEditing && !conflicted && !readFailure && <ImportantNotice kind="document"
-        title={documentItem.title} time={documentSaveFailure.time} detail={documentSaveFailure.message}
-        locationError={documentSaveFailure.locationError} onLocate={() => locateDocumentEditor(documentItem.id)}>
-        <button type="button" className="button secondary compact" disabled={pending || mediaPending} onClick={() => void save()}>重试保存</button>
-      </ImportantNotice>}
       {!item || (kind === 'document' ? item.kind !== 'document' : item.kind === 'document') ? kind !== 'document' ? !error && <p role="status" className="management-empty">正在读取{itemKinds[kind]}…</p>
         : selectedId ? readingDocument && <ReadingPlaceholder kind="document" />
           : <div className="management-placeholder"><h2>选择或新建{itemKinds[kind]}</h2><p>在正文中输入 @，连接项目中的工作与资料。</p></div> : <>
