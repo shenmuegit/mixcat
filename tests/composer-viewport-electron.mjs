@@ -42,8 +42,8 @@ for (const { template, longTitle, state: nodeStatus = 'running' } of layouts) {
         const createdAt = new Date(1795161600000).toISOString();
         const task = { nodeId: node.id, nodeSnapshot: node, attempt: 1, result: null, error: null,
           createdAt, finishedAt: null, runId: 'fixture-run', terminal: null };
-        state.tasks.push({ ...task, id: 'active', status: nodeStatus, instruction: '核对提交内容',
-          input: [], threadId: node.threadId, turnId: 'active-turn' });
+        state.tasks.push({ ...task, id: 'active', status: nodeStatus === 'paused' ? 'paused' : 'running',
+          pauseRequested: nodeStatus === 'pausing', instruction: '核对提交内容', input: [], threadId: node.threadId, turnId: 'active-turn' });
         for (let index = 0; index < 4; index++) {
           const text = `等待回复后发送的第 ${index + 1} 条消息`;
           state.tasks.push({ ...task, id: `waiting-${index}`, status: 'queued', userMessage: true,
