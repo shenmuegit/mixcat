@@ -23,30 +23,127 @@ test('complete model catalog can be scrolled and selected with keyboard and mous
   f.catalog.data.push(...Array.from({length:18},(_,i)=>({...models.data[1],model:`extra-model-${i+1}`,displayName:`Additional model ${i+1}`})));
   await f.click('.feed-workspace button','新建采集');await f.click('[aria-label="选择模型与思考强度"]');await f.click('[aria-label="选择模型"]');
   assert.equal(await f.evaluate('document.querySelectorAll(".feed-model-list button").length'),20);
-  for(const [width,height]of[[1460,850],[850,720],[850,400]]){
-    await f.rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+  const focusedRowIsHitTestable = name => f.evaluate(`(() => {
+    const row = document.activeElement, rect = row.getBoundingClientRect();
+    return row.textContent === ${JSON.stringify(name)} && rect.top >= 0 && rect.bottom <= innerHeight
+      && row.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  })()`);
+  for(const [width,height,scale] of [[1460,850,1],[850,720,1],[850,400,1],[880,576,1.25]]){
+    await f.rpc('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:scale,mobile:false});
+    await f.poll(() => f.evaluate(`innerWidth===${width}&&innerHeight===${height}&&devicePixelRatio===${scale}`));
     await f.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
     if (!await f.evaluate('document.querySelector(".feed-model-controls").matches(":popover-open")')) {
       await f.click('[aria-label="选择模型与思考强度"]');
       await f.click('[aria-label="选择模型"]');
     }
     await press(f,['Home',36]);
-    assert.equal(await f.evaluate('document.activeElement.textContent'),'First model');
+    assert.equal(await f.evaluate('document.activeElement.getAttribute("aria-checked")'),'true');
+    assert(await focusedRowIsHitTestable('First model'));
     const point=await f.evaluate('(()=>{const r=document.querySelector(".feed-model-list").getBoundingClientRect(),p=document.querySelector(".feed-model-controls").getBoundingClientRect();return{x:r.left+r.width/2,y:Math.min(r.bottom,p.bottom)-10};})()');
     await f.rpc('Input.dispatchMouseEvent',{type:'mouseWheel',...point,deltaX:0,deltaY:1200});
     await f.poll(()=>f.evaluate('document.querySelector(".feed-model-list").scrollTop>0'));
     await press(f,['End',35]);
-    assert(await f.evaluate('(()=>{const e=document.activeElement,r=e.getBoundingClientRect();return e.textContent==="Additional model 18"&&r.top>=0&&r.bottom<=innerHeight&&e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));})()'));
+    assert(await focusedRowIsHitTestable('Additional model 18'));
     await f.screenshot(`all-models-${width}-${height}.png`);
   }
   await press(f,['Home',36],['ArrowDown',40]);
   assert.equal(await f.evaluate('document.activeElement.textContent'),'Second model');
-  await press(f,['End',35],['Enter',13]);
+  await press(f,['End',35]);
+  await f.click('[role="menuitemradio"]','Additional model 18');
   await f.poll(()=>f.evaluate('document.querySelector(".feed-model-trigger").textContent.includes("Additional model 18")'));
   await f.click('.feed-new>button','返回信息流');await f.click('.feed-workspace button','新建采集');
   await f.poll(()=>f.evaluate('document.querySelector(".feed-model-trigger").textContent.includes("Additional model 18")'));
-  await f.click('[aria-label="选择模型与思考强度"]');await f.click('[aria-label="选择模型"]');await f.click('[role="menuitemradio"]','First model');
+  await f.click('[aria-label="选择模型与思考强度"]');await f.click('[aria-label="选择模型"]');
+  assert.equal(await f.evaluate('document.activeElement.getAttribute("aria-checked")'),'true');
+  assert(await focusedRowIsHitTestable('Additional model 18'));
+  await f.click('[role="menuitemradio"]','First model');
   await f.poll(()=>f.evaluate('document.querySelector(".feed-model-trigger").textContent.includes("First model")'));
+});
+
+test('the current model, keyboard focus and pointer hover have separate styles', async t => {
+  const f = await modelFixture(t);
+  f.catalog.data[0].displayName = '通用模型';
+  f.catalog.data[1].displayName = '长文分析模型';
+  for (const [index, displayName] of ['快速推理模型', '多模态模型', '轻量模型', '代码模型'].entries()) {
+    f.catalog.data.push({ ...models.data[1], model: `test-model-${index}`, displayName });
+  }
+  await f.engine.command({ type: 'create_feed_collection', name: '采集模型验收', instruction: '',
+    input: { text: '整理本周产品发布记录。' }, requestId: crypto.randomUUID() });
+  await f.click('.sidebar-feed-item', '采集模型验收');
+  const input = '[aria-label="继续沟通目标"]';
+  await f.fill(input, '归纳新功能，按发布时间排列。');
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await f.poll(() => f.evaluate('innerWidth===880&&innerHeight===576&&devicePixelRatio===1.25'));
+  await f.evaluate('document.querySelector(".feed-model-trigger").focus()');
+  await press(f, ['Enter', 13]);
+  await f.poll(() => f.evaluate('!!document.querySelector(".feed-model-controls:popover-open[data-above]")'));
+  assert.equal(await f.evaluate(`(async () => {
+    const panel = document.querySelector('.feed-model-controls'), trigger = document.querySelector('.feed-model-trigger');
+    const duration = getComputedStyle(panel).animationDuration;
+    await Promise.all(panel.getAnimations().map(animation => animation.finished));
+    const bounds = panel.getBoundingClientRect();
+    return duration === '0.14s' && bounds.width === 304 && bounds.left >= 16 && bounds.right <= innerWidth - 16
+      && Math.abs(trigger.getBoundingClientRect().top - bounds.bottom - 8) <= 1;
+  })()`), true);
+  await f.evaluate('document.querySelector(".feed-model-choice").focus()');
+  await press(f, ['Enter', 13], ['ArrowDown', 40]);
+
+  const look = () => f.evaluate(`(() => {
+    const current = document.querySelector('.feed-model-list [aria-checked="true"]');
+    const alternative = document.querySelector('.feed-model-list [aria-checked="false"]');
+    const currentStyle = getComputedStyle(current), nextStyle = getComputedStyle(alternative);
+    const swatch = document.body.appendChild(document.createElement('span'));
+    const color = token => { swatch.style.color = 'var(' + token + ')'; return getComputedStyle(swatch).color; };
+    const accent = color('--theme-accent'), accentBg = color('--theme-accent-bg'), subtle = color('--theme-subtle');
+    swatch.remove();
+    return { current: current.textContent, currentFill: currentStyle.backgroundColor, currentColor: currentStyle.color,
+      checkColor: getComputedStyle(current.querySelector('svg')).color, height: current.offsetHeight,
+      nextFill: nextStyle.backgroundColor, accent, accentBg, subtle, transition: nextStyle.transitionDuration,
+      focus: alternative === document.activeElement && alternative.matches(':focus-visible'),
+      ring: [nextStyle.outlineStyle, nextStyle.outlineWidth, nextStyle.outlineOffset, nextStyle.outlineColor] };
+  })()`);
+  for (const theme of ['dark', 'light', 'violet']) {
+    await f.evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
+    await f.evaluate(`(async () => {
+      await new Promise(requestAnimationFrame);
+      const list = document.querySelector('.feed-model-list');
+      await Promise.allSettled(list.getAnimations({ subtree: true }).map(animation => animation.finished));
+    })()`);
+    const style = await look();
+    assert.equal(style.current, '通用模型');
+    assert.equal(style.currentFill, style.accentBg, `${theme} uses the theme selection surface`);
+    assert.equal(style.currentColor, style.accent);
+    assert.equal(style.checkColor, style.accent);
+    assert(style.height >= 32);
+    assert.equal(style.focus, true);
+    assert.deepEqual(style.ring, ['solid', '2px', '-2px', style.accent]);
+    assert.notEqual(style.nextFill, style.currentFill);
+    assert.equal(style.transition, '0.12s, 0.12s');
+    await f.screenshot(`017-model-menu-${theme}.png`);
+  }
+  const target = await f.evaluate(`(() => {
+    const box = document.activeElement.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  })()`);
+  await f.rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...target });
+  await f.poll(async () => { const style = await look(); return style.nextFill === style.subtle && style.currentFill === style.accentBg; });
+  await press(f, ['Enter', 13]);
+  await f.poll(() => f.evaluate('document.querySelector(".feed-model-choice").textContent === "长文分析模型"'));
+  assert.equal(await f.evaluate('document.querySelector("[aria-label=推理强度]").getAttribute("aria-valuetext")'), 'Max');
+  await press(f, ['Escape', 27]);
+  assert.equal(await f.evaluate(`document.activeElement === document.querySelector('.feed-model-trigger')
+    && !document.querySelector('.feed-model-controls:popover-open')
+    && document.querySelector(${JSON.stringify(input)}).value === '归纳新功能，按发布时间排列。'`), true);
+
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await press(f, ['Enter', 13]);
+  await f.click('[aria-label="选择模型"]');
+  const reduced = await look();
+  assert.equal(reduced.current, '长文分析模型');
+  assert.equal(reduced.currentFill, reduced.accentBg);
+  assert.equal(reduced.transition, '0s');
+  assert.equal(await f.evaluate('getComputedStyle(document.querySelector(".feed-model-controls")).animationName'), 'none');
 });
 
 test('Codex design exposes native effort stops, reset and a model menu',async t=>{
