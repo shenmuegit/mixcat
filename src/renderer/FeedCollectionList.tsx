@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionSummary } from '../shared/feed';
 import { feedTime, feedRunLabel, scheduleLabel } from './FeedCollection';
 import { useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
@@ -57,9 +57,25 @@ export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, 
   onDeleted?(id: string): void; beforeCollections?: ReactNode; rememberedPageCount?: RefObject<number>;
 }) {
   const [refresh, setRefresh] = useState(0), [menu, setMenu] = useState<{ item: FeedCollectionSummary; x: number; y: number } | null>(null), [deleting, setDeleting] = useState<FeedCollectionSummary | null>(null), [editing, setEditing] = useState<FeedCollectionSummary | null>(null);
+  const [pressedPage, setPressedPage] = useState<{
+    pointerId: number; items: FeedCollectionSummary[]; cursor: string | null; beforeCollections?: ReactNode;
+  } | null>(null);
   const list = useRef<HTMLElement>(null), menuRef = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement | null>(null);
   const page = useFeedPage<FeedCollectionSummary>({ type: 'list_feed_collections' }, 'collectionPage', execute, `${revision}:${refresh}`, onError, undefined, rememberedPageCount);
-  useEffect(() => { if (!active || disabled) { setMenu(null); setDeleting(null); setEditing(null); } }, [active, disabled]);
+  const { items, cursor } = pressedPage ?? page;
+  const contentBeforeRows = pressedPage ? pressedPage.beforeCollections : beforeCollections;
+  useEffect(() => {
+    if (!active || disabled) {
+      setMenu(null);
+      setDeleting(null);
+      setEditing(null);
+      setPressedPage(null);
+      return;
+    }
+    const clearPress = () => setPressedPage(null);
+    window.addEventListener('blur', clearPress);
+    return () => window.removeEventListener('blur', clearPress);
+  }, [active, disabled]);
   useEffect(() => {
     if (!menu) return;
     menuRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
@@ -84,17 +100,33 @@ export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, 
     setMenu({ item, x: 'clientX' in event ? event.clientX : rect.left + 12, y: 'clientY' in event ? event.clientY : rect.bottom });
   }
   function closeDialog() { setDeleting(null); setEditing(null); requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true })); }
-  return <section ref={list} className={`feed-collection-list${compact ? ' sidebar-feed-list' : ''}`} aria-label={compact ? '信息流列表' : '采集任务'} tabIndex={-1}>
+  function preservePressedPage(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (active && !disabled && event.isPrimary && event.pointerType === 'mouse' && event.button === 0) {
+      setPressedPage({ pointerId: event.pointerId, items, cursor, beforeCollections: contentBeforeRows });
+    }
+  }
+  function releasePressedPage(event: ReactPointerEvent<HTMLElement>) {
+    if (event.pointerId !== pressedPage?.pointerId) return;
+    // The click follows pointerup. Apply the latest page on the next frame.
+    requestAnimationFrame(() => setPressedPage(current => current === pressedPage ? null : current));
+  }
+  return <section ref={list} className={`feed-collection-list${compact ? ' sidebar-feed-list' : ''}`} aria-label={compact ? '信息流列表' : '采集任务'} tabIndex={-1}
+    onPointerUp={releasePressedPage} onPointerCancel={releasePressedPage} onPointerLeave={releasePressedPage}>
     {compact && <header><h2>信息流</h2><button type="button" className="icon-button" aria-label="新建信息流" title="新建信息流" disabled={disabled} onClick={event => onNew(event.currentTarget)}><Icon name="plus" size={16} /></button></header>}
-    {beforeCollections}
-    {page.items.length ? <div className={compact ? 'workspace-list' : 'project-grid'}>{page.items.map(item => <button className={compact ? `sidebar-feed-item${selectedId === item.id ? ' active' : ''}` : 'project-card feed-card'} type="button" key={item.id} aria-label={item.name} aria-current={compact && selectedId === item.id ? 'page' : undefined} aria-haspopup="menu" onClick={event => onOpen(item.id, event.currentTarget)} onContextMenu={event => openMenu(event, item)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openMenu(event, item); }}>
+    {contentBeforeRows}
+    {items.length ? <div className={compact ? 'workspace-list' : 'project-grid'}>{items.map(item => <button className={compact ? `sidebar-feed-item${selectedId === item.id ? ' active' : ''}` : 'project-card feed-card'}
+      type="button" key={item.id} aria-label={item.name} aria-current={compact && selectedId === item.id ? 'page' : undefined} aria-haspopup="menu"
+      onPointerDown={preservePressedPage}
+      onClick={event => onOpen(item.id, event.currentTarget)}
+      onContextMenu={event => openMenu(event, item)}
+      onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openMenu(event, item); }}>
       {compact ? <><Icon name="nodes" size={14} /><span className="sidebar-item-copy"><span>{item.name}</span><small>{item.requestCount || item.attentionCount ? '需要你处理' : item.queueHeld ? '队列待继续' : item.activeRun ? feedRunLabel(item.activeRun) : scheduleLabel(item.schedule)}</small></span></> : <>
       <div className="project-card-top"><span className="project-icon"><Icon name="nodes" size={22} /></span><span className="feed-card-status">{item.requestCount || item.attentionCount ? '需要你处理' : item.queueHeld ? '队列待继续' : item.activeRun ? feedRunLabel(item.activeRun) : scheduleLabel(item.schedule)}</span></div>
       <h2>{item.name}</h2><p className="feed-card-objective">{item.instruction || '待沟通目标'}</p>
       {item.latestResult ? <div className="feed-card-result"><h3>{item.latestResult.title}</h3><p>{item.latestResult.excerpt}</p><time dateTime={item.latestResult.collectedAt}>{feedTime(item.latestResult.collectedAt)}</time></div> : <p className="muted">尚无执行结果</p>}
       </>}
     </button>)}</div> : compact ? <p className="sidebar-empty">暂无信息流</p> : <section className="empty-workspace"><Icon name="nodes" size={32} /><h2>从一个采集开始</h2><p>和 Codex 沟通目标，定时收集你关注的信息。</p><button className="button secondary" disabled={disabled} onClick={event => onNew(event.currentTarget)}><Icon name="plus" size={16} />新建采集</button></section>}
-    {page.cursor && <button className="button secondary" disabled={page.loading} onClick={() => void page.more()}>加载更多采集</button>}
+    {cursor && <button className="button secondary" disabled={page.loading} onClick={() => void page.more()}>加载更多采集</button>}
     {menu && <div ref={menuRef} className="canvas-context-menu project-context-menu" role="menu" aria-label="信息流操作" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 190)), top: Math.max(32, Math.min(menu.y, window.innerHeight - 110)) }}><button type="button" role="menuitem" onClick={() => { setEditing(menu.item); setMenu(null); }}>编辑信息流</button><button type="button" role="menuitem" className="danger-button" onClick={() => { setDeleting(menu.item); setMenu(null); }}>删除信息流</button></div>}
     {editing && <FeedEditCollection key={editing.id} item={editing} memory={memory} execute={execute} disabled={disabled} onClose={closeDialog} onDone={() => { closeDialog(); setRefresh(n => n + 1); }} />}
     {deleting && <FeedDeleteCollection key={deleting.id} item={page.items.find(item => item.id === deleting.id) ?? deleting} memory={memory} execute={execute} disabled={disabled} onClose={closeDialog} onRefresh={() => setRefresh(n => n + 1)} onDone={() => { onDeleted?.(deleting.id); setDeleting(null); setRefresh(n => n + 1); requestAnimationFrame(() => list.current?.focus({ preventScroll: true })); }} />}
