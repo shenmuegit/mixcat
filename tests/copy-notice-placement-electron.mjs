@@ -60,7 +60,10 @@ for (const template of ['workflow', 'comfyui']) {
       for (let i = 0; i < 5; i++) await key('ArrowRight', 'ArrowRight', 39);
       await poll(() => evaluate(`${query('#node-details-drawer')}.getBoundingClientRect().width === 320`));
     }
-    await evaluate(`Object.defineProperty(navigator.clipboard, 'writeText', { value: async text => { window.copiedText = text; } })`);
+    await evaluate(`Object.defineProperty(navigator.clipboard, 'writeText', { value: async text => {
+      if (window.rejectClipboardWrite) throw Error('Clipboard unavailable');
+      window.copiedText = text;
+    } })`);
     await fill('#task-instruction', draft);
     await evaluate(`${query(messages)}.focus({ preventScroll: true })`);
     await key('Home', 'Home', 36);
@@ -152,9 +155,11 @@ for (const template of ['workflow', 'comfyui']) {
       const copyThree = () => evaluate(`for (const id of ['source', 'message-1', 'message-2']) {
         document.querySelector('[data-entry-id="' + id + '"] button[aria-label="复制消息"]').click();
       }`);
+      await evaluate('window.rejectClipboardWrite = true');
       await copyThree();
-      await poll(() => evaluate(`${query(footerStack)}.querySelectorAll('.message-copy-notice').length === 3`));
-      assert(await evaluate(`${query(footerStack)}.scrollWidth > ${query(footerStack)}.clientWidth`));
+      await poll(() => evaluate(`${query(footerStack)}.querySelectorAll('.message-copy-notice[data-failed]').length === 3`));
+      assert(await evaluate(`${query(footerStack)}.scrollWidth > ${query(footerStack)}.clientWidth`),
+        'three longer failure receipts overflow the narrow footer');
       await evaluate(`${query(`${footerStack} ${closeNotice}`)}.focus()`);
       await key('Tab', 'Tab', 9);
       assert(await evaluate(`(() => {
@@ -163,14 +168,16 @@ for (const template of ['workflow', 'comfyui']) {
           button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       })()`), 'Tab reaches an older receipt inside the footer stack');
       assert.deepEqual(await geometry(), before, 'three receipts keep the native frame stable');
+      await evaluate(`${query(footerStack)}.scrollLeft = 0`);
       const footerPoint = await evaluate(`(() => {
         const clip = ${query(footerStack)}.getBoundingClientRect();
         return { x: clip.x + clip.width / 2, y: clip.y + clip.height / 2 };
       })()`);
       await rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...footerPoint, deltaX: -500, deltaY: 0 });
       await poll(() => evaluate(`${query(footerStack)}.scrollLeft < 0`));
+      await evaluate('window.rejectClipboardWrite = false');
       await click(lastCopy);
-      await poll(() => evaluate(`!!${query(lastNoticeClose)}`));
+      await poll(() => evaluate(`!!${query(lastNoticeClose)}?.closest('.message-copy-notice:not([data-failed])')`));
       assert(await evaluate(`(() => {
         const close = ${query(lastNoticeClose)}, clip = ${query(footerStack)}.getBoundingClientRect();
         const rect = close.getBoundingClientRect();
