@@ -4,7 +4,7 @@ import { itemNumber, parseItemReference, type ItemReference, type ItemSummary } 
 
 export const itemKinds = { todo: 'Issue', issue: 'Issue', document: '文档' };
 export const itemStatuses: Record<string, string> = { todo: '待处理', doing: '进行中', blocked: '阻塞', done: '已完成', open: '待处理', closed: '已关闭', canceled: '已取消', active: '文档' };
-export type OpenProjectReference = (reference: ItemReference, commentId?: string) => void | Promise<string | undefined>;
+export type OpenProjectReference = (reference: ItemReference, options?: { commentId?: string; trigger?: HTMLElement }) => void | Promise<string | undefined>;
 export const ReferenceNavigation = createContext<{ projectId: string; items: ItemSummary[]; open: OpenProjectReference } | null>(null);
 const decoded = (text: string) => text.replace(/&(amp|lt|gt|quot|#39);/g, (_, entity: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[entity]!));
 
@@ -50,7 +50,7 @@ export function ProjectMarkdown({ text, historical = false, headingPrefix, token
               ? <button key={key} type="button" className="item-reference" title={title} onClick={async event => {
                 const name = event.currentTarget.textContent?.trim() || reference.id;
                 setError('');
-                const reason = await navigation.open(reference);
+                const reason = await navigation.open(reference, { trigger: event.currentTarget });
                 if (reason) setError(`无法打开「${name}」。${reason}`);
               }}>{label}{target?.deletedAt ? '（已删除）' : target?.archived ? '（归档）' : ''}</button>
               : <span key={key} className="unresolved-reference" title="该引用属于其他项目或当前环境无法打开">{children}</span>;

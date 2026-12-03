@@ -48,7 +48,7 @@ export interface ItemDetail {
   nextCursor?: string | null;
   focusedComment?: ItemComment;
   item: ProjectItem; hash: string | null; error: string | null; fileModifiedAt?: string; references: ItemReference[];
-  backlinks: ItemBacklink[]; events: ItemEvent[]; taskIds: string[]; referenceErrors?: string[];
+  backlinks: ItemBacklink[]; events: ItemEvent[]; taskIds: string[]; referenceErrors?: string[]; referenceLabels?: Record<string, string>;
 }
 export interface ItemMutation {
   request_id: string; operation: 'create' | 'edit' | 'move' | 'archive' | 'restore' | 'reopen' | 'comment' | 'register' | 'relink' | 'delete';
