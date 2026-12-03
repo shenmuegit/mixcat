@@ -18,9 +18,9 @@ import { PathBreadcrumb } from './PathBreadcrumb';
 import { ReadingFailure, ReadingPlaceholder, ReadingStatus } from './ReadingFeedback';
 import { ImportantNotice } from './ImportantNotices';
 import { documentDeleteCleanupMessage, issueTypeOf, itemLink, itemNumber, parseItemReference, referencesIn, todoProgress, type ItemDetail, type ItemMutation, type ItemReference, type ItemSummary, type ProjectItem, type WorkContext } from '../shared/project-items';
-import type { AppCommand, NativeInput, ProjectSnapshot } from '../shared/types';
+import type { AppCommand, CommandReceipt, NativeInput, ProjectSnapshot } from '../shared/types';
 
-import type { Execute } from './execute-command';
+import { commandMessage, type Execute } from './execute-command';
 export interface WorkbenchRequest { id: string; nodeId: string; taskId?: string; messageId?: string; text?: string; context?: WorkContext; attachments?: NativeInput[]; }
 interface Draft { item: ProjectItem; hash: string | null; dirty: boolean; reason: string; path: string; }
 interface DocumentSaveFailure { message: string; time: string; locationError?: string; }
@@ -148,6 +148,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
 }) {
   const projectId = snapshot.project.id, [drafts, setDrafts] = useState<Record<string, Draft>>({}), [comments, setComments] = useState<Record<string, string>>({});
   const [detail, setDetail] = useState<ItemDetail | null>(null), [error, setError] = useState(''), [pending, setPending] = useState(false);
+  const [documentCreationFeedback, setDocumentCreationFeedback] = useState('');
   const [documentReadFailure, setDocumentReadFailure] = useState<{ id: string; message: string }>();
   const [documentSaveFailures, setDocumentSaveFailures] = useState<Record<string, DocumentSaveFailure>>({});
   const [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState(new Set<string>());
@@ -373,16 +374,17 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
   async function mutate(input: Omit<ItemMutation, 'request_id'>, key = selectedId ?? input.id ?? 'action') {
     if (pendingRef.current) return null;
     const documentSave = savingDocument.current;
+    const documentCreation = input.operation === 'create' && input.kind === 'document';
+    const handleDocumentFailure = documentSave || documentCreation;
     const documentMutation = documentSave || input.kind === 'document' || draftsRef.current[key]?.item.kind === 'document';
     if (drafts[key]?.reason.trim() && input.reason === undefined) input = { ...input, reason: drafts[key].reason };
     const fingerprint = JSON.stringify(input), previous = saveRequests.current.get(key), request = previous?.fingerprint === fingerprint ? previous : { fingerprint, id: crypto.randomUUID(), input };
     const actionId = documentMutation ? crypto.randomUUID() : request.id;
     input = request.input;
-    const failure = input.operation === 'create' && input.kind === 'document' ? '文档创建未完成，请重试。'
-      : input.operation === 'delete' ? '文档删除未完成，请核对最新版本后重试。'
+    const failure = input.operation === 'delete' ? '文档删除未完成，请核对最新版本后重试。'
       : '保存未完成，输入仍在当前窗口。请核对最新内容或重试。';
     const setFailure = input.operation === 'delete' ? setDeleteError : setError;
-    if (!documentSave) { setFailure(''); setError(''); }
+    if (!handleDocumentFailure) { setFailure(''); setError(''); }
     saveRequests.current.set(key, request); requestEpoch.current++; pendingRef.current = true; pendingIssue.current = !documentMutation; setPending(true);
     const inspect = async () => {
       const receipt = await window.mixcat?.inspect?.(actionId).catch(() => null);
@@ -390,14 +392,20 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       if (!documentMutation && (receipt?.status === 'failed' || receipt?.status === 'cancelled')) saveRequests.current.delete(key);
       return receipt;
     };
-    const reportFailure = async (message?: string) => {
+    const reportFailure = async (message?: string, receiptStatus?: CommandReceipt['status']) => {
       const detail = typeof message === 'string' ? message.trim() : '';
+      const reason = commandMessage(detail);
       const time = documentSave ? new Date().toISOString() : undefined;
       if (input.operation === 'delete' && detail.includes(documentDeleteCleanupMessage)) { setDeleteError(documentDeleteCleanupMessage); return; }
       if ((documentSave || input.operation === 'delete') && selectionRef.current === key) await loadDetail(key);
       if (time) {
-        const reason = detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
         setDocumentSaveFailures(current => ({ ...current, [key]: { ...current[key], message: reason || failure, time } }));
+        return;
+      }
+      if (documentCreation) {
+        const failed = receiptStatus === 'failed' || receiptStatus === 'cancelled';
+        const guidance = failed ? '文档创建失败。请重新点击「新建文档」重试。' : '文档创建结果尚未确认。请重新点击「新建文档」核对并重试。';
+        setDocumentCreationFeedback(failed && reason ? `${guidance} ${reason}` : guidance);
         return;
       }
       setFailure(input.operation === 'delete' && detail ? `文档删除未完成。${detail}` : failure);
@@ -405,17 +413,18 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
     try {
       let transportError: string | undefined;
       let result = await execute({ type: 'update_project_item', projectId, input: { ...input, request_id: request.id } }, actionId,
-        documentSave ? { handleFailure: 'caller' } : undefined).catch(error => {
-        if (!documentSave) throw error;
+        handleDocumentFailure ? { handleFailure: 'caller' } : undefined).catch(error => {
+        if (!handleDocumentFailure) throw error;
         transportError = error instanceof Error ? error.message : String(error);
         return null;
       });
       if (!result?.projectItem) {
         const receipt = await inspect();
         result = receipt?.status === 'succeeded' ? receipt.result ?? null : null;
-        if (!result?.projectItem) { await reportFailure(receipt?.error ?? transportError); return null; }
+        if (!result?.projectItem) { await reportFailure(receipt?.error ?? transportError, receipt?.status); return null; }
       }
       const saved = result.projectItem;
+      if (documentCreation) setDocumentCreationFeedback('');
       if (documentSave || input.operation === 'delete' && saved.item.kind === 'document') clearDocumentSaveFailure(key);
       if (input.operation === 'delete') {
         saveRequests.current.delete(key);
@@ -440,7 +449,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
       });
       if (selectionRef.current === key) { if (saved.item.id !== key || !savingDocument.current) onSelect(saved.item.id); setDetail(saved); }
       await reload(); return saved;
-    } catch (error) { const receipt = await inspect(); await reportFailure(receipt?.error ?? String(error)); return null; } finally { pendingRef.current = false; pendingIssue.current = false; setPending(false); }
+    } catch (error) { const receipt = await inspect(); await reportFailure(receipt?.error ?? String(error), receipt?.status); return null; } finally { pendingRef.current = false; pendingIssue.current = false; setPending(false); }
   }
   async function persistDocument(id: string): Promise<ItemDetail | null> {
     const value = draftsRef.current[id], document = value?.item;
@@ -646,6 +655,7 @@ export function ProjectManagement({ ref, navigation = 0, snapshot, kind, items, 
           </IssueSelect>
         </div>}
         {actions}
+        {kind === 'document' && documentCreationFeedback && <p className="inline-error management-list-error" role="alert">{documentCreationFeedback}</p>}
         {kind === 'issue' && filtering && <div className="issue-filter-chips" aria-label="已应用筛选" role="group">
           {searching && <RemovableTag removeLabel="清除关键词筛选" title={searchText} onRemove={clearIssueSearch}><span>关键词</span><strong>{searchText}</strong></RemovableTag>}
           {statusFilter && <RemovableTag removeLabel="清除状态筛选" onRemove={() => { setStatusFilter(''); statusFilterRef.current?.focus(); }}><span>状态</span><strong>{itemStatuses[statusFilter]}</strong></RemovableTag>}
