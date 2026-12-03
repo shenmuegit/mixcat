@@ -31,7 +31,7 @@ export function ImportantNotice({ kind, title, time, detail, locationError, onLo
   return <Row className={`important-notice${kind === 'document' ? ' document-save-notice' : ''}`} data-kind={kind}>
     <span className="important-notice-icon"><Icon name={type.icon} size={17} /></span>
     <div className="important-notice-content">
-      <div className="important-notice-label" id={labelId}><span>{type.label}</span><strong>{title}</strong></div>
+      <div className="important-notice-label" id={labelId}><span>{type.label}</span><strong title={kind === 'document' ? title : undefined}>{title}</strong></div>
       {detail && <p id={detailId} role="alert">{detail}</p>}
       {locationError && <p id={locationErrorId} role="status">{locationError}</p>}
     </div>
