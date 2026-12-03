@@ -292,6 +292,8 @@
 .link-action:hover:not(:disabled) { color: var(--theme-text); }
 .link-action:hover:not(:disabled) > span { text-decoration: underline; text-underline-offset: 3px; }
 .link-action:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.reference-failure { color: var(--theme-danger); font-size: 12px; line-height: 18px; margin-inline-start: 6px; overflow-wrap: anywhere; }
+.reference-failure-row { display: block; margin: 0 4px 4px; }
 .document-sidebar nav, .document-sidebar .item-links { gap: 2px; }
 .document-sidebar .link-action { width: 100%; justify-content: space-between; }
 .document-sidebar .link-action:hover { background: var(--theme-accent-bg); }

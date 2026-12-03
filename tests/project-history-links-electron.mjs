@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { editorText } from './human-review-electron-fixture.mjs';
 import test from 'node:test';
 import { itemLink, itemNumber } from '../src/shared/project-items.ts';
@@ -524,6 +526,59 @@ test('project history and document references preserve the original targets', as
   await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && document.querySelector('.document-reading')?.innerText.includes('第二份说明')`));
   assert.deepEqual(await evaluate("(() => { const arrow=document.querySelector('.item-path > svg');return [arrow.getAttribute('width'),arrow.getAttribute('stroke-width'),getComputedStyle(arrow).transitionDuration]; })()"), ['12', '1.5', '0s']);
   await click('.document-file', '校对笔记');
-  await click('.document-sidebar .item-links .link-action', '查看引用记录');
-  await poll(() => evaluate(`/找不到|读取文档失败/.test(document.querySelector('.management-detail [role=alert]')?.textContent ?? '') && !document.querySelector('.document-reading')`));
+  const missingLinks = ['.document-reading .item-reference', reference];
+  const linkLabel = '缺失资料';
+  const focusLink = (selector, label = linkLabel) => poll(() => evaluate(`(() => {
+    const link = [...document.querySelectorAll(${JSON.stringify(selector)})].find(item => item.textContent.includes(${JSON.stringify(label)}));
+    if (!link) return false;
+    link.focus({ preventScroll: true });
+    return document.activeElement === link;
+  })()`));
+  const focusedFeedback = () => poll(() => evaluate("document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent"));
+  const readingPosition = () => evaluate(`({y: document.activeElement.getBoundingClientRect().top,
+    scroll: document.querySelector('.management-detail').scrollTop})`);
+  for (const selector of missingLinks) {
+    await focusLink(selector);
+    const before = await readingPosition();
+    await key('Enter', 13);
+    assert.match(await focusedFeedback(), /缺失资料/);
+    assert(await evaluate(`document.activeElement.matches(${JSON.stringify(selector)}) && document.activeElement.textContent.includes(${JSON.stringify(linkLabel)})`));
+    assert.deepEqual(await readingPosition(), before);
+    assert.equal(await evaluate("document.querySelector('.document-reading h1')?.textContent"), '校对笔记');
+    assert.equal(await evaluate("document.querySelector('.document-file.is-selected')?.dataset.documentPath"), 'docs/校对笔记.md');
+  }
+  await screenshot('037-document-reference-keeps-source.png');
+
+  const composerIsBusy = () => evaluate("document.querySelector('.session-send')?.disabled");
+  await poll(async () => await composerIsBusy() === false);
+  const pending = app.hold(command => command.type === 'get_project_item' && command.itemId === targetDocument.id);
+  await focusLink(missingLinks[0], itemNumber(targetDocument));
+  await key('Enter', 13);
+  assert.equal((await pending.arrived).projectItem.item.id, targetDocument.id);
+  const firstDocument = '.document-file[data-document-path="docs/first/校对说明.md"]';
+  await click(firstDocument);
+  await poll(() => evaluate(`document.querySelector('.document-reading')?.textContent.includes('第一份说明')`));
+  assert.equal(await composerIsBusy(), true);
+  pending.release();
+  await poll(async () => await composerIsBusy() === false);
+  assert(await evaluate(`!!document.querySelector(${JSON.stringify(firstDocument + '.is-selected')}) && !document.querySelector('.project-management .reference-failure')`));
+
+  await click('.document-file', '校对笔记');
+  const tabbedRead = app.hold(command => command.type === 'get_project_item' && command.itemId === targetDocument.id);
+  await focusLink(missingLinks[0], itemNumber(targetDocument));
+  await key('Enter', 13);
+  assert.equal((await tabbedRead.arrived).projectItem.item.id, targetDocument.id);
+  await key('Tab', 9);
+  assert(await evaluate(`!document.activeElement.textContent.includes(${JSON.stringify(itemNumber(targetDocument) + ' 校对说明')})`));
+  tabbedRead.release();
+  await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(selectedDocument)}) && document.querySelector('.document-reading')?.textContent.includes('第二份说明')`));
+
+  const path = join(project.root, targetDocument.path);
+  renameSync(path, `${path}.moved`);
+  await click('.document-file', '校对笔记');
+  await focusLink(missingLinks[0], itemNumber(targetDocument));
+  await key('Enter', 13);
+  assert.match(await focusedFeedback(), /文档|文件/);
+  assert.match(await focusedFeedback(), /校对说明/);
+  assert.equal(await evaluate("document.querySelector('.document-file.is-selected')?.dataset.documentPath"), 'docs/校对笔记.md');
 });

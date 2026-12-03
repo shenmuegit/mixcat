@@ -849,7 +849,7 @@ try {
   assert.equal(existsSync(join(fixture, '.mixcat/document-trash')), false);
   await poll(() => evaluate("!document.querySelector('.document-workspace .management-heading h1, .document-workspace .document-file[data-document-path=\"docs/native/moved.md\"]')"));
   await choose('Issue');
-  await click('.management-detail .item-links button', '查看引用记录');
+  await click('.management-detail .item-links button', `D-${discoveredItem.number}`);
   await poll(() => evaluate("document.querySelector('.item-detail-heading')?.textContent.includes('已永久删除')"));
   assert.equal(await evaluate("!!document.querySelector('.document-reading,.document-editing,.document-lifecycle')"), false);
   assert.equal(await evaluate("document.querySelector('.management-detail').textContent.includes('docs/native/moved.md')"), true);

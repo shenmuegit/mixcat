@@ -300,16 +300,18 @@ test('moving a legacy todo after an Issue uses displayed sibling order when posi
 test('item detail pages retain recent discussion and reject cursors after concurrent updates', async t => {
   const f = await fixture(t), api = items(f);
   let issue = await api.change({ operation: 'create', kind: 'issue', title: '分页讨论' });
-  for (const body of ['第一条', '第二条', '第三条']) issue = await api.change({ operation: 'comment', id: issue.id, expected_revision: issue.revision, body });
+  const oldestBody = `第一条\n\n[旧版材料](mixcat://${f.projectId}/document/old-material)`;
+  for (const body of [oldestBody, '第二条', '第三条']) issue = await api.change({ operation: 'comment', id: issue.id, expected_revision: issue.revision, body });
   const first = (await f.engine.command({ type: 'get_project_item', projectId: f.projectId, itemId: issue.id, limit: 1 } as any)).projectItem as any;
   assert.deepEqual(first.item.comments.map((comment: any) => comment.body), ['第三条']);
+  assert.equal(first.referenceLabels['document:old-material'], '旧版材料');
   assert(first.nextCursor);
   const second = (await f.engine.command({ type: 'get_project_item', projectId: f.projectId, itemId: issue.id, limit: 1, cursor: first.nextCursor } as any)).projectItem!;
   assert.deepEqual(second.item.comments.map(comment => comment.body), ['第二条']);
   const oldest = issue.comments[0];
   const focused = (await f.engine.command({ type: 'get_project_item', projectId: f.projectId, itemId: issue.id, limit: 1, commentId: oldest.id } as any)).projectItem as any;
   assert.equal(focused.focusedComment.id, oldest.id);
-  assert.equal(focused.focusedComment.body, '第一条');
+  assert.equal(focused.focusedComment.body, oldestBody);
   assert.equal(focused.item.comments.length, 1);
   assert(!('comments' in focused.events[0].after), 'event snapshots must not bypass comment pagination');
   await api.change({ operation: 'comment', id: issue.id, expected_revision: issue.revision, body: '并发新增' });

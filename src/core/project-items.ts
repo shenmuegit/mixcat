@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
 import { basename, posix } from 'node:path';
 import type { ProjectState } from './model.js';
-import { documentFileTitle, emptyManagement, itemNumber, referencesIn, type ItemActor, type ItemBacklink, type ItemDetail, type ItemMutation, type ItemPage, type ItemQuery, type ManagementState, type ProjectItem, type StoredItemReceipt } from '../shared/project-items.js';
+import { documentFileTitle, emptyManagement, itemNumber, referenceLinksIn, referencesIn, type ItemActor, type ItemBacklink, type ItemDetail, type ItemMutation, type ItemPage, type ItemQuery, type ManagementState, type ProjectItem, type StoredItemReceipt } from '../shared/project-items.js';
 import { availableDocumentPath, documentHash, documentPath, hasPendingDocumentChange, readDocument, readLegacyDiscoveryExclusions, sameCaseInsensitiveEntry, suppressLegacyDiscovery, untitledDocument, type DocumentChange } from './project-documents.js';
 import { itemMaterialContent, parseWorkContext, type ItemMaterial, type StoredWorkContext } from '../shared/project-items.js';
 import { scanProjectDocuments } from './document-discovery.js';
@@ -156,11 +156,13 @@ export function readProjectItem(state: ProjectState, id: string, options: { curs
   for (const message of state.messages) if (contains(message.workContext) || referencesIn(typeof message.request.content === 'string' ? message.request.content : JSON.stringify(message.request.content), state.project.id).some(reference => reference.id === id && reference.kind === item.kind)) {
     backlinks.push({ itemId: '', kind: item.kind, title: `${message.fromName} → ${message.toName}`, messageId: message.message_id, taskId: message.sourceTaskId });
   }
-  const references = referencesIn([view.item.body, view.item.acceptance, ...comments.map(comment => comment.body)].join('\n\n'), state.project.id);
+  const links = [...referenceLinksIn([view.item.body, view.item.acceptance, ...comments.map(comment => comment.body)].join('\n\n'), state.project.id)];
   const events = (state.management?.events ?? []).filter(event => event.itemId === id), taskIds = state.tasks.filter(task => contains(task.workContext)).map(task => task.id);
-  const total = Math.max(comments.length, references.length, backlinks.length, events.length, taskIds.length, referenceErrors.length);
+  const total = Math.max(comments.length, links.length, backlinks.length, events.length, taskIds.length, referenceErrors.length);
   const page = <T>(values: T[]) => values.slice(Math.max(0, values.length - offset - limit), Math.max(0, values.length - offset));
-  return { ...view, focusedComment: structuredClone(focusedComment), item: { ...view.item, comments: page(comments) }, references: page(references), backlinks: page(backlinks), referenceErrors: page(referenceErrors),
+  const pageLinks = page(links);
+  return { ...view, focusedComment: structuredClone(focusedComment), item: { ...view.item, comments: page(comments) }, references: pageLinks.map(([, link]) => link.reference),
+    referenceLabels: Object.fromEntries(pageLinks.map(([key, link]) => [key, link.label])), backlinks: page(backlinks), referenceErrors: page(referenceErrors),
     events: page(events).map(event => ({ ...event, before: event.before && eventItem(event.before), after: eventItem(event.after) })), taskIds: page(taskIds),
     nextCursor: offset + limit < total ? `${stamp}:${offset + limit}` : null };
 }

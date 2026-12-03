@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, NativeInput, NodeView, PendingNativeRequest, ProjectSnapshot, TaskView } from '../shared/types';
 import { Dialog } from './Dialog';
@@ -22,6 +22,7 @@ import { attachmentPreviewMime } from '../shared/attachment-preview';
 import { ImageAttachmentPreview, type ImagePreviewItem } from './ImageAttachmentPreview';
 import { useArrivingRecords } from './ConversationProcess';
 import { SessionMessageQueue } from './SessionMessageQueue';
+import { ReferenceNavigation } from './ProjectMarkdown';
 import type { WorkbenchRequest } from './ProjectManagement';
 import { commandMessage, type Execute } from './execute-command';
 const sessionTabs = [['conversation', '会话'], ['config', '配置'], ['panels', '工作面板']] as const;
@@ -202,6 +203,7 @@ function focusChoice(event: KeyboardEvent<HTMLButtonElement>, index: number, cou
 export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, copyNoticeTarget, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
   const { project } = snapshot, mode = project.mode, selected = snapshot.nodes.find(node => node.id === nodeId);
   const detailsOpen = visible, closeDetails = onClose;
+  const referenceNavigation = useContext(ReferenceNavigation);
   const setSelectedId = (id: string) => onSelect?.(id), setDetailsOpen = (value: boolean) => { if (value) onOpen?.(); };
   const [latestConversation, setLatestConversation] = useState<{ nodeId: string } | null>(null);
   const [tab, setTab] = useState<(typeof sessionTabs)[number][0]>('conversation');
@@ -533,6 +535,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     finally { if (request === catalogRequest.current) setLoadingCatalog(false); }
   }
   function closeProjectHistory(restoreFocus = false) {
+    referenceNavigation?.cancelPending?.();
     historyRequest.current++;
     const trigger = historyReturnFocus.current;
     historyReturnFocus.current = null;
@@ -569,6 +572,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     void readProjectHistory(historyNodes.filter(node => node.threadId && !node.threadId.startsWith('demo-')).map(node => node.id));
   }
   function locateMessage(messageId: string) {
+    referenceNavigation?.cancelPending?.();
     const sourceNodeId = snapshot.messages?.find(message => message.message_id === messageId)?.fromNodeId
       ?? entries.find(entry => entry.messageId === messageId && entry.direction === 'event')?.nodeId;
     const inNode = snapshot.nodes.some(node => node.id === sourceNodeId) && entries.some(entry => entry.messageId === messageId && entry.nodeId === sourceNodeId);

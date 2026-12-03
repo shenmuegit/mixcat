@@ -327,7 +327,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
           {(originalMessageId && onLocateMessage || relatedWork || canReturn) && <div className="timeline-actions">
             {originalMessageId && onLocateMessage && <LinkAction icon="back" data-reply-to={originalMessageId} onClick={() => onLocateMessage(originalMessageId)}>定位原消息</LinkAction>}
             {earlierReplyId && onLocateMessage && <LinkAction icon="back" data-reply-to={earlierReplyId} onClick={() => onLocateMessage(earlierReplyId)}>查看被回复消息</LinkAction>}
-            {relatedWork && navigation && <LinkAction title={`${itemNumber(relatedWork)} ${relatedWork.title}`} onClick={() => navigation.open({ projectId: navigation.projectId, kind: relatedWork.kind, id: relatedWork.id })}>打开工作项</LinkAction>}
+            {relatedWork && navigation && <LinkAction title={`${itemNumber(relatedWork)} ${relatedWork.title}`} onClick={event => navigation.open({ projectId: navigation.projectId, kind: relatedWork.kind, id: relatedWork.id }, { trigger: event.currentTarget })}>打开工作项</LinkAction>}
             {canReturn && <LinkAction title={`回到 ${node.name} 的会话`} onClick={() => onReturnToNode?.(node.id)}>回到节点会话</LinkAction>}
           </div>}
           {originalMessageId && !onLocateMessage && <p className="timeline-facts">回复消息 {originalMessageId}</p>}
