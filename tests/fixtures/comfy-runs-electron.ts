@@ -1,12 +1,13 @@
 import { app, BrowserWindow, safeStorage } from 'electron';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { join } from 'node:path';
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { ComfyHost } from '../../src/desktop/comfy-host.js';
 import { ProviderSettingsService } from '../../src/desktop/provider-settings.js';
-import { projectDirectory } from '../../src/core/paths.js';
+import { insideProject, projectDirectory } from '../../src/core/paths.js';
 import type { AppSnapshot } from '../../src/shared/types.js';
 import type { GraphView, RunView } from '../../src/shared/comfy.js';
 
@@ -117,16 +118,53 @@ app.whenReady().then(async () => {
   for (let n = 0; n < 70; n++) { recovered = await entry.runs.reconcile(stoppedRun.id); if (recovered!.recoveredAssets?.length) break; await new Promise(done => setTimeout(done, 100)); }
   assert.equal(recovered!.recoveredAssets?.length, 1); assert.equal(recovered!.assets.length, 0); assert.notEqual(recovered!.status, 'succeeded'); assert.equal(videoCreates, 2);
   const evidence = { passed: true, run, history, textResult, imageResult, rawImage, fixtureResult, videoResult, videoHistory, stopped, successorResult, recovered, textCreates, imageCreates, videoCreates, videoQueries };
-  for (const secret of [fakeKey, entry.admissionSecret, entry.broker.token]) {
+  const secrets = [fakeKey, entry.admissionSecret, entry.broker.token];
+  for (const secret of secrets) {
     assert(!JSON.stringify(evidence).includes(secret)); assert(!finalPng.includes(Buffer.from(secret))); assert(!finalVideo.includes(Buffer.from(secret)));
     for (const directory of ['workflows', 'logs']) for (const name of readdirSync(join(root, '.mixcat/comfy', directory))) assert(!readFileSync(join(root, '.mixcat/comfy', directory, name)).includes(Buffer.from(secret)));
     for (const name of ['state.sqlite', 'state.sqlite-wal']) { try { assert(!readFileSync(join(root, '.mixcat/comfy', name)).includes(Buffer.from(secret))); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
   }
-  writeFileSync(join(proof, 'evidence.json'), JSON.stringify(evidence, null, 2));
   await settings.handle({ projectId, op: 'remove', id: profile.id, expectedRevision: profile.revision }, () => {});
   for (let n = 0; n < 100; n++) { if (await guest(`!nativeApp.rootGraph.nodes[0].widgets.find(w=>w.name==='connection').options.values.includes(${JSON.stringify(profile.id + '@' + profile.revision)})`)) break; await new Promise(done => setTimeout(done, 50)); }
   assert.equal(await guest(`nativeApp.rootGraph.nodes[0].widgets.find(w=>w.name==='connection').value`), profile.id + '@' + profile.revision, 'deleted connection must remain visible instead of selecting another');
   assert.equal(await guest(`nativeApp.rootGraph.nodes[0].widgets.find(w=>w.name==='connection').options.values.includes(${JSON.stringify(profile.id + '@' + profile.revision)})`), false);
   await assert.rejects(host.request(projectId, { type: 'queue_graph', requestId: randomUUID(), expected: (await read()).observation }), /未提交/);
-  await host.dispose(); host = undefined; vendor.closeAllConnections(); await new Promise<void>(done => vendor!.close(() => done())); window.destroy(); app.quit();
+
+  const contents = entry.view.webContents;
+  await assert.rejects(host.close(projectId), /工作流.*尚未保存/);
+  assert.equal(contents.isDestroyed(), false, 'the unsaved workflow remains open');
+
+  const workflowPath = `workflows/Provider acceptance ${randomUUID()}.json`;
+  const saved = await guest(`(async () => {
+    const store = nativeApp.extensionManager.workflow;
+    const workflow = store.activeWorkflow;
+    await store.renameWorkflow(workflow, ${JSON.stringify(workflowPath)});
+    workflow.changeTracker.prepareForSave();
+    await store.saveWorkflow(workflow);
+    return { path: workflow.path, temporary: workflow.isTemporary, modified: workflow.isModified };
+  })()`);
+  assert.deepEqual(saved, { path: workflowPath, temporary: false, modified: false });
+  const savedGraph = await read();
+  assert.equal(savedGraph.observation.tabId, workflowPath);
+
+  const workflowFile = insideProject(root, join(root, entry.selection.data, 'user', 'default', workflowPath));
+  const savedBytes = readFileSync(workflowFile);
+  const persisted = JSON.parse(savedBytes.toString('utf8'));
+  const savedNodeTypes = persisted.nodes.map((node: { type: string }) => node.type);
+  assert.deepEqual(savedNodeTypes, ['MixcatAPIText', 'SaveText']);
+  assert.equal(persisted.links.length, 1);
+  assert.deepEqual(persisted.links, savedGraph.workflow.links);
+  for (const secret of secrets) assert(!savedBytes.includes(Buffer.from(secret)));
+
+  await Promise.all([once(contents, 'destroyed', { signal: AbortSignal.timeout(8000) }), host.dispose()]);
+  assert.deepEqual(readFileSync(workflowFile), savedBytes);
+  host = undefined;
+  vendor.closeAllConnections();
+  await new Promise<void>(done => vendor!.close(() => done()));
+  app.once('will-quit', () => writeFileSync(join(proof, 'evidence.json'), JSON.stringify({
+    ...evidence, safeClosed: true,
+    savedWorkflow: { path: workflowPath, bytes: savedBytes.length, nodes: savedNodeTypes },
+  }, null, 2)));
+  window.destroy();
+  app.quit();
 }).catch(async error => { console.error(error); if (host) await host.dispose(true).catch(console.error); vendor?.closeAllConnections(); vendor?.close(); window?.destroy(); app.exit(1); });
