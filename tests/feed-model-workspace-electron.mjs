@@ -60,6 +60,66 @@ test('complete model catalog can be scrolled and selected with keyboard and mous
   await f.poll(()=>f.evaluate('document.querySelector(".feed-model-trigger").textContent.includes("First model")'));
 });
 
+test('resizing the model menu keeps the focused option fully visible', async t => {
+  const f = await modelFixture(t);
+  f.catalog.data.push(...Array.from({ length: 18 }, (_, i) => ({
+    ...models.data[1], model: `extra-model-${i + 1}`, displayName: `可选模型 ${i + 1}`,
+  })));
+  const collectionName = '采集模型验收';
+  await f.engine.command({ type: 'create_feed_collection', name: collectionName, instruction: '',
+    input: { text: '整理发布记录。' }, requestId: crypto.randomUUID() });
+  await f.click('.sidebar-feed-item', collectionName);
+  const input = '[aria-label="继续沟通目标"]';
+  const message = '归纳新功能，按发布时间排列。';
+  await f.fill(input, message);
+  const resize = async (width, height, deviceScaleFactor) => {
+    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor, mobile: false });
+    await f.poll(() => f.evaluate(`innerWidth === ${width} && innerHeight === ${height} && devicePixelRatio === ${deviceScaleFactor}`));
+    await f.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  };
+  const focusedModelIsVisible = () => f.evaluate(`(() => {
+    const menu = document.querySelector('.feed-model-controls:popover-open .feed-model-list');
+    const option = menu?.querySelector('[role=menuitemradio]:focus');
+    if (option?.textContent !== '可选模型 18') return false;
+    const row = option.getBoundingClientRect(), list = menu.getBoundingClientRect();
+    return row.top >= list.top - 1 && row.bottom <= list.bottom + 1 &&
+      option.contains(document.elementFromPoint(row.x + row.width / 2, row.y + row.height / 2));
+  })()`);
+  await resize(1460, 850, 1);
+  await f.click('.feed-model-trigger');
+  await f.click('.feed-model-choice');
+  await press(f, ['End', 35]);
+  assert(await focusedModelIsVisible());
+  for (const size of [[880, 576, 1.25], [850, 400, 1]]) {
+    await resize(...size);
+    await f.screenshot(`focused-model-${size[0]}-${size[1]}.png`);
+    assert(await focusedModelIsVisible(), `The focused row must remain visible after resizing to ${size[0]}×${size[1]}`);
+  }
+  const point = await f.evaluate(`(() => {
+    const menu = document.querySelector('.feed-model-list');
+    const rect = menu.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, scrollTop: menu.scrollTop };
+  })()`);
+  await f.rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', x: point.x, y: point.y, deltaX: 0, deltaY: -400 });
+  await f.poll(() => f.evaluate(`document.querySelector('.feed-model-list').scrollTop < ${point.scrollTop}`));
+  await press(f, ['ArrowUp', 38], ['ArrowDown', 40]);
+  assert(await focusedModelIsVisible());
+  await press(f, ['Escape', 27]);
+  assert(await f.evaluate(`!document.querySelector('.feed-model-controls').matches(':popover-open') && document.activeElement.matches('.feed-model-trigger')`));
+  assert.equal(await f.evaluate(`document.querySelector('${input}').value`), message);
+  await f.fill(input, `${message}补上摘要。`);
+  assert.equal(await f.evaluate(`document.querySelector('${input}').value`), `${message}补上摘要。`);
+  await resize(1460, 850, 1);
+  await f.click('.feed-model-trigger');
+  await f.click('.feed-model-choice');
+  await press(f, ['End', 35]);
+  await resize(850, 400, 1);
+  assert(await focusedModelIsVisible());
+  await f.click('[role="menuitemradio"]', '可选模型 18');
+  await f.poll(() => f.evaluate('document.querySelector(".feed-model-trigger").textContent.includes("可选模型 18")'));
+  console.log(JSON.stringify({ fixture: f.fixture, preservedFocusOnResize: true, resumedEditing: true }));
+});
+
 test('the current model, keyboard focus and pointer hover have separate styles', async t => {
   const f = await modelFixture(t);
   f.catalog.data[0].displayName = '通用模型';

@@ -61,8 +61,27 @@ export function FeedModelPicker({ value, onChange, execute, collectionId, disabl
   const effortFill = index > 0 ? index / (efforts.length - 1) : 0;
   const modelLabel = model?.name ?? value.model ?? (loading ? '正在读取模型…' : '选择模型');
   useLayoutEffect(() => {
-    if (choosingModel) (menu.current?.querySelector<HTMLButtonElement>('[aria-checked=true]') ?? menu.current?.querySelector('button'))?.focus();
-    else if (modelButton.current?.closest(':popover-open')) modelButton.current.focus();
+    const list = menu.current;
+    if (!choosingModel || !list) {
+      if (modelButton.current?.closest(':popover-open')) modelButton.current.focus();
+      return;
+    }
+    (list.querySelector<HTMLButtonElement>('[aria-checked=true]') ?? list.querySelector('button'))?.focus();
+    let width = list.clientWidth, height = list.clientHeight;
+    const layout = new ResizeObserver(() => {
+      if (width === list.clientWidth && height === list.clientHeight) return;
+      width = list.clientWidth;
+      height = list.clientHeight;
+      const focused = document.activeElement;
+      if (focused?.parentElement !== list || !height) return;
+      const top = list.getBoundingClientRect().top + list.clientTop;
+      const row = focused.getBoundingClientRect();
+      const topOffset = row.top - top, bottomOverflow = row.bottom - top - height;
+      if (topOffset < 0) list.scrollTop += topOffset;
+      else if (bottomOverflow > 0) list.scrollTop += Math.min(topOffset, bottomOverflow);
+    });
+    layout.observe(list);
+    return () => layout.disconnect();
   }, [choosingModel]);
   function changeEffort(position: string) { const option = efforts[Number(position)]; if (!blocked && model && option) { setNotice(''); onChange({ model: model.id, reasoningEffort: option.reasoningEffort }); } }
   function chooseModel(id: string) {
