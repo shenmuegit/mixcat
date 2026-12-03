@@ -12,7 +12,7 @@ function CapabilitySelect({ children, ...props }: ComponentProps<'select'>) {
   </span>;
 }
 
-function CapabilityChoices<T extends { name: string; description?: string }>({ title, noun, catalog, catalogError, selected, idOf, onChange, loading, onReload }: {
+function CapabilityChoices<T extends { name: string; description?: string; enabled?: boolean }>({ title, noun, catalog, catalogError, selected, idOf, onChange, loading, onReload }: {
   title: string;
   noun: string;
   catalog?: T[];
@@ -32,8 +32,9 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
   const resultsId = useId();
   const errorId = useId();
   const selectedIds = new Set(selected.map(idOf));
-  const available = new Map(catalog?.map(item => [idOf(item), item]));
-  const entries = new Map(available);
+  const catalogById = new Map(catalog?.map(item => [idOf(item), item]));
+  const availableCount = [...catalogById.keys()].filter(id => !isDisabled(id)).length;
+  const entries = new Map(catalogById);
   for (const item of selected) if (!entries.has(idOf(item))) entries.set(idOf(item), item);
   const idsByName = new Map<string, Set<string>>();
   for (const item of [...entries.values(), ...selected]) {
@@ -45,7 +46,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
   const matches = [...entries.values()].filter(item => `${item.name} ${item.description ?? ''} ${idOf(item)}`.toLowerCase().includes(keyword));
   const activeIndex = expanded && activeId != null ? matches.findIndex(item => idOf(item) === activeId) : -1;
   const activeDescendant = activeIndex < 0 ? undefined : `${resultsId}-option-${activeIndex}`;
-  const status = catalog ? `可用 ${available.size} 项` : loading ? `正在读取${noun}…` : `${noun}目录暂不可用`;
+  const status = catalog ? `可用 ${availableCount} 项` : loading ? `正在读取${noun}…` : `${noun}目录暂不可用`;
   const empty = !catalog ? status : keyword ? `没有匹配的${noun}。` : `当前未发现可用${noun}。`;
 
   useLayoutEffect(() => {
@@ -60,7 +61,8 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
     if (request?.moveFocus) option.focus({ preventScroll: true });
   }, [activeDescendant, activeId, selected.length]);
 
-  function unavailable(id: string) { return !loading && !available.has(id); }
+  function unavailable(id: string) { return !loading && !catalogById.has(id); }
+  function isDisabled(id: string) { return catalogById.get(id)?.enabled === false; }
   function focusSearch() { search.current?.focus({ preventScroll: true }); }
   function closeResults() { setExpanded(false); setActiveId(null); }
   function escapeResults(event: KeyboardEvent) {
@@ -73,10 +75,11 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
   function remove(id: string) { onChange(selected.filter(item => idOf(item) !== id)); }
   function toggleSelection(item: T) {
     const id = idOf(item);
-    if (!selectedIds.has(id)) onChange([...selected, item]);
-    else {
-      if (!available.has(id)) focusSearch();
+    if (selectedIds.has(id)) {
+      if (!catalogById.has(id)) focusSearch();
       remove(id);
+    } else if (!isDisabled(id)) {
+      onChange([...selected, item]);
     }
   }
   function navigateResults(event: KeyboardEvent) {
@@ -131,12 +134,14 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
     {selected.length > 0 && <div className="capability-chips" role="group" aria-label={`已选${noun}`}>
       {selected.map(item => {
         const id = idOf(item);
-        const showId = (idsByName.get(item.name)?.size ?? 0) > 1 || unavailable(id);
+        const missing = unavailable(id), disabled = isDisabled(id);
+        const showId = (idsByName.get(item.name)?.size ?? 0) > 1 || missing || disabled;
         const label = showId ? `${item.name}（${id}）` : item.name;
         return <RemovableTag key={id} title={`${item.name} · ${id}`} removeLabel={`移除${noun} ${label}`} onRemove={() => { remove(id); search.current?.focus(); }}>
           <span className="capability-chip-label">{item.name}</span>
           {showId && <small className="capability-chip-source">{id}</small>}
-          {unavailable(id) && <span className="capability-unavailable">目录暂不可用</span>}
+          {missing && <span className="capability-unavailable">目录暂不可用</span>}
+          {disabled && <span className="capability-unavailable">{noun}已停用</span>}
         </RemovableTag>;
       })}
     </div>}
@@ -144,8 +149,9 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
       <div id={resultsId} role="listbox" aria-label={`${noun}搜索结果`} aria-multiselectable="true" onKeyDown={navigateResults}>
         {matches.map((item, index) => {
           const id = idOf(item);
+          const picked = selectedIds.has(id), disabled = isDisabled(id);
           return <button type="button" key={id} id={`${resultsId}-option-${index}`} className="tool-choice" role="option"
-            aria-selected={selectedIds.has(id)} data-active={index === activeIndex || undefined} tabIndex={-1}
+            aria-selected={picked} aria-disabled={disabled && !picked || undefined} data-active={index === activeIndex || undefined} tabIndex={-1}
             onFocus={() => setActiveId(id)} onMouseDown={event => { if (event.button === 0) event.preventDefault(); }}
             onClick={() => { focusSearch(); setActiveId(id); toggleSelection(item); }}>
             <span className="capability-mark" aria-hidden="true" />
@@ -153,6 +159,7 @@ function CapabilityChoices<T extends { name: string; description?: string }>({ t
               <span className="capability-choice-heading"><strong>{item.name}</strong><span className="capability-source" title={id}>{id}</span></span>
               {item.description && <small>{item.description}</small>}
               {unavailable(id) && <small className="capability-unavailable">目录暂不可用 · 已保留</small>}
+              {disabled && <small className="capability-unavailable">{noun}已停用</small>}
             </span>
           </button>;
         })}

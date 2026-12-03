@@ -526,7 +526,20 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       if (!isCurrent()) return;
       const next = reply?.catalog;
       if (!next || next.errors.length) {
-        if (next) setCatalog(current => current ?? next);
+        if (next) {
+          // Plugin discovery can succeed while the independent skill or model read fails.
+          const pluginsRead = !next.errors.some(error => error.startsWith('plugin/installed:') || error.startsWith('宿主插件目录:'));
+          setCatalog(current => {
+            if (!current) return next;
+            if (pluginsRead) return { ...current, plugins: next.plugins };
+            // A partial result still contains verified native states for the plugins it returns.
+            const plugins = new Map(current.plugins.map(plugin => [plugin.id, plugin]));
+            for (const plugin of next.plugins) {
+              if (plugin.installed !== false) plugins.set(plugin.id, plugin);
+            }
+            return { ...current, plugins: [...plugins.values()] };
+          });
+        }
         setCatalogError(next ? [...new Set(next.errors)].join('；') : '能力目录未返回结果。');
       } else setCatalog(next);
     } catch (caught) {

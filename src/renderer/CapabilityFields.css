@@ -177,8 +177,12 @@
   border-top: 1px solid var(--theme-line);
 }
 
-.capability-group .tool-choice:hover {
+.capability-group .tool-choice:hover:not([aria-disabled=true]) {
   background: var(--theme-subtle);
+}
+
+.capability-group .tool-choice[aria-disabled=true] {
+  cursor: not-allowed;
 }
 
 .capability-group .tool-choice[aria-selected=true] {
@@ -242,6 +246,10 @@
   font-size: 14px;
   font-weight: 550;
   line-height: 22px;
+}
+
+.capability-group .tool-choice[aria-disabled=true] .capability-choice-heading > strong {
+  color: var(--theme-muted);
 }
 
 .capability-choice-heading > .capability-source {
