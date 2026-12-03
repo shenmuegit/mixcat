@@ -17,6 +17,7 @@ const project = (await engine.command({ type: 'create_project', root: fixture, n
 const snapshot = async () => (await engine.command({ type: 'snapshot', projectId: project.id })).snapshot.selected;
 for (const node of (await snapshot()).nodes.filter(n => n.id !== 'review')) await engine.command({ type: 'save_node', projectId: project.id, node: { ...node, model: 'model-a' } });
 const checkingReasoningLayout = process.argv.includes('--reasoning-layout');
+const checkingDisabledPlugins = process.argv.includes('--disabled-plugins');
 if (checkingReasoningLayout) {
   for (const [sourceNodeId, targetNodeId] of [['plan', 'implement'], ['implement', 'review'], ['review', 'plan']]) {
     await engine.command({ type: 'save_edge', projectId: project.id, edge: {
@@ -64,13 +65,92 @@ const delay = ms => new Promise(done => setTimeout(done, ms));
 let browser;
 async function run() {
   browser = await openRendererFixture(root, fixture);
-  const { click, fill, evaluate, poll, rpc, screenshot } = browser;
+  const { click, fill, evaluate, poll, rpc, pressKey, screenshot } = browser;
   const readNode = async id => (await snapshot()).nodes.find(n => n.id === id);
   const clean = async () => { await poll(() => evaluate("!document.querySelector('.draft-indicator')")); await poll(() => unsaved.get(project.id) === false); };
   const choose = (selector, value) => evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
   await poll(() => evaluate("!!document.querySelector('.workspace-sidebar')"));
   await click('nav[aria-label=工作空间] button', '项目'); await click('.sidebar-project-list button', '节点自动保存');
   await click('#tab-config');
+  if (checkingDisabledPlugins) {
+    const pluginName = '发布资料核对';
+    const pluginIds = ['reference@local', 'reference@team', 'reference@stopped'];
+    catalog.plugins = pluginIds.map((id, index) => ({ id, name: pluginName, enabled: index < 2 }));
+    await click('.node-config .capability-reload');
+    await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+    await poll(() => evaluate('innerWidth === 880 && devicePixelRatio === 1.25'));
+    const search = '.node-config input[aria-label="搜索插件"]';
+    const choices = '[aria-label="插件搜索结果"] [role="option"]';
+    const chips = '[aria-label="已选插件"]';
+    const sources = () => evaluate(`[...document.querySelectorAll('${chips} .capability-chip-source')].map(source => source.textContent)`);
+    const savedIds = async () => (await readNode('plan')).plugins?.map(plugin => plugin.id) ?? [];
+    await fill(search, pluginName);
+    await poll(() => evaluate(`document.querySelectorAll('${choices}').length === 3`));
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('${choices} .capability-source')].map(source => source.textContent)`), pluginIds);
+    for (let index = 0; index < 2; index++) {
+      await pressKey('ArrowDown', 'ArrowDown', 40);
+      await pressKey('Enter', 'Enter', 13);
+    }
+    await poll(async () => (await savedIds()).length === 2);
+    await clean();
+    const savedWrites = writes;
+    await pressKey('ArrowDown', 'ArrowDown', 40);
+    await pressKey('Enter', 'Enter', 13);
+    const stopped = `document.querySelectorAll('${choices}')[2]`;
+    const point = await poll(() => evaluate(`(async () => {
+      const option = ${stopped};
+      option.scrollIntoView({ block: 'nearest' });
+      await new Promise(requestAnimationFrame);
+      const bounds = option.getBoundingClientRect();
+      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+      return option.contains(document.elementFromPoint(x, y)) && { x, y };
+    })()`));
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await rpc('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+    }
+    await delay(250);
+    assert.equal(await evaluate(`${stopped}.getAttribute('aria-disabled')`), 'true');
+    assert.match(await evaluate(`${stopped}.textContent`), /插件已停用/);
+    assert.equal(await evaluate(`${stopped}.closest('fieldset').querySelector('.capability-summary [role=status]').textContent`), '可用 2 项');
+    assert.equal(writes, savedWrites, 'Activating the stopped plugin must not write a new configuration');
+    assert.deepEqual(await savedIds(), pluginIds.slice(0, 2));
+    await screenshot('disabled-plugin-choice.png');
+
+    catalog.plugins[1] = { ...catalog.plugins[1], enabled: false };
+    catalog.errors = ['宿主插件目录: 模拟缓存读取失败'];
+    await click('.node-config .capability-reload');
+    await poll(() => evaluate("document.querySelector('.node-config [role=alert]')?.textContent.includes('模拟缓存读取失败')"));
+    assert.match(await evaluate(`document.querySelector('${chips}').textContent`), /插件已停用/, 'A known disabled state is used even when the host cache failed');
+
+    catalog.plugins[1] = { ...catalog.plugins[1], enabled: true };
+    catalog.errors = ['plugin/installed: 模拟部分市场读取失败'];
+    await click('.node-config .capability-reload');
+    await poll(() => evaluate("document.querySelector('.node-config [role=alert]')?.textContent.includes('模拟部分市场读取失败')"));
+    assert.doesNotMatch(await evaluate(`document.querySelector('${chips}').textContent`), /插件已停用/, 'A native plugin confirmed as enabled recovers even with a marketplace warning');
+
+    catalog.plugins = catalog.plugins.slice(1).map(plugin => ({ ...plugin, enabled: false }));
+    catalog.errors = ['skills/list: 模拟技能目录暂不可用'];
+    await click('.node-config .capability-reload');
+    await poll(() => evaluate(`document.querySelector('.node-config [role=alert]')?.textContent.includes('模拟技能目录暂不可用')`));
+    assert.match(await evaluate(`document.querySelector('${chips}').textContent`), /插件已停用/, 'A successful plugin refresh is applied even when the skill catalog failed');
+    assert.match(await evaluate(`document.querySelector('${chips}').textContent`), /目录暂不可用/);
+    await click('[aria-label="清除插件搜索"]');
+    assert.deepEqual(await sources(), pluginIds.slice(0, 2));
+    assert.deepEqual(await savedIds(), pluginIds.slice(0, 2));
+    const removeLocal = `${chips} [aria-label="移除插件 ${pluginName}（${pluginIds[0]}）"]`;
+    await click(removeLocal);
+    await poll(async () => (await savedIds()).length === 1);
+    assert.deepEqual(await savedIds(), [pluginIds[1]]);
+    assert.equal(await evaluate(`document.activeElement.matches('${search}')`), true);
+    await click(`${chips} [aria-label="移除插件 ${pluginName}（${pluginIds[1]}）"]`);
+    await poll(async () => (await savedIds()).length === 0);
+    await pressKey('ArrowDown', 'ArrowDown', 40);
+    await pressKey('Enter', 'Enter', 13);
+    await delay(250);
+    assert.deepEqual(await savedIds(), []);
+    console.log(JSON.stringify({ passed: true, fixture, disabledSelectionBlocked: true, preservedAndRemovedById: true }));
+    return;
+  }
   if (checkingReasoningLayout) {
     const effort = '.node-config select[aria-label="思考强度"]';
     const settled = () => evaluate("!!document.querySelector('.node-config') && !document.querySelector('.node-config .config-actions')");
