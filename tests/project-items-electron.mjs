@@ -20,7 +20,7 @@ const project = (await engine.command({ type: 'create_project', root: fixture, n
 const switchSnapshot = (await engine.command({ type: 'create_project', root: projectDirectory(fixture, 'switch-target'), name: '切换对照项目', goal: '只读切换控制验收' })).snapshot.selected;
 const switchProject = switchSnapshot.project;
 for (const node of switchSnapshot.nodes) await engine.command({ type: 'delete_node', projectId: switchProject.id, nodeId: node.id });
-let slowReads = false, blockSend = false, cancelSend, lastSentContext, documentSaveGate, issueSearchGate, rejectIssueCreation = false;
+let slowReads = false, blockSend = false, cancelSend, lastSentContext, documentSaveGate, keywordSearchGate, projectListGate, rejectIssueCreation = false;
 const dispatcher = new CommandDispatcher(engine), issueSaveResults = [], deleteRequests = [];
 const bridge = createServer((request, response) => {
   let body = ''; request.on('data', chunk => body += chunk);
@@ -39,12 +39,16 @@ const bridge = createServer((request, response) => {
       const reply = await dispatcher.dispatch(envelope);
       if (envelope.command.type === 'update_project_item' && ['create', 'edit'].includes(envelope.command.input.operation)
         && reply.projectItem && reply.projectItem.item.kind !== 'document') issueSaveResults.push(reply.projectItem.item);
-      const searchGate = envelope.command.type === 'search_project_items' && envelope.command.query?.text === issueSearchGate?.text ? issueSearchGate : null;
-      if (searchGate) { searchGate.entered = true; await searchGate.promise; }
+      const query = envelope.command.type === 'search_project_items' ? envelope.command.query : null;
+      const searchGate = query && (query.text ? (keywordSearchGate?.text === query.text ? keywordSearchGate : null) : projectListGate);
+      if (searchGate) {
+        searchGate.entered = true;
+        response.once('finish', () => { searchGate.responded = true; });
+        await searchGate.promise;
+      }
       if (envelope.command.type === 'stop' && cancelSend) { const cancel = cancelSend; cancelSend = undefined; cancel(); }
       if (slowReads && ['snapshot', 'catalog', 'search_project_items'].includes(envelope.command.type)) await new Promise(resolve => setTimeout(resolve, 80));
       response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(reply));
-      if (searchGate) searchGate.responded = true;
     }
     catch (error) { response.statusCode = 500; response.end(JSON.stringify({ error: String(error.message ?? error) })); }
   })(); });
@@ -277,7 +281,7 @@ try {
     await poll(() => evaluate("document.querySelectorAll('.issue-table [data-issue-row]').length===4"));
     await issueToolbar();
     const gate = { text: '独立验收项', ...Promise.withResolvers() };
-    issueSearchGate = gate;
+    keywordSearchGate = gate;
     await fill('input[aria-label="搜索工作项"]', gate.text);
     await poll(() => gate.entered);
     await fill('input[aria-label="搜索工作项"]', grandchildTitle);
@@ -289,16 +293,83 @@ try {
     assert.deepEqual(await displayed(), [parent.id, child.id, grandchild.id], 'a delayed search cannot replace results for the latest query');
     assert.deepEqual(await evaluate("[...document.querySelectorAll('.issue-table .todo-context')].map(tag=>tag.textContent)"), ['上级', '上级']);
     await screenshot('issues-toolbar-filtered.png');
-    const failing = { text: '搜索服务暂时不可用', ...Promise.withResolvers() };
-    issueSearchGate = failing;
+
+    const outdated = { text: gate.text, ...Promise.withResolvers() };
+    keywordSearchGate = outdated;
+    await fill('input[aria-label="搜索工作项"]', outdated.text);
+    await poll(() => outdated.entered);
+    await fill('input[aria-label="搜索工作项"]', grandchildTitle);
+    await poll(async () => JSON.stringify(await displayed()) === JSON.stringify([parent.id, child.id, grandchild.id]));
+    outdated.reject(Error('前一次搜索的迟到错误'));
+    await poll(() => outdated.responded);
+    await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    assert.deepEqual(await displayed(), [parent.id, child.id, grandchild.id]);
+    assert.equal(await evaluate('document.body.textContent.includes("前一次搜索的迟到错误")'), false);
+
+    const failing = { text: gate.text, ...Promise.withResolvers() };
+    keywordSearchGate = failing;
     await fill('input[aria-label="搜索工作项"]', failing.text);
     await poll(() => failing.entered);
     assert.deepEqual(await displayed(), [], 'the pending query cannot show rows from the previous search');
     failing.reject(Error('Fixture Issue search error'));
     await poll(() => evaluate("document.querySelector('.issue-search-feedback')?.textContent.includes('搜索失败')"));
+    assert.match(await evaluate("document.querySelector('.issue-search-feedback').textContent"), /Fixture Issue search error/);
+    assert.equal(await evaluate("!!document.querySelector('.error-banner')"), false);
     assert.deepEqual(await displayed(), [], 'a failed query cannot show rows from the previous search');
-    await fill('input[aria-label="搜索工作项"]', grandchildTitle);
+    await screenshot('issues-search-retry.png');
+    keywordSearchGate = undefined;
+    await click('.issue-search-feedback button', '重试搜索');
+    await poll(async () => JSON.stringify(await displayed()) === JSON.stringify([independent.id]));
+    assert(await evaluate("document.activeElement.matches('.issue-search input') && !document.querySelector('.issue-search-feedback')"));
+
+    const leftView = { text: grandchildTitle, ...Promise.withResolvers() };
+    keywordSearchGate = leftView;
+    await fill('input[aria-label="搜索工作项"]', leftView.text);
+    await poll(() => leftView.entered);
+    projectListGate = Promise.withResolvers();
+    await click('.project-view-nav button', '工作流');
+    await poll(() => projectListGate.entered);
+    leftView.reject(Error('离开 Issue 后才返回的错误'));
+    await poll(() => leftView.responded);
+    await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    const reopened = { text: leftView.text, ...Promise.withResolvers() };
+    keywordSearchGate = reopened;
+    await click('.project-view-nav button', 'Issue');
+    assert.equal(await evaluate("document.querySelector('.issue-search input').value"), leftView.text);
+    assert.equal(await evaluate("!!document.querySelector('.issue-search-feedback')"), false);
+    await poll(() => reopened.entered);
+    reopened.resolve();
+    projectListGate.resolve();
+    projectListGate = undefined;
+    keywordSearchGate = undefined;
     await poll(async () => JSON.stringify(await displayed()) === JSON.stringify([parent.id, child.id, grandchild.id]));
+
+    const beforeSettings = { text: grandchildTitle, ...Promise.withResolvers() };
+    keywordSearchGate = beforeSettings;
+    await click('.management-actions button', '刷新');
+    await poll(() => beforeSettings.entered);
+    await click('.icon-rail button[aria-label="设置"]');
+    await poll(() => evaluate('!!document.querySelector(".project-settings-shell")'));
+    beforeSettings.reject(Error('进入设置后才返回的错误'));
+    await poll(() => beforeSettings.responded);
+    const afterSettings = { text: grandchildTitle, ...Promise.withResolvers() };
+    keywordSearchGate = afterSettings;
+    await click('.icon-rail button[aria-label="项目"]');
+    assert.equal(await evaluate("document.querySelector('.issue-search input').value"), grandchildTitle);
+    assert.equal(await evaluate("!!document.querySelector('.issue-search-feedback')"), false);
+    await poll(() => afterSettings.entered);
+    assert.deepEqual(await displayed(), [], 'Returning from settings waits for a fresh query before showing rows');
+    afterSettings.resolve();
+    keywordSearchGate = undefined;
+    await poll(async () => JSON.stringify(await displayed()) === JSON.stringify([parent.id, child.id, grandchild.id]));
+    await poll(() => evaluate("!!document.querySelector('#sidebar-project-list button[aria-current=page]:enabled')"));
+    await evaluate("document.querySelector('#sidebar-project-list button[aria-current=page]').focus()");
+    for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'F10', code: 'F10', windowsVirtualKeyCode: 121, modifiers: 8 });
+    await poll(() => evaluate("!!document.querySelector('#project-operations-menu[role=menu]')"));
+    await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    assert.deepEqual(await displayed(), [parent.id, child.id, grandchild.id], 'Opening the sidebar menu keeps the visible search results');
+    for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await poll(() => evaluate("!document.querySelector('#project-operations-menu[role=menu]')"));
     await checkClearIssueSearch();
     assert.deepEqual(await displayed(), [parent.id, child.id, grandchild.id, independent.id]);
     await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
@@ -960,7 +1031,22 @@ try {
   await poll(async () => await documentMinimum() > normalDocumentMinimum);
   const returnHeights = await measureDocumentToolbar();
   assert(returnHeights.length > 0 && returnHeights.every(height => Math.abs(height - documentToolbarHeights[0]) < 0.1));
-  await click('.item-archive button', '取消归档'); await poll(() => evaluate("!document.querySelector('.management-heading h1')&&![...document.querySelectorAll('.management-actions button')].some(e=>e.textContent==='已归档')"));
+  const archivedSearch = { text: '用于核对归档范围', ...Promise.withResolvers() };
+  keywordSearchGate = archivedSearch;
+  await fill('.document-tree-search input', archivedSearch.text);
+  await poll(() => archivedSearch.entered);
+  archivedSearch.reject(Error('归档文档搜索失败'));
+  await poll(() => evaluate("document.querySelector('.document-search-feedback')?.textContent.includes('归档文档搜索失败')"));
+  const activeSearch = { text: archivedSearch.text, ...Promise.withResolvers() };
+  keywordSearchGate = activeSearch;
+  await click('.item-archive button', '取消归档');
+  await poll(() => activeSearch.entered);
+  assert.equal(await evaluate("!!document.querySelector('.document-search-feedback')"), false);
+  assert.equal(await evaluate("document.querySelector('.document-tree-search input').value"), activeSearch.text);
+  activeSearch.resolve();
+  keywordSearchGate = undefined;
+  await poll(() => evaluate("!document.querySelector('.management-heading h1')&&![...document.querySelectorAll('.management-actions button')].some(e=>e.textContent==='已归档')"));
+  await click('[aria-label="清除文档搜索"]');
   await poll(async () => await documentMinimum() === normalDocumentMinimum);
   checks.push('document controls retain their height, archive entry points are absent, and document return widths and archive removal remain usable');
   await browser.close(); browser = null; await engine.close();
@@ -978,4 +1064,4 @@ try {
 } catch (error) {
   try { await browser?.screenshot('failure.png'); } catch {}
   throw error;
-} finally { documentSaveGate?.release(); issueSearchGate?.resolve(); await browser?.close(); bridge.closeAllConnections(); await new Promise(resolve => bridge.close(resolve)); await engine.close(); }
+} finally { documentSaveGate?.release(); keywordSearchGate?.resolve(); projectListGate?.resolve(); await browser?.close(); bridge.closeAllConnections(); await new Promise(resolve => bridge.close(resolve)); await engine.close(); }
