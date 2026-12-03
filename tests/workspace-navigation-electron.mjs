@@ -7,6 +7,136 @@ import { openFeedFixture, createCollection, openCollection, reloadFeed } from '.
 
 const drawerToggle = 'button[aria-controls=workspace-sidebar-content]';
 
+test('080 restores each module drawer position and distinguishes rail selection from focus', async t => {
+  const rows = 24, collectionCount = 65;
+  const f = await openFeedFixture(t, { async prepare(engine, fixture) {
+    let revision = 0;
+    for (let i = 1; i <= rows; i++) {
+      await engine.command({ type: 'create_project', name: `抽屉验收项目 ${i}`, root: projectDirectory(fixture, `project-${i}`) });
+      const note = await engine.command({ type: 'update_note', input: { operation: 'create', request_id: `note-${i}`,
+        expected_revision: revision, title: `抽屉验收笔记 ${i}`, body: `笔记正文 ${i}` } });
+      revision = note.notes.revision;
+    }
+    for (let i = 1; i <= collectionCount; i++) await createCollection({ engine }, `抽屉验收采集 ${i}`);
+  } });
+  const go = label => f.click(`.icon-rail button[aria-label="${label}"]`);
+  const projects = '#sidebar-project-list li', notes = '.sidebar-note-list li', collections = '.sidebar-feed-item';
+  const drawer = '#workspace-sidebar-content';
+  const count = (selector, expected = rows) => f.poll(() => f.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length === ${expected}`));
+  const scrollTop = () => f.evaluate(`document.querySelector('${drawer}').scrollTop`);
+  const wheel = async deltaY => {
+    const point = await f.evaluate(`(() => {
+      const bounds = document.querySelector('${drawer}').getBoundingClientRect();
+      return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+    })()`);
+    await f.rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
+  };
+  const scroll = async amount => {
+    const before = await scrollTop();
+    await wheel(amount);
+    await f.poll(async () => (await scrollTop()) > before + 30);
+    await f.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    return await scrollTop();
+  };
+  const samePosition = async (expected, label) => {
+    const actual = await scrollTop();
+    assert(Math.abs(actual - expected) < 1, `${label} expected offset ${expected}, got ${actual}`);
+  };
+  const changeDrawer = async key => {
+    const expanded = await f.evaluate(`document.querySelector('${drawerToggle}').getAttribute('aria-expanded')`);
+    await f.evaluate(`document.querySelector('${drawerToggle}').focus()`);
+    await f.pressKey(key, key === ' ' ? 'Space' : 'Enter', key === ' ' ? 32 : 13);
+    await f.poll(() => f.evaluate(`document.querySelector('${drawerToggle}').getAttribute('aria-expanded') !== ${JSON.stringify(expanded)}`));
+  };
+
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1460, height: 960, deviceScaleFactor: 1, mobile: false });
+  await go('项目'); await count(projects);
+  await f.poll(() => f.evaluate('document.querySelector(".workspace-sidebar").getBoundingClientRect().width === 220'));
+  const wideProjects = await scroll(140);
+  await changeDrawer('Enter');
+  await f.poll(() => f.evaluate('document.querySelector(".workspace-sidebar").getBoundingClientRect().width === 32'));
+  await changeDrawer(' ');
+  await f.poll(() => f.evaluate('document.querySelector(".workspace-sidebar").getBoundingClientRect().width === 220'));
+  await samePosition(wideProjects, 'wide project list after reopening');
+  await go('知识库'); await samePosition(0, 'initial knowledge list');
+  await go('项目'); await count(projects); await samePosition(wideProjects, 'wide project list');
+
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await f.poll(() => f.evaluate('innerWidth === 880 && innerHeight === 576 && devicePixelRatio === 1.25 && !!document.querySelector(".app-shell-compact")'));
+  await changeDrawer(' ');
+  const narrowProjects = await scroll(200);
+  await changeDrawer('Enter');
+  await changeDrawer(' '); await samePosition(narrowProjects, 'narrow project list after reopening');
+  await changeDrawer('Enter');
+  await go('笔记'); await count(notes);
+  assert(await f.evaluate(`document.querySelector('${drawer}').inert`));
+  await changeDrawer(' ');
+  await samePosition(0, 'first opened note list');
+  const narrowNotes = await scroll(380);
+  await go('知识库'); await samePosition(0, 'short list after Notes');
+  await go('项目'); await count(projects); await samePosition(narrowProjects, 'narrow project list');
+  await go('笔记'); await count(notes); await samePosition(narrowNotes, 'narrow note list');
+  await go('设置');
+  assert(await f.evaluate('!document.querySelector(".workspace-sidebar").getClientRects().length'));
+  await go('笔记'); await count(notes); await samePosition(narrowNotes, 'note list after Settings');
+
+  await go('信息流'); await count(collections, 50);
+  const firstPageEnd = await f.evaluate(`(() => { const list = document.querySelector('${drawer}'); return list.scrollHeight - list.clientHeight; })()`);
+  await f.click('.sidebar-feed-list .button', '加载更多采集');
+  await count(collections, collectionCount);
+  const feedPosition = await scroll(470);
+  assert(feedPosition > firstPageEnd, 'the saved position requires the second page of collections');
+  await go('项目');
+  const late = f.hold(command => command.type === 'list_feed_collections', { before: true });
+  await go('信息流'); await late.arrived;
+  assert.equal(await f.evaluate('document.querySelectorAll(".sidebar-feed-item").length'), 0);
+  await go('知识库'); late.release();
+  await go('信息流'); await count(collections, collectionCount); await samePosition(feedPosition, 'feed after leaving a delayed list');
+
+  await go('笔记');
+  const interrupted = f.hold(command => command.type === 'list_feed_collections', { before: true });
+  await go('信息流'); await interrupted.arrived;
+  await wheel(120);
+  await f.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  interrupted.release(); await count(collections, collectionCount);
+  await samePosition(0, 'manual scroll intent during a pending restore');
+
+  await go('项目'); await count(projects);
+  await f.evaluate('document.querySelector(".icon-rail [aria-current=page]").focus()');
+  await f.pressKey('Tab', 'Tab', 9);
+  for (const theme of ['dark', 'light', 'violet']) {
+    await f.evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
+    const styles = await f.evaluate(`(() => {
+      const current = document.querySelector('.icon-rail [aria-current=page]'), focus = document.activeElement;
+      const selected = getComputedStyle(current), focused = getComputedStyle(focus);
+      const sample = document.body.appendChild(document.createElement('span'));
+      const color = name => { sample.style.color = 'var(--theme-' + name + ')'; return getComputedStyle(sample).color; };
+      const palette = { accent: color('accent'), background: color('accent-bg') }; sample.remove();
+      const bounds = current.getBoundingClientRect();
+      return { selected: current.getAttribute('aria-label'), focus: focus.getAttribute('aria-label'), focusVisible: focus.matches(':focus-visible'),
+        selectedFill: selected.backgroundColor, selectionForeground: selected.color, focusFill: focused.backgroundColor,
+        ring: [focused.outlineStyle, focused.outlineWidth, focused.outlineOffset, focused.outlineColor], size: [bounds.width, bounds.height],
+        duration: focused.transitionDuration, palette };
+    })()`);
+    assert.equal(styles.selected, '项目'); assert.equal(styles.focus, '信息流'); assert(styles.focusVisible);
+    assert.equal(styles.selectedFill, styles.palette.background);
+    assert.equal(styles.selectionForeground, styles.palette.accent);
+    assert.notEqual(styles.focusFill, styles.selectedFill);
+    assert.deepEqual(styles.ring, ['solid', '2px', '-2px', styles.palette.accent]);
+    assert.deepEqual(styles.size, [34, 38]); assert.equal(styles.duration, '0s');
+    await f.screenshot(`080-drawer-125-${theme}.png`);
+  }
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await f.pressKey('Tab', 'Tab', 9, 8);
+  const forcedFocus = await f.evaluate(`(() => {
+    const active = document.activeElement, style = getComputedStyle(active);
+    return { selected: active.getAttribute('aria-current'), focused: active.matches(':focus-visible'),
+      outline: style.outlineWidth, distinct: style.outlineColor !== style.backgroundColor, duration: style.transitionDuration };
+  })()`);
+  assert.deepEqual(forcedFocus, { selected: 'page', focused: true, outline: '2px', distinct: true, duration: '0s' });
+});
+
 test('076 desktop pages keep their gutters and actions at the supported window sizes', async t => {
   const f = await openFeedFixture(t);
   await f.rpc('Emulation.setFocusEmulationEnabled', { enabled: true });

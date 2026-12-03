@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { FeedCommand, FeedCommandResult, FeedPage } from '../shared/feed';
 import { COMMAND_JSON_LIMIT } from '../shared/commands';
 import type { FeedExecute } from './FeedWorkspace';
@@ -105,7 +105,11 @@ type FeedPagePresentation = {
   beforeMoreCommit?: () => void;
 };
 
-export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' | 'results' | 'failures' | 'collectionPage', execute: FeedExecute, revision: string | number, onError: (error: string) => void, presentation?: FeedPagePresentation) {
+export function useFeedPage<T>(
+  command: FeedCommand, field: 'history' | 'runs' | 'results' | 'failures' | 'collectionPage',
+  execute: FeedExecute, revision: string | number, onError: (error: string) => void,
+  presentation?: FeedPagePresentation, rememberedPageCount?: RefObject<number>,
+) {
   const [items, setItems] = useState<T[]>([]), [cursor, setCursor] = useState<string | null>(null), [loading, setLoading] = useState(false);
   const [moreError, setMoreError] = useState(''), [readError, setReadError] = useState('');
   const [pageRequest, requestPage] = useState(0);
@@ -120,7 +124,7 @@ export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' |
     const saved = cache.current.get(scope);
     if (prior.current !== scope) {
       prior.current = scope;
-      pages.current = saved?.pages ?? 1;
+      pages.current = saved?.pages ?? rememberedPageCount?.current ?? 1;
       loadingRef.current = false;
       setLoading(false);
       setMoreError('');
@@ -152,12 +156,13 @@ export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' |
       }
       if (loadingRef.current) presentationRef.current?.beforeMoreCommit?.();
       cache.current.set(scope, { items: rows, cursor: next, pages: pages.current, revision });
+      if (rememberedPageCount) rememberedPageCount.current = pages.current;
       setItems(rows);
       setCursor(next);
       setReadError('');
     })().catch(error => {
       if (token !== sequence.current) return;
-      pages.current = cache.current.get(scope)?.pages ?? 1;
+      pages.current = cache.current.get(scope)?.pages ?? rememberedPageCount?.current ?? 1;
       if (loadingRef.current && presentationRef.current?.localMoreError) {
         setMoreError(feedErrorMessage(error) || '读取失败，请重试。');
       } else if (presentationRef.current?.localReadError) {
@@ -167,7 +172,7 @@ export function useFeedPage<T>(command: FeedCommand, field: 'history' | 'runs' |
       if (token === sequence.current) { loadingRef.current = false; setLoading(false); }
     });
     return () => { sequence.current++; };
-  }, [scope, revision, pageRequest]);
+  }, [scope, revision, pageRequest, rememberedPageCount]);
   function more() {
     if (!cursor || loadingRef.current) return;
     // Retain requested page depth before a native update can restart the load.

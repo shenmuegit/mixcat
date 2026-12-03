@@ -434,7 +434,7 @@ test('theme switches by keyboard, keeps readable host surfaces and survives a ne
     await f.click('dialog [aria-label="关闭新建项目"]');
     await f.close();
     f = await openCanvasFixture(t, directory);
-    await f.poll(() => f.evaluate('document.documentElement.dataset.theme === "dark"'));
+    await f.poll(() => f.evaluate('document.documentElement?.dataset.theme === "dark"'));
     await f.click('.icon-rail [aria-label="设置"]');
     assert.equal(await f.evaluate('document.querySelector(".theme-picker input:checked").value'), 'dark');
     await chooseTheme(f, 'light');

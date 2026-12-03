@@ -14,6 +14,16 @@
   padding-inline: 12px;
 }
 
+.icon-rail button { transition: background-color 120ms ease-out, color 120ms ease-out; }
+.icon-rail button[aria-current=page] { background: var(--theme-accent-bg); color: var(--theme-accent); }
+.icon-rail button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .icon-rail button { transition: none; }
+  .icon-rail button[aria-current=page] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .icon-rail button:focus-visible { outline-color: Highlight; }
+  .icon-rail button[aria-current=page]:focus-visible { outline-color: HighlightText; }
+}
+
 .app-shell-with-sidebar > .workspace-sidebar:is([data-section=projects], [data-section=knowledge]) > nav { margin-block-start: 36px; }
 
 .app-shell-with-sidebar .workspace-sidebar :is(.notes-sidebar-heading, .canvas-sidebar-heading, .sidebar-feed-list > header) {

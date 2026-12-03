@@ -9,7 +9,7 @@ import { SnapshotReceiver } from '../shared/snapshots';
 import { Notes } from './Notes';
 import { ProjectWorkspace, confirmProjectNavigation } from './ProjectManagement';
 import type { ReviewAction } from './HumanReviews';
-import { lazy, Suspense, useEffect, useId, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import type { AppCommand, AppReply, AppSnapshot, ProjectSummary, RuntimeStatus } from '../shared/types';
 import { BUILTIN_TEMPLATES, type BuiltinTemplateId } from '../shared/templates';
@@ -263,6 +263,30 @@ export default function App() {
   const [createOpen, setCreateOpen] = useState(false);
   const [setupProject, setSetupProject] = useState<{ id: string; autoReuseOnCreate: boolean; retryUnfinishedOnOpen?: boolean } | null>(null);
   const [section, setSection] = useState<'projects' | 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings'>('projects');
+  const sidebarScrollPositions = useRef(new Map<typeof section, number>());
+  const waitingForSidebarList = useRef(false);
+  useLayoutEffect(() => {
+    if (!sidebar || section === 'settings') return;
+    const top = sidebarScrollPositions.current.get(section) ?? 0;
+    const restorePosition = () => {
+      sidebar.scrollTop = top;
+      return Math.abs(sidebar.scrollTop - top) < 1;
+    };
+    if (restorePosition()) return;
+
+    // Collections remount when their module is shown and populate the list after the request returns.
+    waitingForSidebarList.current = true;
+    const listeners = new AbortController();
+    const stop = () => listeners.abort();
+    const observer = new MutationObserver(() => { if (restorePosition()) stop(); });
+    listeners.signal.addEventListener('abort', () => {
+      observer.disconnect();
+      waitingForSidebarList.current = false;
+    }, { once: true });
+    observer.observe(sidebar, { childList: true, subtree: true });
+    for (const event of ['wheel', 'pointerdown', 'keydown', 'focusin']) sidebar.addEventListener(event, stop, { signal: listeners.signal });
+    return stop;
+  }, [section, sidebar]);
   const [settingsOverProject, setSettingsOverProject] = useState(false);
   const projectFocus = useRef<HTMLElement | null>(null);
   const foregroundSection = settingsOverProject ? 'settings' : section;
@@ -373,6 +397,11 @@ export default function App() {
       else { if (!reply.snapshot.selected) setOpenProject(false); setProjectAction(null); }
     }} />}
   </>;
+  function switchSection(next: typeof section) {
+    if (next === section) return;
+    if (sidebar && section !== 'settings' && !waitingForSidebarList.current) sidebarScrollPositions.current.set(section, sidebar.scrollTop);
+    setSection(next);
+  }
   function goSection(nextSection: 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings') {
     if (nextSection === 'settings' && section === 'projects') {
       setProjectMenu(null);
@@ -383,7 +412,7 @@ export default function App() {
     setSettingsOverProject(false);
     clearError(); setSetupProject(null); setCreatedProjectId(null);
     if (nextSection === 'canvases') setCanvasVisited(true);
-    setSection(nextSection);
+    switchSection(nextSection);
   }
   function goProjects() {
     if (settingsOverProject) {
@@ -392,14 +421,14 @@ export default function App() {
       return;
     }
     if (!confirmProjectNavigation()) return;
-    clearError(); setSetupProject(null); setCreatedProjectId(null); setSection('projects'); setOpenProject(false);
+    clearError(); setSetupProject(null); setCreatedProjectId(null); switchSection('projects'); setOpenProject(false);
   }
   async function openProjectById(id: string) {
     const alreadyOpen = openProject && snapshot?.selected?.project.id === id;
     if (!alreadyOpen && !confirmProjectNavigation()) return;
     if (setupProject?.id !== id) setSetupProject(null);
     if (!alreadyOpen) setCreatedProjectId(null);
-    setSection('projects');
+    switchSection('projects');
     const project = snapshot?.projects.find(project => project.id === id);
     const reply = await execute(project?.unavailable ? { type: 'create_project', root: project.root, name: project.name } : { type: 'snapshot', projectId: id });
     if (reply?.snapshot.selected) setOpenProject(true);
@@ -447,12 +476,12 @@ export default function App() {
     closeSidebarOverlay();
   }}><div className="window-titlebar" aria-hidden="true"><MixcatMark /><span>Mixcat</span></div>
     <nav className="icon-rail" aria-label="工作空间"><MixcatMark />
-      <button type="button" className={`icon-button rail-section${foregroundSection === 'projects' ? ' is-active' : ''}`} aria-label="项目" title="项目" aria-current={foregroundSection === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
-      <button type="button" className={`icon-button rail-section${section === 'feed' ? ' is-active' : ''}`} aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
-      <button type="button" className={`icon-button rail-section${section === 'notes' ? ' is-active' : ''}`} aria-label="笔记" title="笔记" aria-current={section === 'notes' ? 'page' : undefined} onClick={() => goSection('notes')}><Icon name="note" size={20} /><span className="visually-hidden">笔记</span></button>
-      <button type="button" className={`icon-button rail-section${section === 'canvases' ? ' is-active' : ''}`} aria-label="画布" title="画布" aria-current={section === 'canvases' ? 'page' : undefined} onClick={() => goSection('canvases')}><Icon name="canvas" size={20} /><span className="visually-hidden">画布</span></button>
-      <button type="button" className={`icon-button rail-section${section === 'knowledge' ? ' is-active' : ''}`} aria-label="知识库" title="知识库" aria-current={section === 'knowledge' ? 'page' : undefined} onClick={() => goSection('knowledge')}><Icon name="book" size={20} /><span className="visually-hidden">知识库</span></button>
-      <button type="button" className={foregroundSection === 'settings' ? 'icon-button rail-settings is-active' : 'icon-button rail-settings'} aria-label="设置" title="设置" aria-current={foregroundSection === 'settings' ? 'page' : undefined} onClick={() => goSection('settings')}><Icon name="settings" size={20} /></button>
+      <button type="button" className="icon-button rail-section" aria-label="项目" title="项目" aria-current={foregroundSection === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
+      <button type="button" className="icon-button rail-section" aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
+      <button type="button" className="icon-button rail-section" aria-label="笔记" title="笔记" aria-current={section === 'notes' ? 'page' : undefined} onClick={() => goSection('notes')}><Icon name="note" size={20} /><span className="visually-hidden">笔记</span></button>
+      <button type="button" className="icon-button rail-section" aria-label="画布" title="画布" aria-current={section === 'canvases' ? 'page' : undefined} onClick={() => goSection('canvases')}><Icon name="canvas" size={20} /><span className="visually-hidden">画布</span></button>
+      <button type="button" className="icon-button rail-section" aria-label="知识库" title="知识库" aria-current={section === 'knowledge' ? 'page' : undefined} onClick={() => goSection('knowledge')}><Icon name="book" size={20} /><span className="visually-hidden">知识库</span></button>
+      <button type="button" className="icon-button rail-settings" aria-label="设置" title="设置" aria-current={foregroundSection === 'settings' ? 'page' : undefined} onClick={() => goSection('settings')}><Icon name="settings" size={20} /></button>
     </nav>
     <aside className="workspace-sidebar" data-section={section} inert={settingsOverProject}>
       {sidebarShown && <button ref={sidebarToggle} type="button" className="icon-button workspace-sidebar-toggle" aria-label={sidebarLabel}
