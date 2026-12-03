@@ -111,6 +111,7 @@
 
 .comfy-workspace .workbench-body {
   grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) clamp(320px, calc(100% - 420px), 360px);
 }
 
 .comfy-workspace .workbench-body > .comfy-canvas-column { grid-area: 1 / 1; }

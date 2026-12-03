@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
+import { editorText } from './human-review-electron-fixture.mjs';
 
 test('130 shows native Comfy run identity and keeps output actions scoped to their run', async t => {
   const finalRun = {
@@ -22,7 +23,7 @@ test('130 shows native Comfy run identity and keeps output actions scoped to the
   };
   const calls = [];
   const records = [finalRun, failedRun, unknownRun];
-  let projectId;
+  let projectId, nativeBounds;
   const ui = await openFeedFixture(t, {
     nativeFactory() { assert.fail('The run-history scenario must not start a Codex turn.'); },
     async prepare(engine, fixture) {
@@ -34,7 +35,7 @@ test('130 shows native Comfy run identity and keeps output actions scoped to the
     async comfyWorkspace(command) {
       assert.equal(command.projectId, projectId);
       if (command.type === 'bind') return { generation: 1 };
-      if (command.type === 'layout') return null;
+      if (command.type === 'layout') { nativeBounds = command.bounds; return null; }
       if (command.type === 'runs') return { runs: records };
       if (command.type === 'feedback') {
         calls.push({ type: 'feedback', runId: command.runId, assetId: command.assetId });
@@ -61,6 +62,45 @@ test('130 shows native Comfy run identity and keeps output actions scoped to the
   const read = () => ui.evaluate(`document.querySelector('${detail}')?.innerText ?? ''`);
   await ui.click('.icon-rail button[aria-label="项目"]');
   await ui.click('.sidebar-project-list button,.project-card', '运行记录验收');
+  const panes = () => ui.evaluate(`(() => {
+    const rect = selector => document.querySelector(selector).getBoundingClientRect();
+    return { canvas: rect('.comfy-native-frame').width, assistant: rect('#node-details-drawer').width,
+      total: rect('.comfy-workspace .workbench-body').width, overflow: document.documentElement.scrollWidth - innerWidth };
+  })()`);
+  for (const [width, height, scale] of [[1460, 960, 1], [1100, 720, 1], [880, 576, 1.25]]) {
+    await ui.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    await ui.poll(() => ui.evaluate(`innerWidth===${width} && innerHeight===${height} && devicePixelRatio===${scale}
+      && document.querySelector('.comfy-workspace .project-statusbar [role=status]')?.textContent === '原生画布已就绪'
+      && document.querySelector('.app-shell').classList.contains('app-shell-compact') === ${width <= 1100}`));
+    const layout = await panes();
+    t.diagnostic(JSON.stringify({ width, height, scale, ...layout }));
+    assert.equal(layout.assistant, 360);
+    assert(layout.canvas >= 420);
+    assert.equal(layout.overflow, 0);
+    await ui.poll(() => nativeBounds?.width === layout.canvas);
+    if (scale > 1) await ui.screenshot('comfy-130-panes-compact.png');
+  }
+  const editor = '#task-instruction', note = '请比较两份生成结果，再给出选择建议。';
+  const assistantId = await ui.evaluate("document.querySelector('.node-composer').dataset.nodeId");
+  assert.equal(assistantId, 'comfy-assistant');
+  await ui.fill(editor, note);
+  assert.equal(await ui.evaluate(editorText(editor)), note);
+  assert(await ui.evaluate(`(() => {
+    const run = [...document.querySelectorAll('.comfy-workspace .project-controls button')].find(button => button.textContent === '运行工作流');
+    const actions = [run, document.querySelector('.comfy-canvas-footer button'), document.querySelector('.node-composer .session-send')];
+    return actions.every(button => {
+      const bounds = button.getBoundingClientRect();
+      return !button.disabled && button.contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2));
+    });
+  })()`), 'run, safe close and send are usable at the supported zoom');
+  await ui.click(history, '收起助手');
+  await ui.poll(async () => { const layout = await panes(); return layout.assistant === 0 && layout.canvas === layout.total && nativeBounds?.width === layout.canvas; });
+  await ui.click(history, '打开助手');
+  await ui.poll(async () => { const layout = await panes(); return layout.assistant === 360 && nativeBounds?.width === layout.canvas; });
+  assert.equal(await ui.evaluate("document.querySelector('.node-composer').dataset.nodeId"), assistantId);
+  assert.equal(await ui.evaluate(editorText(editor)), note);
+  await ui.rpc('Emulation.clearDeviceMetricsOverride');
+
   await ui.click(history, '运行记录');
   await ui.click(record, finalRun.id.slice(0, 12));
   assert.match(await read(), /原生工作流完成.*run-complete-2026-12-02-001.*native-prompt-6587/s);
