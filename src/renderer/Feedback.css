@@ -23,6 +23,19 @@ textarea.response-textarea:focus-visible { outline: 2px solid var(--theme-accent
 .question-answer .review-actions { justify-content: flex-end; margin: 0; }
 .review-confirm .review-actions { justify-content: flex-end; }
 .native-request form > .approval-actions { margin-top: 0; }
+.native-request form > .native-answer-actions { align-items: flex-start; flex-wrap: wrap; }
+.native-request .native-answer-actions > .question-response-error {
+  flex: 1 1 128px;
+  min-inline-size: 0;
+}
+.native-answer-buttons {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+}
 
 .native-request { border-radius: 8px; }
 .native-request-heading {
