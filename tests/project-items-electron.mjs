@@ -71,11 +71,23 @@ try {
   const theme = await evaluate(`(() => {
     const sample = document.createElement('span'); document.body.append(sample);
     const color = name => { sample.style.color = 'var(--theme-' + name + ')'; return getComputedStyle(sample).color; };
-    const values = { surface: color('surface'), subtle: color('subtle'), accent: color('accent'), accentSolid: color('accent-solid') };
+    const values = { surface: color('surface'), subtle: color('subtle'), accent: color('accent'), accentBg: color('accent-bg') };
     sample.remove(); return values;
   })()`);
   const fileOperations = async () => { if (!await evaluate("document.querySelector('.document-file-operations')?.open")) await click('.document-file-operations summary'); };
-  const choose = async label => { await click('.project-view-nav button', label); await poll(() => evaluate(`(()=>{const nav=document.querySelector('.project-view-nav'),active=nav?.querySelector('[aria-current=page]');return nav===window.sharedProjectNavigation&&document.querySelectorAll('.project-view-nav').length===1&&getComputedStyle(nav).backgroundColor===${JSON.stringify(theme.surface)}&&active?.textContent===${JSON.stringify(label)}&&getComputedStyle(active).borderBottomWidth==='0px'&&getComputedStyle(active).color===${JSON.stringify(theme.accent)}&&getComputedStyle(active).backgroundColor===${JSON.stringify(theme.subtle)};})()`)); };
+  const choose = async label => {
+    await click('.project-view-nav button', label);
+    await poll(() => evaluate(`(() => {
+      const nav = document.querySelector('.project-view-nav');
+      const active = nav?.querySelector('[aria-current=page]');
+      if (!active || active.textContent !== ${JSON.stringify(label)}) return false;
+      const selected = getComputedStyle(active);
+      return nav === window.sharedProjectNavigation && document.querySelectorAll('.project-view-nav').length === 1
+        && getComputedStyle(nav).backgroundColor === ${JSON.stringify(theme.surface)}
+        && selected.borderBottomWidth === '0px' && selected.color === ${JSON.stringify(theme.accent)}
+        && selected.backgroundColor === ${JSON.stringify(theme.accentBg)};
+    })()`));
+  };
   const singleEditingLayout = async () => {
     await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(title)}) && !!document.querySelector('.management-detail [aria-label=工作项正文][contenteditable]')`));
     const layout = await evaluate("(()=>{const d=document.querySelector('.management-detail'),title=d.querySelector('input[aria-label=工作项标题]'),close=d.querySelector('button[aria-label^=\"关闭 \"]');return {toolbar:!!d.querySelector('.item-detail-toolbar'),heading:!!d.querySelector('.item-detail-heading'),modes:[...d.querySelectorAll('button')].filter(e=>['预览','编辑'].includes(e.textContent.trim())).length,closeText:close?.textContent.trim(),bodyEditing:!!d.querySelector('[aria-label=工作项正文][contenteditable]'),topGap:title.closest('label').getBoundingClientRect().top-d.getBoundingClientRect().top};})()");
@@ -107,7 +119,7 @@ try {
   };
   let issueSaveIndex;
   const save = async () => {
-    if (await evaluate("!!document.querySelector('.document-workspace')")) {
+    if (await evaluate("document.querySelector('.project-view-nav [aria-current=page]')?.textContent==='文档'")) {
       for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 's', code: 'KeyS', modifiers: 2 });
     } else {
       issueSaveIndex = issueSaveResults.length;
@@ -124,10 +136,16 @@ try {
       issueSaveIndex = undefined;
       return;
     }
-    await poll(() => evaluate("(()=>{const heading=document.querySelector('.item-detail-heading');return document.querySelector('.document-workspace') ? heading&&!heading.textContent.includes('未保存') : !!document.querySelector('[data-issue-row] .item-title[aria-expanded=true]')&&!!document.querySelector('.item-save-actions .primary:enabled');})()"));
-    if (await evaluate("!!document.querySelector('.document-editing')")) {
+    await poll(() => evaluate(`(() => {
+      if (document.querySelector('.project-view-nav [aria-current=page]')?.textContent === '文档') {
+        return document.querySelector('.document-workspace .item-detail-heading > span')?.textContent.trim() === '已保存';
+      }
+      return !!document.querySelector('[data-issue-row] .item-title[aria-expanded=true]')
+        && !!document.querySelector('.item-save-actions .primary:enabled');
+    })()`));
+    if (await evaluate("!!document.querySelector('.document-workspace .document-editing')?.getClientRects().length")) {
       await click('.item-detail-heading button', '阅读');
-      await poll(() => evaluate("!!document.querySelector('.document-reading')"));
+      await poll(() => evaluate("!!document.querySelector('.document-workspace .document-reading')?.getClientRects().length"));
     }
   };
   const selectValue = async (selector, value) => {
@@ -226,7 +244,7 @@ try {
     await fill(title, '独立验收项');
     rejectIssueCreation = true;
     await click('.item-save-actions .primary', '创建 Issue');
-    await poll(() => evaluate("document.querySelector('.management-detail .inline-error')?.textContent.includes('输入仍在表单中')"));
+    await poll(() => evaluate("document.querySelector('.management-detail .inline-error')?.textContent.includes('保存未完成，输入仍在当前窗口')"));
     assert.equal(await evaluate(editorText(title)), '独立验收项');
     assert.equal(await evaluate("document.querySelectorAll('.issue-table [data-issue-row]').length"), 3);
     await save();
@@ -283,10 +301,24 @@ try {
     await poll(async () => JSON.stringify(await displayed()) === JSON.stringify([parent.id, child.id, grandchild.id]));
     await checkClearIssueSearch();
     assert.deepEqual(await displayed(), [parent.id, child.id, grandchild.id, independent.id]);
-    await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 720, deviceScaleFactor: 1.25, mobile: false });
+    await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+    await poll(() => evaluate('innerWidth===880&&innerHeight===576&&devicePixelRatio===1.25&&document.documentElement.scrollWidth===innerWidth'));
     await issueToolbar();
-    const geometry = await evaluate(`(()=>{const list=document.querySelector('.issue-table-scroll'),row=document.querySelector('[data-issue-row="${grandchild.id}"]'),table=list.getBoundingClientRect(),headers=[...list.querySelectorAll('th')];const contained=table.right<=innerWidth&&document.documentElement.scrollWidth===innerWidth&&headers[1].getBoundingClientRect().right<table.right;const aligned=[...row.cells].every((cell,index)=>Math.abs(cell.getBoundingClientRect().left-headers[index].getBoundingClientRect().left)<1);return {contained,aligned,overflow:list.scrollWidth>list.clientWidth,compact: row.getBoundingClientRect().height >= 34 && row.getBoundingClientRect().height <= 40};})()`);
-    assert.deepEqual(geometry, { contained: true, aligned: true, overflow: true, compact: true });
+    const geometry = await evaluate(`(() => {
+      const list = document.querySelector('.issue-table-scroll');
+      const parent = list.querySelector('[data-issue-row="${parent.id}"]');
+      const row = list.querySelector('[data-issue-row="${grandchild.id}"]');
+      const title = row.querySelector('.issue-title strong');
+      const bounds = list.getBoundingClientRect(), headers = [...list.querySelectorAll('th')];
+      const text = document.createRange(); text.selectNodeContents(title);
+      const wrapped = text.getBoundingClientRect(), titleBounds = title.getBoundingClientRect();
+      return { contained: bounds.right <= innerWidth && headers[1].getBoundingClientRect().right < bounds.right,
+        aligned: [...row.cells].every((cell, index) => Math.abs(cell.getBoundingClientRect().left - headers[index].getBoundingClientRect().left) < 1),
+        overflow: list.scrollWidth > list.clientWidth, compact: parent.getBoundingClientRect().height === 36,
+        fullTitle: title.textContent, wraps: text.getClientRects().length > 1 && wrapped.bottom <= titleBounds.bottom && wrapped.right <= titleBounds.right,
+        unassigned: row.cells[5].textContent.trim() };
+    })()`);
+    assert.deepEqual(geometry, { contained: true, aligned: true, overflow: true, compact: true, fullTitle: grandchildTitle, wraps: true, unassigned: '未分配' });
     await screenshot('issues-toolbar-narrow.png');
     await evaluate("document.querySelector('.issue-table-scroll').focus()");
     for (let step = 0; step < 8; step++) await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
@@ -300,13 +332,22 @@ try {
   await click('.project-card', project.name); await canvasFillsView(); await evaluate("window.sharedProjectNavigation=document.querySelector('.project-view-nav');true");
   await evaluate("[...document.querySelectorAll('.project-view-nav button')].find(b=>b.textContent==='Issue').focus()");
   for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-  assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle"), 'none');
-  await poll(() => evaluate(`getComputedStyle(document.activeElement).backgroundColor===${JSON.stringify(theme.accentSolid)}`));
-  assert.deepEqual(await evaluate("(()=>{const e=document.activeElement,s=getComputedStyle(e);return {label:e.textContent,focus:e.matches(':focus-visible'),outline:s.outlineStyle,color:s.color,background:s.backgroundColor};})()"), { label: '文档', focus: true, outline: 'none', color: 'rgb(255, 255, 255)', background: theme.accentSolid });
+  const assertTabFocus = async label => {
+    assert.deepEqual(await evaluate(`(() => {
+      const tab = document.activeElement, style = getComputedStyle(tab);
+      const selected = document.querySelector('.project-view-nav [aria-current=page]');
+      const selectedBackground = getComputedStyle(selected).backgroundColor;
+      return { label: tab.textContent, focus: tab.matches(':focus-visible'), outline: style.outlineStyle,
+        width: style.outlineWidth, offset: style.outlineOffset, color: style.outlineColor,
+        selected: selected.textContent, selectedBackground, sameFill: style.backgroundColor === selectedBackground };
+    })()`), { label, focus: true, outline: 'solid', width: '2px', offset: '-2px', color: theme.accent,
+      selected: '工作流', selectedBackground: theme.accentBg, sameFill: label === '工作流' });
+  };
+  await assertTabFocus('文档');
+  await screenshot('project-tabs-keyboard-focus.png');
   await evaluate("document.querySelector('.project-view-nav button').focus()");
   for (const label of ['工作流', 'Issue', '文档']) {
-    await poll(() => evaluate(`document.activeElement?.textContent===${JSON.stringify(label)}&&getComputedStyle(document.activeElement).backgroundColor===${JSON.stringify(theme.accentSolid)}`));
-    assert.equal(await evaluate(`document.activeElement?.textContent===${JSON.stringify(label)}&&document.activeElement.matches(':focus-visible')&&getComputedStyle(document.activeElement).outlineStyle==='none'`), true);
+    await assertTabFocus(label);
     if (label !== '文档') for (const type of ['keyDown', 'keyUp']) await rpc('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   }
   await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
@@ -316,7 +357,7 @@ try {
   assert.equal(await evaluate("(()=>{const s=getComputedStyle(document.activeElement);return matchMedia('(forced-colors:active)').matches&&s.outlineStyle==='solid'&&parseFloat(s.outlineWidth)>0&&parseFloat(s.outlineOffset)+parseFloat(s.outlineWidth)<=0;})()"), true);
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await choose('工作流'); await canvasFillsView();
-  checks.push('keyboard tab focus uses colour instead of clipped outside edges, Enter activates, forced-colour focus stays inset and pointer selection restores');
+  checks.push('keyboard focus uses an inset accent outline, Enter activates, forced-colour focus stays visible, and pointer selection matches keyboard activation');
   await poll(() => evaluate("!document.querySelector('#sidebar-project-list [aria-current=page]').disabled"));
   slowReads = true;
   await evaluate("(()=>{window.stopTransitions=[];const sample=()=>{const b=[...document.querySelectorAll('.project-controls button')].find(e=>e.textContent==='停止本轮');if(b)window.stopTransitions.push({disabled:b.disabled,project:document.querySelector('#sidebar-project-list [aria-current=page]')?.textContent})};window.stopObserver=new MutationObserver(sample);window.stopObserver.observe(document.querySelector('.app-content'),{subtree:true,childList:true,attributes:true,attributeFilter:['disabled']});sample();})()");
@@ -451,7 +492,8 @@ try {
   await dragTodo(siblingTodoId, childTodoId);
   await poll(() => evaluate("document.querySelector('.management-detail .inline-error')?.textContent.includes('先保存 Issue 的修改')"));
   assert.equal((await engine.command({ type: 'get_project_item', projectId: project.id, itemId: siblingTodoId })).projectItem.item.parentId, parentTodoId);
-  await click('.management-row-main', '验证兄弟项'); await poll(() => evaluate(`document.querySelector(${JSON.stringify(body)})?.value==='排序前待保存的正文'&&!document.querySelector('.inline-error')`));
+  await click('.management-row-main', '验证兄弟项');
+  await poll(() => evaluate(`${editorText('.management-detail [aria-label="工作项正文"][contenteditable]')}==='排序前待保存的正文'&&!document.querySelector('.management-detail .inline-error')`));
   await save(); await saved(); await dragTodo(siblingTodoId, childTodoId);
   await poll(() => evaluate(`document.querySelector('tr[data-todo-id="${siblingTodoId}"] .management-row-main').getAttribute('aria-label').includes('第3级')`));
   await dragTodo(siblingTodoId, null);
@@ -478,7 +520,8 @@ try {
   await click('[aria-label="关闭 Issue 详情"]');
   await poll(() => evaluate(`document.activeElement?.dataset.itemId===${JSON.stringify(siblingTodoId)}`));
   await screenshot('todos-tree-table.png');
-  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+  await poll(()=>evaluate("innerWidth===880&&innerHeight===576&&devicePixelRatio===1.25&&document.documentElement.scrollWidth===innerWidth"));
   await issueToolbar();
   assert.equal(await evaluate("(()=>{const s=document.querySelector('.item-table-scroll'),title=document.querySelector('.todo-table tr[data-todo-id] .management-row-main');return s.scrollWidth>=s.clientWidth&&title.getBoundingClientRect().width>100&&document.documentElement.scrollWidth===innerWidth;})()"), true);
   await click('.management-row-main', '验证孙项'); await poll(() => evaluate("getComputedStyle(document.querySelector('.management-list')).display==='none'"));
@@ -513,8 +556,14 @@ try {
   assert.deepEqual(issueTableState.row.slice(1, 6), ['待处理', '需求', '—', '普通', '未分配']); assert.equal(issueTableState.fullWidth, true);
   assert.equal(await evaluate("/\\d+ 个 Issue/.test(document.querySelector('.management-filters').textContent)"), false, 'Issue toolbar omits the count');
   await issueToolbar();
-  const issueDensity = await evaluate("(()=>{const th=document.querySelector('.issue-table th');return {header:th.getBoundingClientRect().height,background:getComputedStyle(th).backgroundColor,row:document.querySelector('.issue-table tbody tr').getBoundingClientRect().height,title:document.querySelector('.issue-title').getBoundingClientRect().height};})()");
-  assert.deepEqual(issueDensity, { header: 32, background: theme.subtle, row: 36, title: 34 });
+  const issueDensity = await evaluate(`(() => {
+    const th = document.querySelector('.issue-table th'), style = getComputedStyle(th);
+    return { header: th.offsetHeight, sort: th.querySelector('.issue-sort-button').offsetHeight,
+      divider: style.borderBottomWidth, background: style.backgroundColor,
+      row: document.querySelector('.issue-table tbody tr').getBoundingClientRect().height,
+      title: document.querySelector('.issue-title').getBoundingClientRect().height };
+  })()`);
+  assert.deepEqual(issueDensity, { header: 33, sort: 32, divider: '1px', background: theme.subtle, row: 36, title: 34 });
   await poll(() => evaluate(`document.activeElement?.dataset.issueId===${JSON.stringify(issueId)}`));
   await screenshot('issues-table.png');
   await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
@@ -546,7 +595,8 @@ try {
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(title)})?.value==='验收引用问题'`));
   assert.equal(await evaluate("(()=>{const s=document.querySelector('.issue-table-scroll');return s.scrollWidth>s.clientWidth&&document.documentElement.scrollWidth===window.innerWidth;})()"), true, 'split view confines table scrolling to the list');
   await screenshot('issues-detail.png');
-  await rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1, mobile: false });
+  await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
+  await poll(()=>evaluate("innerWidth===880&&innerHeight===576&&devicePixelRatio===1.25&&document.documentElement.scrollWidth===innerWidth"));
   assert.equal(await evaluate("(()=>{const d=document.querySelector('.management-detail').getBoundingClientRect(),b=document.querySelector('.management-body').getBoundingClientRect();return d.width<=b.width&&d.right<=window.innerWidth&&getComputedStyle(document.querySelector('.management-list')).display==='none';})()"), true, 'narrow windows give the detail the available width');
   await singleEditingLayout();
   await screenshot('issues-detail-narrow.png');
@@ -584,8 +634,16 @@ try {
   assert.equal(beforeEditOrder.at(-1), newerIssueId, 'new root Issues append without disturbing manual sibling order');
   await choose('文档'); await choose('Issue'); await issueToolbar();
   await click('.issue-title', '验收引用问题'); await poll(() => evaluate(`document.querySelector(${JSON.stringify(title)})?.value==='验收引用问题'`));
-  const sortingBody = await evaluate(`document.querySelector(${JSON.stringify(body)}).value`);
-  await fill(body, sortingBody + '\n更新排序验收'); await save(); await saved();
+  const sortingIssue = (await engine.command({ type: 'get_project_item', projectId: project.id, itemId: issueId })).projectItem.item;
+  const addition = '更新排序验收';
+  const updatedBody = sortingIssue.body + '\n' + addition;
+  await click('.issue-workspace [aria-label="工作项正文"][contenteditable]');
+  await browser.pressKey('End', 'End', 35, 2);
+  await browser.pressKey('Enter', 'Enter', 13);
+  await rpc('Input.insertText', { text: addition });
+  await save(); await saved();
+  assert.equal((await engine.command({ type: 'get_project_item', projectId: project.id, itemId: issueId })).projectItem.item.body, updatedBody,
+    'editing an Issue preserves the existing Markdown reference');
   assert.deepEqual(await todoOrder(), beforeEditOrder, 'editing metadata does not reorder the unified tree');
   await click('[aria-label="关闭 Issue 详情"]');
   const updatedTime = await evaluate(`(()=>{const time=document.querySelector('tr[data-todo-id="${issueId}"] time'),cell=time.closest('td'),style=getComputedStyle(cell);return {text:time.textContent,fits:time.getBoundingClientRect().width<=cell.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)};})()`);
@@ -602,7 +660,11 @@ try {
   checks.push('canonical Issue handoff populates the node composer and primary_issue_id survives a controlled send');
   console.log('Electron: document workspace checks');
   await choose('文档');
-  const documentToolbarHeights = await evaluate("[document.querySelector('.management-filters>input'),...document.querySelectorAll('.management-filters .management-actions button')].map(e=>e.getBoundingClientRect().height)");
+  const measureDocumentToolbar = () => evaluate(`[
+    document.querySelector('.document-workspace .management-filters .search-field'),
+    ...document.querySelectorAll('.document-workspace .management-filters .management-actions button')
+  ].map(element => element.getBoundingClientRect().height)`);
+  const documentToolbarHeights = await measureDocumentToolbar();
   assert.equal(await evaluate("!!document.querySelector('.management-heading h1')||[...document.querySelectorAll('.management-actions button')].some(e=>e.textContent.includes('纳入已有'))"), false, 'document toolbar omits the page title and register-existing action');
   assert.equal(await evaluate("document.querySelectorAll('.document-workspace [role=separator]').length"), 2, 'both pane separators are accessible');
   assert.equal(await evaluate("!!document.querySelector('.management-heading p')||!!document.querySelector('select[aria-label=文档范围]')"), false, 'document heading and search omit the removed subtitle and scope dropdown');
@@ -617,7 +679,7 @@ try {
   await click('.document-path-control button', '移动文件');
   await poll(() => evaluate("!!document.querySelector('.document-file.is-selected[data-document-path=\"docs/acceptance/acceptance.md\"]')"));
   assert.match(readFileSync(join(fixture, 'docs/acceptance/acceptance.md'), 'utf8'), /mixcat:\/\//);
-  assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(body)})`), false, 'saved documents default to reading');
+  await poll(() => evaluate("!!document.querySelector('.document-workspace .document-reading') && !document.querySelector('.document-workspace .document-editing')"));
   assert.equal(await evaluate("!!document.querySelector('.item-dispatch')"), false, 'documents have no node dispatch');
   await click('[aria-label=文档大纲] button', '验收范围');
   await poll(() => evaluate("document.activeElement?.textContent==='验收范围'"));
@@ -708,21 +770,44 @@ try {
   await fill('input[aria-label="搜索工作项"]', '');
   await click(discovered);
   await poll(() => evaluate("document.querySelector('.document-reading h1')?.textContent==='discovered'"));
-  await click('.item-detail-heading button', '编辑'); await fill(body, '保留的文档草稿');
+  const activeDocumentBody = '.document-workspace .document-editing .cm-content';
+  const discoveredPath = join(fixture, 'docs/native/discovered.md');
+  const savedAcrossNavigation = '跨页面自动保存的正文';
+  const showsSavedDocument = () => evaluate(`(() => {
+    const title = document.querySelector('.document-workspace .document-title');
+    const visibleBody = document.querySelector('.document-workspace .document-live-editor');
+    return !!document.querySelector(${JSON.stringify(discovered + '.is-selected')})
+      && (title?.value ?? title?.textContent) === 'discovered' && !!visibleBody?.getClientRects().length
+      && visibleBody?.innerText.trim() === ${JSON.stringify(savedAcrossNavigation)};
+  })()`);
+  await click('.item-detail-heading button', '编辑'); await fill(activeDocumentBody, savedAcrossNavigation);
   await choose('工作流'); await choose('文档');
-  await poll(() => evaluate(`${editorText(body)}==='保留的文档草稿'`));
-  await click(acceptanceFile); await click(discovered);
-  await poll(() => evaluate(`${editorText(body)}==='保留的文档草稿'`));
-  await mention(body, '# 原生资料\n\n@T-1'); await save(); await saved();
+  await poll(() => readFileSync(discoveredPath, 'utf8') === savedAcrossNavigation);
+  await poll(showsSavedDocument);
+  await click(acceptanceFile);
+  await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(acceptanceFile + '.is-selected')})`));
+  await click(discovered);
+  await poll(showsSavedDocument);
+  assert.equal(readFileSync(discoveredPath, 'utf8'), savedAcrossNavigation);
+  await screenshot('document-save-navigation.png');
+  if (!await evaluate(`!!document.querySelector(${JSON.stringify(activeDocumentBody)})`)) await click('.item-detail-heading button', '编辑');
+  await mention(activeDocumentBody, '# 原生资料\n\n@T-1'); await save(); await saved();
   await choose('Issue'); await click('.management-row-main', '验收父项');
   await mention(body, '@D-2'); await save(); await saved();
   await choose('文档');
+  const discoveredItem = (await engine.command({ type: 'search_project_items', projectId: project.id, query: { kind: 'document' } }))
+    .projectItems.items.find(item=>item.path === 'docs/native/discovered.md');
+  assert(discoveredItem, 'the discovered file has a registered document identity');
   renameSync(join(fixture, 'docs/native/discovered.md'), join(fixture, 'docs/native/moved.md'));
   await evaluate("window.dispatchEvent(new Event('focus'))");
   await poll(() => evaluate("document.querySelector('.document-warnings')?.textContent.includes('moved.md')"));
   await click('.item-detail-heading button', '编辑');
   await fileOperations(); await fill('input[aria-label="文档路径"]', 'docs/native/moved.md');
-  await click('.document-path-control button', '重新关联'); await saved();
+  await click('.document-path-control button', '重新关联');
+  await poll(async () => {
+    const { projectItem } = await engine.command({ type: 'get_project_item', projectId: project.id, itemId: discoveredItem.id });
+    return projectItem.item.path === 'docs/native/moved.md' && !projectItem.error;
+  });
   await poll(() => evaluate("document.querySelector('input[aria-label=文档路径]')?.value==='docs/native/moved.md'&&!document.querySelector('.document-warnings')?.textContent.includes('moved.md')"));
   await click('.item-archive button', '删除文档');
   await poll(() => evaluate("document.querySelector('[aria-label=确认删除文档]')?.textContent.includes('docs/native/moved.md')"));
@@ -762,7 +847,7 @@ try {
   assert.equal(readdirSync(transactionDirectory).some(name => name.endsWith('-original.md')), false);
   assert.equal(existsSync(join(fixture, 'docs/native/moved.md')), false);
   assert.equal(existsSync(join(fixture, '.mixcat/document-trash')), false);
-  assert.equal(await evaluate("!!document.querySelector('.management-heading h1')||!!document.querySelector('.document-file[data-document-path=\"docs/native/moved.md\"]')"), false);
+  await poll(() => evaluate("!document.querySelector('.document-workspace .management-heading h1, .document-workspace .document-file[data-document-path=\"docs/native/moved.md\"]')"));
   await choose('Issue');
   await click('.management-detail .item-links button', '查看引用记录');
   await poll(() => evaluate("document.querySelector('.item-detail-heading')?.textContent.includes('已永久删除')"));
@@ -806,7 +891,7 @@ try {
   await screenshot('document-library.png'); await rpc('Emulation.clearDeviceMetricsOverride');
   unlinkSync(join(fixture, 'docs/oversized.md'));
   await click(acceptanceFile);
-  checks.push('native discovery/search/warnings, unsaved editor input, explicit relink, permanent deletion and historical references');
+  checks.push('native discovery, search and warnings, document writes across navigation, explicit relink, permanent deletion and historical references');
   await choose('Issue'); await click('.management-row-main', '验收父项'); await poll(() => evaluate(`document.querySelector(${JSON.stringify(title)})?.value==='验收父项'`));
   assert.equal(await evaluate("!!document.querySelector('.item-archive')"), false, 'active Todos have no archive action');
   const legacyTodo = (await engine.command({ type: 'get_project_item', projectId: project.id, itemId: parentTodoId })).projectItem.item;
@@ -873,7 +958,7 @@ try {
   await click('.management-detail .item-links button', itemNumber(replacementDocument));
   await poll(() => evaluate("document.querySelector('.management-heading h1')?.textContent==='已归档文档'"));
   await poll(async () => await documentMinimum() > normalDocumentMinimum);
-  const returnHeights = await evaluate("[document.querySelector('.management-filters>input'),...document.querySelectorAll('.management-actions button')].map(e=>e.getBoundingClientRect().height)");
+  const returnHeights = await measureDocumentToolbar();
   assert(returnHeights.length > 0 && returnHeights.every(height => Math.abs(height - documentToolbarHeights[0]) < 0.1));
   await click('.item-archive button', '取消归档'); await poll(() => evaluate("!document.querySelector('.management-heading h1')&&![...document.querySelectorAll('.management-actions button')].some(e=>e.textContent==='已归档')"));
   await poll(async () => await documentMinimum() === normalDocumentMinimum);

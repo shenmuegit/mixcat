@@ -20,6 +20,7 @@ for (const name of ['Alpha', 'Beta', 'Gamma']) {
   projects.push(project.project);
 }
 const [alpha, beta, gamma] = projects;
+const betaSentinel = join(beta.root, 'keep.txt');
 for (const [from, to] of [['plan', 'implement'], ['implement', 'review'], ['review', 'plan']]) {
   await engine.command({ type: 'save_edge', projectId: alpha.id, edge: { id: `${from}-${to}`, sourceNodeId: from, targetNodeId: to, condition: `${from} to ${to}`, revision: 0 } });
 }
@@ -78,8 +79,9 @@ try {
   assert.equal(renamed.root, beta.root); assert.equal(renamed.name, 'Beta from card');
   await rightClick('Beta from card', 'card'); await click(`${menu} button`, '删除项目'); await click('dialog button', '取消');
   assert.equal((await engine.command({ type: 'snapshot' })).snapshot.projects.length, 3);
+  assert.equal(readFileSync(betaSentinel, 'utf8'), 'Beta project files');
   checks.push('project card menus target the clicked project without opening it; keyboard access, dismissal, focus, rename and cancellation work');
-  await click('nav[aria-label="工作空间"] > button', '项目');
+  await click('.icon-rail button[aria-label="项目"]');
   await click('.project-card', 'Alpha');
   await poll(() => evaluate("document.querySelectorAll('.react-flow__edge').length===3"));
   const theme = await evaluate(`(() => {
@@ -127,6 +129,7 @@ try {
   assert.equal(await evaluate("document.querySelector('dialog code').textContent"), beta.root);
   await browser.screenshot('delete-project-confirmation.png'); await click('dialog button', '取消');
   assert.equal(await evaluate("document.querySelectorAll('.sidebar-project-list li').length"), 3);
+  assert.equal(readFileSync(betaSentinel, 'utf8'), 'Beta project files');
   await confirmDelete('Beta renamed');
   assert.equal(await evaluate("document.querySelector('.sidebar-project-list [aria-current=page]').textContent"), 'Alpha renamed');
   assert.equal(existsSync(beta.root), false);
@@ -145,8 +148,12 @@ try {
   assert.equal(existsSync(join(recreatePath, 'keep.txt')), false);
   const replacement = (await engine.command({ type: 'snapshot' })).snapshot.selected;
   assert.notEqual(replacement.project.id, alpha.id);
+  assert.equal(replacement.project.root, alpha.root);
   checks.push('deletion survives reload and the same path creates a new project');
-  await click('nav[aria-label="工作空间"] > button', '项目'); await poll(() => evaluate("document.querySelector('.project-card')?.disabled===false"));
+  await click('dialog[open] button', '暂不准备');
+  await poll(() => evaluate("!document.querySelector('dialog[open]')"));
+  await click('.icon-rail button[aria-label="项目"]');
+  await poll(() => evaluate("document.querySelector('.project-card')?.disabled===false"));
   await evaluate("document.querySelector('.project-card').focus()");
   await rpc('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
   await rpc('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });

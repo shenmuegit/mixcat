@@ -21,8 +21,20 @@ const fixture = mkdtempSync(safe(join(evidence, 'electron-')));
 installAccountFixture(fixture, safe);
 cpSync(join(root, 'dist/client'), safe(join(fixture, 'dist/client')), { recursive: true });
 const project = safe(join(fixture, 'project')); mkdirSync(project);
-for (const name of ['tmp', 'appdata', 'localappdata', 'home', 'cache']) mkdirSync(safe(join(fixture, name)));
-const env = { ...process.env, MIXCAT_CODEX: process.execPath, MIXCAT_ROOT: fixture, TEMP: join(fixture, 'tmp'), TMP: join(fixture, 'tmp'), APPDATA: join(fixture, 'appdata'), LOCALAPPDATA: join(fixture, 'localappdata'), HOME: join(fixture, 'home'), XDG_CACHE_HOME: join(fixture, 'cache') };
+for (const name of ['tmp', 'appdata', 'localappdata', 'home', 'cache', 'host-codex']) mkdirSync(safe(join(fixture, name)));
+const env = {
+  ...process.env,
+  MIXCAT_CODEX: process.execPath,
+  MIXCAT_ROOT: fixture,
+  MIXCAT_ACCOUNT_ROOT: fixture,
+  MIXCAT_HOST_CODEX_HOME: join(fixture, 'host-codex'),
+  TEMP: join(fixture, 'tmp'),
+  TMP: join(fixture, 'tmp'),
+  APPDATA: join(fixture, 'appdata'),
+  LOCALAPPDATA: join(fixture, 'localappdata'),
+  HOME: join(fixture, 'home'),
+  XDG_CACHE_HOME: join(fixture, 'cache'),
+};
 delete env.ELECTRON_RUN_AS_NODE;
 let child, socket, nextId = 0;
 const pending = new Map();
@@ -80,7 +92,13 @@ try {
  await launch(); await click('button','新建项目'); await poll(()=>evaluate("!!document.querySelector('dialog[open]')"));
  await fill('dialog input','历史同步验收');await fill('dialog .input-with-button input',project);
  await click('dialog .modal-actions button','创建项目');await poll(()=>evaluate("!!document.querySelector('#task-instruction')"));
- await click('button[aria-label="设置"]');await evaluate("window.mixcat.command({id:crypto.randomUUID(),command:{type:'connect_account'}})");await poll(()=>evaluate("document.querySelector('.settings-actions button')?.textContent==='已登录'"));await click('.sidebar-project-list button');
+ await click('.icon-rail button[aria-label="设置"]');
+ await click('[aria-label="设置分区"] button', 'Codex 账号');
+ await evaluate("window.mixcat.command({id:crypto.randomUUID(),command:{type:'connect_account'}})");
+ await poll(()=>evaluate("document.querySelector('.account-settings:not([hidden])')?.dataset.phase==='authenticated'"));
+ await click('.template-setup-dialog button[aria-label="关闭弹窗"]');
+ await poll(()=>evaluate("!document.querySelector('.template-setup-dialog[open]')"));
+ await click('.icon-rail button[aria-label="项目"]');
  writeFileSync(safe(join(project,'hold-send')),'hold');
  await fill('#task-instruction','用户原始正文');await click('.node-composer button','发送');
  await fill('#task-instruction','等待期间的新草稿');
@@ -89,6 +107,8 @@ try {
  assert.equal(await evaluate(editorText('#task-instruction')),'等待期间的新草稿');
  assert.match(await evaluate("document.querySelector('.conversation-feed').textContent"),/用户原始正文/);
  assert.doesNotMatch(await evaluate("document.querySelector('.conversation-feed').textContent"),/native context plus/);
+ const nodeId=await evaluate("document.querySelector('#node-details-drawer .node-composer')?.dataset.nodeId");
+ assert.ok(nodeId);
  const geometry=await evaluate("(()=>{const a=document.querySelector('.chat-input .chat-bubble').getBoundingClientRect(),b=document.querySelector('.chat-output .chat-bubble').getBoundingClientRect();return {inputRight:a.right,outputRight:b.right,inputLeft:a.left,outputLeft:b.left}})()");
  assert.ok(geometry.inputRight>geometry.outputRight);
  await screenshot('task-6-node-history.png');
@@ -96,15 +116,18 @@ try {
  await poll(()=>evaluate("!!document.querySelector('.project-timeline')"));
  assert.match(await evaluate("document.querySelector('.project-timeline').textContent"),/用户原始正文/);
  assert.match(await evaluate("document.querySelector('.project-timeline').textContent"),/原始回复正文/);
+ assert.doesNotMatch(await evaluate("document.querySelector('.project-timeline').innerText"),/native context plus/);
  await screenshot('task-6-project-history.png');
  for(const type of ['keyDown','keyUp'])await rpc('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
  await poll(()=>evaluate('!document.querySelector("dialog[open]")'));
- assert.equal(await evaluate('document.querySelector(".detail-panel").hidden'),false,'closing session history with Escape keeps the session drawer open');
+ assert.equal(await evaluate("document.querySelector('#node-details-drawer:not([hidden]) .node-composer')?.dataset.nodeId"),nodeId);
+ assert.match(await evaluate("document.querySelector('#node-details-drawer .conversation-feed').innerText"),/用户原始正文[\s\S]*原始回复正文/);
+ assert.equal(await evaluate(editorText('#task-instruction')),'等待期间的新草稿');
  const other=safe(join(fixture,'other'));mkdirSync(other);
  await evaluate(`window.mixcat.command({id:crypto.randomUUID(),command:{type:'create_project',name:'other',root:${JSON.stringify(other)},goal:'other'}})`);
  await delay(250);
  assert.equal(await evaluate(editorText('#task-instruction')),'等待期间的新草稿');
  assert.equal(await evaluate("document.querySelector('.sidebar-project-list button[aria-current=page]').textContent"),'历史同步验收');
- writeFileSync(safe(join(evidence,'task-6-electron-result.json')),JSON.stringify({passed:true,fixture,geometry,checks:['pending send preserves newer draft','raw input preserved','node and project same text','input right output left','history Escape keeps session drawer open','unrelated project preserves current draft'],nativeModels:false},null,2));
+ writeFileSync(safe(join(evidence,'task-6-electron-result.json')),JSON.stringify({passed:true,fixture,geometry,checks:['pending send preserves newer draft','raw input preserved','node and project same text','input right output left','history Escape preserves the selected node, transcript and input','unrelated project preserves current draft'],nativeModels:false},null,2));
  console.log('PASS history and draft isolated Electron checks');
 }finally{await close();}
