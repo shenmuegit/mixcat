@@ -25,6 +25,7 @@ const env = { ...process.env, MIXCAT_CODEX: process.execPath, MIXCAT_ROOT: fixtu
 delete env.ELECTRON_RUN_AS_NODE;
 let child, socket, hostSocket, debugPort, lastGuestInput, nextId = 0;
 const pending = new Map();
+const guestClicks = [];
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function poll(fn) { for (let i = 0; i < 120; i++) { const value = await fn(); if (value) return value; await delay(100); } throw Error('Timed out waiting for desktop state'); }
 async function launch() {
@@ -85,7 +86,46 @@ writeFileSync(safe(join(project,'document.pdf')),pdf);
 const visible=()=>host(`[...__testPanels().entries.values()].filter(e=>e.view.getVisible()).map(e=>({id:e.panel.id,nodeId:e.panel.nodeId,url:e.view.webContents.getURL(),bounds:e.view.getBounds()}))`);
 const panelCall=command=>evaluate(`window.mixcat.panel(${JSON.stringify(command)})`);
 async function guest(panelId,expression){return host(`__testPanels().entries.get(${JSON.stringify(panelId)}).view.webContents.executeJavaScript(${JSON.stringify(expression)})`);}
-async function guestClick(panelId,selector){const point=await guest(panelId,`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();if(!e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))throw Error('Guest hit target covered');window.__panelProofClicks=[];e.addEventListener('click',event=>window.__panelProofClicks.push({trusted:event.isTrusted,target:event.target.id}),{once:true});return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`);lastGuestInput={panelId,selector,point};await host(`(()=>{const w=__testPanels().entries.get(${JSON.stringify(panelId)}).view.webContents;__testWindow().focus();w.focus();w.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...${JSON.stringify(point)}});w.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...${JSON.stringify(point)}})})()`);}
+async function guestClick(panelId, selector) {
+  const panel = `__testPanels().entries.get(${JSON.stringify(panelId)}).view`;
+  const clickProofKey = `panel-click-${crypto.randomUUID()}`;
+  lastGuestInput = { panelId, selector };
+  // The isolated guest must keep rendering when Windows gives another app focus.
+  await host(`(() => {
+    const window = __testWindow();
+    window.webContents.backgroundThrottling = false;
+    ${panel}.webContents.backgroundThrottling = false;
+    window.show();
+    window.focus();
+    ${panel}.webContents.focus();
+  })()`);
+  const point = await poll(async () => {
+    if (!await host(`${panel}.getVisible() && !${panel}.webContents.isLoadingMainFrame()`)) return null;
+    return guest(panelId, `(() => {
+      if (document.readyState !== 'complete' || !document.hasFocus()) return null;
+      const target = document.querySelector(${JSON.stringify(selector)});
+      if (!target) return null;
+      const bounds = target.getBoundingClientRect();
+      const x = Math.round(bounds.x + bounds.width / 2), y = Math.round(bounds.y + bounds.height / 2);
+      if (!target.contains(document.elementFromPoint(x, y))) return null;
+      target.addEventListener('click', event => sessionStorage.setItem(${JSON.stringify(clickProofKey)}, JSON.stringify({ trusted: event.isTrusted })), { capture: true, once: true });
+      return { x, y };
+    })()`);
+  });
+  lastGuestInput = { panelId, selector, point, clickProofKey };
+  await host(`(async () => {
+    const input = ${panel}.webContents.debugger;
+    input.attach('1.3');
+    try {
+      const point = ${JSON.stringify(point)};
+      await input.sendCommand('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...point });
+      await input.sendCommand('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', buttons:0, clickCount:1, ...point });
+    } finally { input.detach(); }
+  })()`);
+  const clickProof = await poll(() => guest(panelId, `JSON.parse(sessionStorage.getItem(${JSON.stringify(clickProofKey)}) ?? 'null')`));
+  assert.equal(clickProof.trusted, true, `native pointer click reached ${selector}`);
+  guestClicks.push({ panelId, selector, trusted: clickProof.trusted });
+}
 async function capture(panelId,name){const data=await poll(async()=>{try{return await host(`__testPanels().entries.get(${JSON.stringify(panelId)}).view.webContents.capturePage().then(image=>image.toPNG().toString('base64'))`);}catch{return null;}});writeFileSync(safe(join(evidence,name)),Buffer.from(data,'base64'));}
 panelChecks: try {
   await launch();
@@ -270,10 +310,18 @@ panelChecks: try {
     console.log('PASS Task7 attachment cancel/error/current-binding Electron checks');
   }else{
   await capture(browser.id,'task-7-web.png');
+  const nativeViewId = await host(`__testPanels().entries.get(${JSON.stringify(browser.id)}).view.webContents.id`);
+  const navigated = target => poll(async () => (await visible()).find(view => view.id === browser.id && view.url === target));
   await guestClick(browser.id,'#next');await poll(async()=>(await visible())[0]?.url.endsWith('/next'));
   await poll(()=>evaluate("!document.querySelector('button[aria-label=\"后退\"]').disabled"));await click('button[aria-label="后退"]');await poll(async()=>(await visible())[0]?.url===url+'/');
-  await poll(()=>guest(browser.id,"document.readyState==='complete'&&location.href==="+JSON.stringify(url+'/')));
-  await guestClick(browser.id,'#popup');await poll(async()=>(await visible())[0]?.url.endsWith('/popup'));
+  await click('button[aria-label="前进"]');
+  await navigated(url + '/next');
+  await click('button[aria-label="后退"]');
+  await navigated(url + '/');
+  await guestClick(browser.id,'#popup');
+  const popup = await navigated(url + '/popup');
+  const popupViewId = await host(`__testPanels().entries.get(${JSON.stringify(popup.id)}).view.webContents.id`);
+  assert.equal(popupViewId, nativeViewId, 'a popup uses the original native panel contents');
   assert.equal(await host('__testWindow().constructor.getAllWindows().length'),1);
   const beforeDownload=new Set(await host(`__testRequire('node:fs').existsSync(${JSON.stringify(join(project,'.mixcat/downloads'))})?__testRequire('node:fs').readdirSync(${JSON.stringify(join(project,'.mixcat/downloads'))}):[]`));
   await guestClick(browser.id,'a[href="/download"]');await poll(()=>host(`__testRequire('node:fs').existsSync(${JSON.stringify(join(project,'.mixcat/downloads'))})&&__testRequire('node:fs').readdirSync(${JSON.stringify(join(project,'.mixcat/downloads'))}).length>${beforeDownload.size}`));
@@ -341,8 +389,22 @@ panelChecks: try {
   await checkProjectPanelsRemoved(removedGuests);
   if (pendingRemoval) await finishPendingRemoval();
   assert.equal(existsSync(project), false, 'the confirmed project directory is removed');
-  writeFileSync(safe(join(evidence,'task-7-electron-result.json')),JSON.stringify({passed:true,fixture,project,version:await host('process.versions'),bounds,rect,previews,checks:['real WebContentsView navigation/back/popup','native file picker cancel and project boundary validation','pointer and keyboard drawer resize with native view alignment','resource tab keyboard navigation and active close','loading progress and retry after real navigation failure','file-specific toolbar and full-height preview','drawer hides native view and restores the same panel','no Node or main IPC in pages','project download directory','real modal/menu hides native view and hit targets work','node switch late load/layout/hide fences','late list cannot overwrite newer panel snapshot','renderer reload uses fresh host generation and restores correct node','old project bind/layout cannot revive view','project text/SVG/HTML with sibling asset/PDF pixels','view bounds match actual viewport'],nativeModels:false},null,2));
+  writeFileSync(safe(join(evidence,'task-7-electron-result.json')),JSON.stringify({passed:true,fixture,project,version:await host('process.versions'),bounds,rect,previews,guestClicks,popupReuse:{panelId:popup.id,nativeViewId,popupViewId},checks:['real WebContentsView navigation/forward/back/popup','native file picker cancel and project boundary validation','pointer and keyboard drawer resize with native view alignment','resource tab keyboard navigation and active close','loading progress and retry after real navigation failure','file-specific toolbar and full-height preview','drawer hides native view and restores the same panel','no Node or main IPC in pages','project download directory','real modal/menu hides native view and hit targets work','node switch late load/layout/hide fences','late list cannot overwrite newer panel snapshot','renderer reload uses fresh host generation and restores correct node','old project bind/layout cannot revive view','project text/SVG/HTML with sibling asset/PDF pixels','view bounds match actual viewport'],nativeModels:false},null,2));
   console.log('PASS Task7 real Electron panel host and renderer checks');
   }
-} catch(error) {try{const failedView=(await visible())[0];if(failedView){writeFileSync(safe(join(fixture,'failed-input.json')),JSON.stringify({lastGuestInput,view:failedView,document:await guest(failedView.id,'({visibility:document.visibilityState,focused:document.hasFocus(),active:document.activeElement?.id,clicks:window.__panelProofClicks})')},null,2));await capture(failedView.id,'native-panel-failure.png');}await screenshot('task-7-failure.png');console.log('visible',await visible());console.log('panels',await host('[...__testPanels().entries.values()].map(e=>({panel:e.panel,history:e.view.webContents.navigationHistory.getAllEntries()}))'));}catch{}throw error;}
+} catch (error) {
+  try {
+    const failedView = (await visible())[0];
+    if (failedView) {
+      const key = JSON.stringify(lastGuestInput?.clickProofKey ?? '');
+      const document = await guest(failedView.id, `({ visibility:document.visibilityState, focused:document.hasFocus(), active:document.activeElement?.id, clickProof:sessionStorage.getItem(${key}) })`);
+      writeFileSync(safe(join(fixture, 'failed-input.json')), JSON.stringify({ lastGuestInput, view: failedView, document }, null, 2));
+      await capture(failedView.id, 'native-panel-failure.png');
+    }
+    await screenshot('task-7-failure.png');
+    console.log('visible', await visible());
+    console.log('panels', await host('[...__testPanels().entries.values()].map(e=>({panel:e.panel,history:e.view.webContents.navigationHistory.getAllEntries()}))'));
+  } catch {}
+  throw error;
+}
 finally {await close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
