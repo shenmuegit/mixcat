@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import electron from 'electron';
 import { installAccountFixture } from './electron-account-fixture.mjs';
+import { createResearchWorkflow } from './research-workflow-electron-fixture.mjs';
 
 const root = resolve('.');
 function safe(path) {
@@ -57,10 +58,9 @@ async function close() {
 // Only the held history query gets a short deadline; fixture startup and controls keep their normal budget.
 const mainPath = safe(join(fixture, 'dist/client/desktop/main.cjs'));
 const mainSource = readFileSync(mainPath, 'utf8');
-const timeoutPattern = /timeout = data\.shutdown \? (?:12000|12e3) : (?:90000|9e4)/;
-assert(timeoutPattern.test(mainSource), 'production command timeout must be found');
-writeFileSync(mainPath, mainSource.replace(timeoutPattern, "timeout = data.shutdown ? 12000 : data.envelope?.command.type === 'read_history' ? 250 : 90000"));
-writeFileSync(safe(join(project, 'hold-history')), 'hold');
+const timeoutPattern = /request\(\{ envelope \}, (envelope\.command\.type === "template_setup"[^;\n]+)\);/;
+assert(timeoutPattern.test(mainSource), 'production IPC deadline must be found');
+writeFileSync(mainPath, mainSource.replace(timeoutPattern, 'request({ envelope }, envelope.id === "held-history" ? 250 : ($1));'));
 writeFileSync(safe(join(project, 'app-server')), `
 import { createInterface } from 'node:readline';
 import { appendFileSync, existsSync, watch } from 'node:fs';
@@ -79,9 +79,14 @@ createInterface({input:process.stdin}).on('line',line=>{
  if(m.method==='windowsSandbox/readiness')result={status:'configured'};
  if(m.method==='thread/start')result={thread:{id:'thread-'+(++next)}};
  if(m.method==='thread/resume')result={thread:{id:m.params.threadId}};
- if(m.method==='thread/items/list'){history.push({id:m.id,result:{data:[],nextCursor:null}});flush();return;}
+ if(m.method==='thread/items/list'){
+  result={data:[],nextCursor:null};
+  if(existsSync('hold-history')){history.push({id:m.id,result});flush();return;}
+ }
  if(m.method==='turn/start'){
-  const turn={id:'turn-'+(++next)};write({id:m.id,result:{turn}});write({method:'turn/started',params:{threadId:m.params.threadId,turn}});return;
+  const turn={id:'turn-'+(++next)};write({id:m.id,result:{turn}});write({method:'turn/started',params:{threadId:m.params.threadId,turn}});
+  if(m.params.input.some(item=>item.text==='establish fixture history'))write({method:'turn/completed',params:{threadId:m.params.threadId,turn:{...turn,status:'completed',items:[]}}});
+  return;
  }
  if(m.method==='turn/interrupt'){interrupts.push({method:'turn/completed',params:{threadId:m.params.threadId,turn:{id:m.params.turnId,status:'interrupted',items:[]}}});}
  write({id:m.id,result});flush();
@@ -90,32 +95,42 @@ createInterface({input:process.stdin}).on('line',line=>{
 const state = () => evaluate("window.mixcat.command({id:crypto.randomUUID(),command:{type:'snapshot'}}).then(reply=>reply.snapshot.selected)");
 const calls = () => readFileSync(join(project, 'native-calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
 try {
- await launch(); await click('button','新建项目'); await poll(()=>evaluate("!!document.querySelector('dialog[open]')"));
- await fill('dialog input','控制隔离验收');await fill('dialog .input-with-button input',project);
- await click('dialog .modal-actions button','创建项目');await poll(()=>evaluate("!!document.querySelector('#task-instruction')"));
+ await launch();
+ const { project: created, nodes: [primary] } = await createResearchWorkflow({ click, fill, evaluate, poll }, '控制隔离验收', project);
+ await click(`.react-flow__node[data-id=${JSON.stringify(primary.id)}] h3`);
+ await fill('#task-instruction','establish fixture history');await click('.node-composer button','发送');
+ await poll(async()=>(await state()).tasks.some(task=>task.status==='completed'));
+ const historyCommand = { type: 'read_history', projectId: created.id, nodeId: primary.id };
+ const seededHistory = await evaluate(`window.mixcat.command({id:'established-history',command:${JSON.stringify(historyCommand)}})`);
+ assert.equal(seededHistory.historyPending, false);
+ writeFileSync(safe(join(project, 'hold-history')), 'hold');
  await fill('#task-instruction','original input once');await click('.node-composer button','发送');
- await poll(async()=>(await state()).nodes[0].status==='running');const original=(await state()).tasks[0];
- await evaluate(`window.controlEnvelope={id:'held-history',command:{type:'read_history',projectId:${JSON.stringify((await state()).project.id)},nodeId:'plan'}};window.controlOutcome=null;window.mixcat.command(window.controlEnvelope).then(()=>window.controlOutcome='succeeded',error=>window.controlOutcome=error.message);`);
+ const original = await poll(async()=>(await state()).tasks.find(task=>task.status==='running'&&task.threadId&&task.turnId&&task.instruction==='original input once'));
+ const historyCalls = () => calls().filter(call=>call.method==='thread/items/list').length;
+ const count = historyCalls() + 1;
+ await evaluate(`window.controlEnvelope={id:'held-history',command:${JSON.stringify(historyCommand)}};window.controlOutcome=null;void window.mixcat.command(window.controlEnvelope).then(()=>window.controlOutcome='succeeded',error=>window.controlOutcome=error.message);`);
  await poll(()=>evaluate("window.mixcat.inspect('held-history').then(r=>r.status==='running')"));
  await click('.project-controls button','全部暂停');await poll(async()=>(await state()).nodes[0].status==='pausing');
  await click('.node-controls button','启用节点');await poll(async()=>(await state()).nodes[0].status==='resuming');
  await click('.node-controls button','暂停节点');await poll(async()=>(await state()).nodes[0].status==='pausing');
  const timeoutError=await poll(()=>evaluate('window.controlOutcome'));
  assert.match(timeoutError,/held-history.*running/);assert.match(timeoutError,/未自动重发/);
- const count=calls().filter(call=>call.method==='thread/items/list').length;
- await evaluate("window.duplicateOutcome=null;window.mixcat.command(window.controlEnvelope).then(()=>window.duplicateOutcome='succeeded',error=>window.duplicateOutcome=error.message)");
+ assert.equal(historyCalls(),count,'timing out must not run a second native history request');
+ await evaluate("window.duplicateOutcome=null;void window.mixcat.command(window.controlEnvelope).then(()=>window.duplicateOutcome='succeeded',error=>window.duplicateOutcome=error.message)");
  await poll(()=>evaluate('window.duplicateOutcome'));
- assert.equal(calls().filter(call=>call.method==='thread/items/list').length,count,'same-ID transport retry must reuse the pending receipt');
+ assert.equal(historyCalls(),count,'same-ID transport retry must reuse the pending receipt');
  await screenshot('task-4-controls-held-history.png');
  writeFileSync(safe(join(project,'release-interrupt')),'release');
  await poll(async()=>(await state()).nodes[0].status==='paused');
  writeFileSync(safe(join(project,'release-history')),'release');
  await poll(()=>evaluate("window.mixcat.inspect('held-history').then(r=>r.status==='succeeded')"));
- await click('.project-controls button','全部开启');await poll(async()=>(await state()).nodes[0].status==='running');
- const resumed=(await state()).tasks[0];assert.equal(resumed.id,original.id);assert.equal(resumed.threadId,original.threadId);assert.notEqual(resumed.turnId,original.turnId);
- assert.equal((await state()).nodes[1].status,'idle');
- const starts=calls().filter(call=>call.method==='turn/start');assert.equal(starts.length,2);assert.equal(starts.filter(call=>call.params.input.some(item=>item.text==='original input once')).length,1);
- await click('.project-controls button','停止本轮');await poll(async()=>(await state()).tasks[0].status==='cancelled');
+ assert.equal(historyCalls(),count,'settling the original receipt must not replay the native history request');
+ await click('.project-controls button','全部开启');
+ const resumed = await poll(async()=>(await state()).tasks.find(task=>task.id===original.id&&task.status==='running'&&task.turnId&&task.turnId!==original.turnId));
+ assert.equal(resumed.threadId,original.threadId);
+ assert((await state()).nodes.filter(node=>node.id!==primary.id).every(node=>node.status==='idle'));
+ const starts=calls().filter(call=>call.method==='turn/start');assert.equal(starts.length,3);assert.equal(starts.filter(call=>call.params.input.some(item=>item.text==='original input once')).length,1);
+ await click('.project-controls button','停止本轮');await poll(async()=>(await state()).tasks.find(task=>task.id===original.id)?.status==='cancelled');
  await screenshot('task-4-stopped.png');
  const stoppedTasks=(await state()).tasks;
  await click('.project-controls button','全部暂停');await poll(async()=>(await state()).nodes.every(node=>node.status==='paused'));
