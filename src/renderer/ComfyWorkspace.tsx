@@ -27,7 +27,7 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
   const loadedCursors = useRef<string[]>([]), refreshCursor = useRef(0);
   const refreshingRuns = useRef(false);
   const runSelection = useRef<string | undefined>(undefined), runsOpener = useRef<HTMLButtonElement>(null);
-  const providersOpener = useRef<HTMLButtonElement>(null);
+  const providersOpener = useRef<HTMLButtonElement>(null), assistantToggle = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (props.workRequest) { setFeedback(props.workRequest); setAssistantOpen(true); } }, [props.workRequest?.id]);
   const hidden = obscured || overlay || sessionOverlay || providersOpen || runsOpen || versionsOpen || preparation === 'closed';
   const command = async (value: WorkspaceInput) => {
@@ -121,7 +121,7 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
       <button className="button secondary compact" onClick={() => { setVersionsOpen(true); void act('versions', async () => { const result = await command({ type: 'versions' }) as ComfyVersions; if (alive.current) { setVersions(result); setVersion(result.recovery[0]?.beforeVersionId ?? result.versions[0] ?? ''); setRecoveryRequestId(result.recovery[0]?.requestId ?? ''); } }); }}>版本恢复</button>
       <button className="button secondary compact" disabled={preparation !== 'ready' || !!pending} onClick={() => void act('reference', referenceNodes)}>引用选中节点</button>
       <button className="button primary compact" disabled={preparation !== 'ready' || !!pending} onClick={() => void act('run', run)}>{pending === 'run' ? '正在受理…' : '运行工作流'}</button>
-      <button className="button secondary compact" aria-expanded={assistantOpen} onClick={() => setAssistantOpen(open => !open)}>{assistantOpen ? '收起助手' : '打开助手'}</button>
+      <button ref={assistantToggle} className="button secondary compact" aria-expanded={assistantOpen} aria-controls="node-details-drawer" onClick={() => setAssistantOpen(open => !open)}>{assistantOpen ? '收起助手' : '打开助手'}</button>
     </div></header>
     {error && !runsOpen && <p className="inline-error" role="alert">{error}</p>}
     <div className={`workbench-body${assistantOpen ? '' : ' details-collapsed'}`}>
@@ -140,7 +140,7 @@ export function ComfyWorkspace(props: ComponentProps<typeof Workbench>) {
           <button className="text-button" onClick={() => pane.current?.reviews()}>待人工核对</button>
           <button className="text-button" onClick={() => void props.execute({ type: 'stop', projectId })}>停止助手本轮</button>
         </div>
-        <SessionPane {...props} ref={pane} nodeId={nodeId} visible={assistantOpen} onClose={() => { setAssistantOpen(false); frame.current?.focus(); }} onOpen={() => setAssistantOpen(true)} obscured={obscured || providersOpen || runsOpen || versionsOpen} onObscured={setSessionOverlay} copyNoticeTarget={copyNoticeTarget} workRequest={feedback ?? props.workRequest} />
+        <SessionPane {...props} ref={pane} nodeId={nodeId} visible={assistantOpen} onClose={() => { setAssistantOpen(false); assistantToggle.current?.focus({ preventScroll: true }); }} onOpen={() => setAssistantOpen(true)} obscured={obscured || providersOpen || runsOpen || versionsOpen} onObscured={setSessionOverlay} copyNoticeTarget={copyNoticeTarget} workRequest={feedback ?? props.workRequest} />
       </aside>
       <div className="comfy-canvas-footer">
         <div className="comfy-canvas-status" ref={setCopyNoticeTarget}><span>完整官方画布 · 使用项目供应商连接</span></div>

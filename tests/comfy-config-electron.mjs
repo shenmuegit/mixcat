@@ -75,6 +75,15 @@ try {
   await fill(composer, '等待继续的节点输入');
   await poll(async () => (await evaluate(editorText(composer))) === '等待继续的节点输入');
   assert.equal(await evaluate(`localStorage.getItem(${JSON.stringify(oldKey)})`), oldValue);
+  const assistantToggle = '.comfy-workspace .project-controls button[aria-expanded]';
+  await evaluate("document.querySelector('.comfy-workspace [aria-label=收起节点详情]').focus()");
+  await pressKey('Enter', 'Enter', 13);
+  await poll(() => evaluate(`document.querySelector('[aria-label="ComfyUI 助手"]').hidden`));
+  assert.equal(await evaluate('document.activeElement.textContent.trim()'), '打开助手');
+  assert(await evaluate(`document.activeElement.matches(${JSON.stringify(assistantToggle)})`));
+  await pressKey('Enter', 'Enter', 13);
+  await poll(() => evaluate(`document.querySelector(${JSON.stringify(composer)})?.getClientRects().length > 0`));
+  assert.equal(await evaluate(editorText(composer)), '等待继续的节点输入');
 
   await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
   await poll(() => evaluate('innerWidth === 880'));
