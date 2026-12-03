@@ -66,6 +66,31 @@ function emptyWorkflow(graph: Record<string, unknown> | undefined) {
     && (graph.definitions == null || Object.values(graph.definitions).every(emptyArray));
 }
 
+function isUnlinkedFormatWidget(input: unknown, name: string) {
+  if (!input || typeof input !== 'object') return false;
+  const slot = input as { name?: unknown; type?: unknown; link?: unknown; widget?: { name?: unknown } };
+  return slot.name === name && slot.type === 'COMFY_DYNAMICCOMBO_V3' && slot.link === null && slot.widget?.name === name;
+}
+
+function workflowContentForClose(value: Record<string, unknown>) {
+  const workflow = nativeWorkflowContent(value);
+  const { nodes, links } = workflow;
+  if (workflow.version !== 0.4 || !Array.isArray(nodes) || !Array.isArray(links)) return workflow;
+
+  for (const node of nodes) {
+    if (node?.type !== 'SaveVideo' || !Array.isArray(node.inputs)) continue;
+    const inputs: unknown[] = node.inputs;
+    // Reloading SaveVideo can register the format widget before its codec.
+    const codec = inputs.findIndex((input, index) =>
+      isUnlinkedFormatWidget(input, 'format.codec') && isUnlinkedFormatWidget(inputs[index + 1], 'format'));
+    if (codec < 0) continue;
+    const linked = links.some(link => !Array.isArray(link) || !Number.isInteger(link[4])
+      || (link[3] === node.id && (link[4] === codec || link[4] === codec + 1)));
+    if (!linked) [inputs[codec], inputs[codec + 1]] = [inputs[codec + 1], inputs[codec]];
+  }
+  return workflow;
+}
+
 export class ComfyHost {
   private projects = new Map<string, string>();
   private entries = new Map<string, Entry>();
@@ -372,7 +397,7 @@ export class ComfyHost {
       entry.flushing = (async () => {
         try {
           if (!deleting) {
-            const saved = await this.verifySavedWorkflows(entry);
+            const saved = await this.verifySavedWorkflows(entry, workflowContentForClose);
             entry.service.store.saveRuntimeRecords({ [workflowTabRecord(entry.selection!)]: saved.selection });
           }
           entry.view!.webContents.session.flushStorageData();
@@ -414,7 +439,7 @@ export class ComfyHost {
     const workspace = { local: userBrowserPreferences(storage.local), session: userBrowserPreferences(storage.session), tabs: saved.tabs, active };
     boundedComfy(workspace); return workspace;
   }
-  private async verifySavedWorkflows(entry: Entry) {
+  private async verifySavedWorkflows(entry: Entry, workflowContent = nativeWorkflowContent) {
     const view = entry.view!.webContents;
     const workspace: { tabs: NativeWorkflowTab[]; activePath: string } = await view.executeJavaScript(readWorkflowTabs);
     boundedComfy(workspace);
@@ -429,7 +454,7 @@ export class ComfyHost {
       const saved: unknown = await response.json();
       boundedComfy(saved); comfyObject(saved);
       if (!Array.isArray(saved.nodes)) throw Error(`工作流「${tab.path}」的保存文件格式不正确。`);
-      if (tab.graph && !isDeepStrictEqual(nativeWorkflowContent(tab.graph), nativeWorkflowContent(saved))) throw Error(`工作流「${tab.path}」的保存文件与当前内容不一致。请在 ComfyUI 保存后重试。`);
+      if (tab.graph && !isDeepStrictEqual(workflowContent(tab.graph), workflowContent(saved))) throw Error(`工作流「${tab.path}」的保存文件与当前内容不一致。请在 ComfyUI 保存后重试。`);
       tabs.push({ path: tab.path, temporary: false, modified: false, initialState: saved, workflow: saved });
     }
     if (!isDeepStrictEqual(workspace, await view.executeJavaScript(readWorkflowTabs))) throw Error('核对保存结果时，Comfy 工作区发生了变化。请重试。');

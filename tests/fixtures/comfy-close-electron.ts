@@ -16,7 +16,7 @@ for(const name of ['appData','userData','sessionData','temp','crashDumps'] as co
 app.setAppLogsPath(projectDirectory(proof,'logs'));
 let host:ComfyHost,window:BrowserWindow;
 const editedWorkflow = { nodes: [{ id: 1, title: 'Current edit' }] };
-let committedWorkflow = { nodes: [{ id: 1, title: 'Before the edit' }] };
+let committedWorkflow: Record<string, unknown> = { nodes: [{ id: 1, title: 'Before the edit' }] };
 let starts = 0;
 let projectId = 'close-proof';
 let legacyFrontendBoots = 0;
@@ -106,7 +106,59 @@ app.whenReady().then(async()=>{
   assert('observation' in reopened && 'workflow' in reopened);
   assert.equal(reopened.observation.tabId, 'workflows/Fixture.json');
   assert.deepEqual(reopened.workflow, committedWorkflow);
+
+  const saveVideo = {
+    version: 0.4,
+    nodes: [{
+      id: 2, type: 'SaveVideo',
+      inputs: [
+        { name: 'video', type: 'VIDEO', link: 1 },
+        { name: 'filename_prefix', type: 'STRING', widget: { name: 'filename_prefix' }, link: null },
+        { name: 'format.codec', type: 'COMFY_DYNAMICCOMBO_V3', widget: { name: 'format.codec' }, link: null },
+        { name: 'format', type: 'COMFY_DYNAMICCOMBO_V3', widget: { name: 'format' }, link: null },
+      ],
+      widgets_values: ['video', 'auto', 'auto'],
+    }],
+    links: [[1, 1, 0, 2, 0, 'VIDEO']],
+  };
+  const videoContents = (host as any).entries.get(project.id).view.webContents;
+  const loadVideoGraph = (workflow: typeof saveVideo) => videoContents.executeJavaScript(
+    `window.fixtureWorkflow.activeState = ${JSON.stringify(workflow)}; true`,
+  );
+  const reopenedVideo = structuredClone(saveVideo);
+  const inputs = reopenedVideo.nodes[0].inputs;
+  [inputs[2], inputs[3]] = [inputs[3], inputs[2]];
+
+  committedWorkflow = saveVideo;
+  const changedValue = structuredClone(reopenedVideo);
+  changedValue.nodes[0].widgets_values[1] = 'changed';
+  await loadVideoGraph(changedValue);
+  await assert.rejects(host.close(project.id), /保存文件与当前内容不一致/);
+  const reorderedOtherInput = structuredClone(reopenedVideo);
+  const otherInputs = reorderedOtherInput.nodes[0].inputs;
+  [otherInputs[0], otherInputs[1]] = [otherInputs[1], otherInputs[0]];
+  await loadVideoGraph(reorderedOtherInput);
+  await assert.rejects(host.close(project.id), /保存文件与当前内容不一致/);
+  const wiredVideo = structuredClone(saveVideo);
+  wiredVideo.links.push([2, 1, 1, 2, 2, 'COMFY_DYNAMICCOMBO_V3']);
+  const reopenedWiredVideo = structuredClone(wiredVideo);
+  const wiredInputs = reopenedWiredVideo.nodes[0].inputs;
+  [wiredInputs[2], wiredInputs[3]] = [wiredInputs[3], wiredInputs[2]];
+  committedWorkflow = wiredVideo;
+  await loadVideoGraph(reopenedWiredVideo);
+  await assert.rejects(host.close(project.id), /保存文件与当前内容不一致/);
+  wiredVideo.nodes[0].inputs[2].link = 2;
+  reopenedWiredVideo.nodes[0].inputs[3].link = 2;
+  await loadVideoGraph(reopenedWiredVideo);
+  await assert.rejects(host.close(project.id), /保存文件与当前内容不一致/);
+
+  committedWorkflow = saveVideo;
+  await loadVideoGraph(reopenedVideo);
+  const videoDestroyed = new Promise<void>(done => videoContents.once('destroyed', done));
   await host.close(project.id);
+  await videoDestroyed;
+  assert(videoContents.isDestroyed());
+  committedWorkflow = editedWorkflow;
 
   const legacyRoot = mkdtempSync(join(proof, 'legacy-project-'));
   const legacyProject = { id: 'legacy-close-proof', root: legacyRoot, template: 'comfyui' };
