@@ -1,9 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { getViewportForBounds, Handle, MarkerType, Panel, Position, ReactFlow, useInternalNode, useNodesState, useUpdateNodeInternals, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
-import type { AppCommand, AppSnapshot, CapabilityCatalog, EdgeLayout, NodeDefinition, NodeView, ProjectSnapshot, WorkflowEdge, WorkflowGroup } from '../shared/types';
+import type { AppCommand, AppSnapshot, CapabilityCatalog, EdgeLayout, NodeDefinition, NodeStatus, NodeView, ProjectSnapshot, WorkflowEdge, WorkflowGroup } from '../shared/types';
 import { EditableEdge } from './EditableEdge';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
+import { PixelIcon } from './PixelIcon';
+import { PixelNodeStatus } from './PixelNodeStatus';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { NodeDetailsButton } from './NodeDetailsButton';
 import { arrangeWorkflow, workflowBounds } from '../shared/workflow-layout';
@@ -16,13 +18,79 @@ import type { WorkbenchRequest } from './ProjectManagement';
 import { SessionPane, type SessionPaneHandle } from './SessionPane';
 
 import { commandMessage, type Execute } from './execute-command';
-type WorkflowNode = Node<{ node: NodeView; model: string | null; onReview?: (trigger: HTMLButtonElement) => void }, 'conversation'>;
+type WorkflowNode = Node<{
+  node: NodeView;
+  model: string | null;
+  foreground?: boolean;
+  updatesAvailable?: boolean;
+  completedTaskId?: string;
+  reviewEvents?: readonly string[];
+  onReview?: (trigger: HTMLButtonElement) => void;
+}, 'conversation'>;
 type CanvasNode = WorkflowNode | GroupCanvasNode;
 type ResetAttempt = { id: string; dismissed: boolean; finishSessionReset?: (dismissed: boolean) => void };
 const labels: Record<string, string> = { idle: '空闲', starting: '启动中', running: '运行中', pausing: '暂停中', resuming: '等待续接', paused: '已暂停', blocked: '需处理', completed: '已完成', queued: '排队中', waiting_source: '等待来源', waiting_review: '等待核对', failed: '失败', needs_reconciliation: '状态待核对', cancelled: '已取消' };
 const minCanvasZoom = .2, maxCanvasZoom = 1.5;
 const workingStates = ['starting', 'running', 'pausing', 'resuming'];
 const deliveryStates = [...workingStates, 'needs_reconciliation', 'paused', 'waiting_review', 'waiting_source', 'queued'];
+const staticCanvasFeedback = '(prefers-reduced-motion: reduce), (forced-colors: active)';
+
+function canvasWindowActive() {
+  return document.hasFocus() && !document.hidden && !window.matchMedia(staticCanvasFeedback).matches;
+}
+
+function subscribeCanvasWindow(update: () => void) {
+  const motion = window.matchMedia(staticCanvasFeedback);
+  window.addEventListener('focus', update);
+  window.addEventListener('blur', update);
+  document.addEventListener('visibilitychange', update);
+  motion.addEventListener('change', update);
+  return () => {
+    window.removeEventListener('focus', update);
+    window.removeEventListener('blur', update);
+    document.removeEventListener('visibilitychange', update);
+    motion.removeEventListener('change', update);
+  };
+}
+
+type NodeMotion = { selection: boolean; review: boolean; status?: 'running' | 'completed' };
+const staticNodeMotion: NodeMotion = { selection: false, review: false };
+
+function useNodeMotion(data: WorkflowNode['data'], selected: boolean): NodeMotion {
+  const { foreground, updatesAvailable, completedTaskId, reviewEvents, node: { status } } = data;
+  const hasReview = !!reviewEvents?.length;
+  const state = { foreground, updatesAvailable, completedTaskId, status, selected, hasReview };
+  const previous = useRef<typeof state | null>(null);
+  const seenReviews = useRef(new Set<string>());
+  const [motion, setMotion] = useState(staticNodeMotion);
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = state;
+    let newReview = false;
+    for (const eventId of reviewEvents ?? []) {
+      if (!seenReviews.current.has(eventId)) newReview = true;
+      seenReviews.current.add(eventId);
+    }
+    // Commit the observed state even when the window, page, or runtime cannot show feedback.
+    if (!before?.foreground || !foreground) {
+      setMotion(staticNodeMotion);
+      return;
+    }
+    setMotion(current => {
+      const selection = selected && (!before.selected || current.selection);
+      const acceptUpdates = updatesAvailable && before.updatesAvailable;
+      const review = !!acceptUpdates && hasReview && (before.hasReview ? current.review : newReview);
+      let statusMotion = acceptUpdates ? current.status : undefined;
+      if (acceptUpdates && before.status !== status) {
+        statusMotion = undefined;
+        if (status === 'running' || status === 'completed' && completedTaskId && completedTaskId !== before.completedTaskId) statusMotion = status;
+      }
+      if (selection === current.selection && review === current.review && statusMotion === current.status) return current;
+      return { selection, review, status: statusMotion };
+    });
+  }, [status, selected, foreground, updatesAvailable, completedTaskId, hasReview, reviewEvents]);
+  return foreground ? motion : staticNodeMotion;
+}
 
 export function relatedNodePosition(position: NodeDefinition['position'], occupied: { position: NodeDefinition['position']; measured?: { width?: number; height?: number } }[]) {
   const candidate = { ...position }, width = 215, height = 200, gap = 24;
@@ -54,11 +122,12 @@ export function toWorkflowEdges(definitions: WorkflowEdge[], nodes: NodeView[], 
     style: { stroke: color, strokeWidth: activity ? 3.5 : highlighted ? 3 : 1.5, opacity: 1 },
   }; });
 }
-function Status({ value }: { value: string }) {
-  return <span className={`status status-${value}`} data-status={value}><span className="node-status-dot" aria-hidden="true" />{labels[value] ?? value}</span>;
+function Status({ value, motion }: { value: NodeStatus; motion?: NodeMotion['status'] }) {
+  return <span className={`status status-${value}`} data-status={value}><PixelNodeStatus value={value} motion={motion} />{labels[value]}</span>;
 }
 function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
   const node = data.node;
+  const motion = useNodeMotion(data, selected);
   const internal = useInternalNode(id), updateNodeInternals = useUpdateNodeInternals();
   const measured = !!internal?.measured.width && !!internal.measured.height;
   const hasHandles = !!internal?.internals.handleBounds;
@@ -68,11 +137,13 @@ function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
   }, [id, measured, hasHandles, updateNodeInternals]);
   const working = workingStates.includes(node.status);
   return <div className={`conversation-node ${selected ? 'is-selected' : ''}${working ? ' is-working' : ''}`} data-node-status={node.status} aria-busy={working}>
+    {selected && <span className="node-selection-corners" data-reveal={motion.selection || undefined} aria-hidden="true" />}
     <Handle type="target" position={Position.Left} isConnectable={false} />
     <div className="node-top">
       {data.onReview && <button type="button" className="node-review-marker status-chip nodrag nopan nokey" data-status="waiting_review"
-        aria-label={`${node.name}，待人工核对`} onClick={event => { event.stopPropagation(); data.onReview?.(event.currentTarget); }}>待人工核对</button>}
-      <Status value={node.status} />
+        data-reveal={motion.review || undefined} aria-label={`${node.name}，待人工核对`}
+        onClick={event => { event.stopPropagation(); data.onReview?.(event.currentTarget); }}><PixelIcon name="flag" />待人工核对</button>}
+      <Status value={node.status} motion={motion.status} />
     </div>
     <h3>{node.name}</h3>
     <p>{node.instructions || '独立 Codex 会话'}</p>
@@ -87,6 +158,8 @@ const edgeTypes = { condition: EditableEdge };
 export function Workbench({ snapshot, runtime, execute, busy, pendingExecution = false, error, onError, reviewActions, obscured = false, fitInitialLayout = false, workRequest, onDirty }: { snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; busy: boolean; pendingExecution?: boolean; error: string | null; onError: (error: string) => void; reviewActions?: Map<string, ReviewAction>; obscured?: boolean; fitInitialLayout?: boolean; workRequest?: WorkbenchRequest; onDirty?: (dirty: boolean) => void }) {
   const { project } = snapshot;
   const session = useRef<SessionPaneHandle>(null);
+  const windowActive = useSyncExternalStore(subscribeCanvasWindow, canvasWindowActive, () => false);
+  const [sessionOverlay, setSessionOverlay] = useState(false);
   const [copyNoticeTarget, setCopyNoticeTarget] = useState<HTMLDivElement | null>(null);
   const [catalog, setCatalog] = useState<CapabilityCatalog | null>(null), [loadingCatalog, setLoadingCatalog] = useState(false);
   const [creationCatalogError, setCreationCatalogError] = useState('');
@@ -177,16 +250,31 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
   const resetAvailability = resetReason ?? (busy || resetting ? '请等待当前操作完成。' : null);
   const resetGuard = !resetting && !unconfirmedReset ? resetAvailability : null;
   const resetLabel = unconfirmedReset ? (resetting ? '核对中…' : '核对重置结果') : (resetting ? '重置中…' : '确认重置');
-  const { reviewNodeIds, otherRequests } = useMemo(() => {
-    const reviewNodeIds = new Set<string | null>(pendingReviewItems(snapshot.humanReviews ?? []).map(review => review.nodeId));
+  const { reviewsByNode, otherRequests } = useMemo(() => {
+    const reviewsByNode = new Map<string | null, string[]>();
+    function addReview(nodeId: string | null, eventId: string) {
+      const events = reviewsByNode.get(nodeId) ?? [];
+      events.push(eventId);
+      reviewsByNode.set(nodeId, events);
+    }
+    for (const review of pendingReviewItems(snapshot.humanReviews ?? [])) addReview(review.nodeId, `review:${review.id}:${review.version}`);
     const otherRequests = [];
     for (const request of snapshot.requests ?? []) {
-      if (classifyNativeRequest(request) === 'question') reviewNodeIds.add(request.nodeId);
+      if (classifyNativeRequest(request) === 'question') addReview(request.nodeId, `request:${request.key}`);
       else otherRequests.push(request);
     }
-    return { reviewNodeIds, otherRequests };
+    return { reviewsByNode, otherRequests };
   }, [snapshot.humanReviews, snapshot.requests]);
-  const hasUnassignedReview = [...reviewNodeIds].some(id => !snapshot.nodes.some(node => node.id === id));
+  const hasUnassignedReview = [...reviewsByNode.keys()].some(id => !snapshot.nodes.some(node => node.id === id));
+  const completedTasksByNode = useMemo(() => {
+    const completed = new Map<string, string>();
+    for (const task of snapshot.tasks) {
+      // An accepted steer completes the queued message while the original turn continues.
+      if (task.status === 'completed' && task.steering !== 'accepted') completed.set(task.nodeId, task.id);
+    }
+    return completed;
+  }, [snapshot.tasks]);
+  const statusByNode = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node.status])), [snapshot.nodes]);
   function openReviews(nodeId?: string, trigger?: HTMLButtonElement) {
     if (nodeId) {
       setSelectedEdgeId(null);
@@ -238,7 +326,6 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       zIndex: 5,
       // The card and configuration use the same model before and after an inherited model is saved.
       data: { node, model: nodeConfigModel(node, snapshot.tasks) },
-      ariaLabel: `${node.name}，${labels[node.status]}`,
     })));
   }, [snapshot.nodes, snapshot.tasks, pendingMoves, setNodes]);
   useEffect(() => {
@@ -349,6 +436,9 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     const positions = new Map(groupPositions(position).map(item => [item.nodeId, item.position]));
     setNodes(current => current.map(node => positions.has(node.id) ? { ...node, position: positions.get(node.id)! } : node));
   }
+  const modalOpen = obscured || !!creation || !!groupDraft || !!edgeDraft || resetOpen || !!deletingNode || !!menu;
+  const canvasActive = windowActive && !modalOpen && !sessionOverlay;
+  const updatesAvailable = runtime?.connected !== false && !runtime?.error;
   const canvasNodes: CanvasNode[] = [...groups.flatMap(group => {
     const bounds = groupBounds(group, nodes, definitions, visibleLayouts); if (!bounds) return [];
     let id = `group:${group.id}`; while (nodes.some(node => node.id === id)) id = `group:${id}`;
@@ -358,14 +448,24 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       data: { group, status: `${group.nodeIds.length} 个会话${running ? ` · ${running} 运行中` : ''}`, disabled, onEdit: () => editGroup(group), onMove: (delta: NodeDefinition['position']) => {
         if (!disabled && !dragging.current) void moveMembers(nodes.filter(node => group.nodeIds.includes(node.id)).map(node => ({ nodeId: node.id, position: { x: node.position.x + delta.x, y: node.position.y + delta.y } })));
       } } }];
-  }), ...nodes.map(node => ({
-    ...node,
-    selected: selected?.id === node.id,
-    ...(reviewNodeIds.has(node.id) && {
-      ariaLabel: `${node.ariaLabel}，待人工核对`,
-      data: { ...node.data, onReview: (trigger: HTMLButtonElement) => openReviews(node.id, trigger) },
-    }),
-  }))];
+  }), ...nodes.map(node => {
+    const status = statusByNode.get(node.id) ?? node.data.node.status;
+    const reviewEvents = reviewsByNode.get(node.id);
+    return {
+      ...node,
+      selected: selected?.id === node.id,
+      ariaLabel: `${node.data.node.name}，${labels[status]}${reviewEvents ? '，待人工核对' : ''}`,
+      data: {
+        ...node.data,
+        node: status === node.data.node.status ? node.data.node : { ...node.data.node, status },
+        foreground: canvasActive,
+        updatesAvailable,
+        completedTaskId: completedTasksByNode.get(node.id),
+        reviewEvents,
+        onReview: reviewEvents ? (trigger: HTMLButtonElement) => openReviews(node.id, trigger) : undefined,
+      },
+    };
+  })];
   async function moveNode(dragged: WorkflowNode) {
     dragging.current = false;
     const position = { ...dragged.position };
@@ -401,7 +501,6 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     setDeletingId(null);
     requestAnimationFrame(focusMenuTrigger);
   }
-  const modalOpen = obscured || !!creation || !!groupDraft || !!edgeDraft || resetOpen || !!deletingNode || !!menu;
   const menuDeleteReason = menu?.nodeId ? deletionBlockReason(menu.nodeId) ?? (busy ? '请等待当前操作完成。' : null) : null;
   return <main className="workbench session-workbench">
     <header className="project-header">
@@ -467,7 +566,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       }} onPointerMove={event => { if (resizingDetails && detailsBody.current) resizeDetails(detailsBody.current.getBoundingClientRect().right - event.clientX); }} onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); setResizingDetails(false); }} onPointerCancel={() => setResizingDetails(false)} onLostPointerCapture={() => setResizingDetails(false)} onKeyDown={event => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeDetails((event.currentTarget.parentElement?.getBoundingClientRect().width ?? detailsWidth) + (event.key === 'ArrowLeft' ? 24 : -24)); }
       }} />
-      <SessionPane ref={session} snapshot={snapshot} runtime={runtime} execute={execute} nodeId={selected?.id ?? ''} busy={busy} error={error} onError={onError} reviewActions={reviewActions} obscured={modalOpen} visible={detailsOpen} resizingDetails={resizingDetails} onClose={closeDetails} onOpen={() => setDetailsOpen(true)} onSelect={setSelectedId} copyNoticeTarget={copyNoticeTarget} workRequest={workRequest} onDirty={onDirty} />
+      <SessionPane ref={session} snapshot={snapshot} runtime={runtime} execute={execute} nodeId={selected?.id ?? ''} busy={busy} error={error} onError={onError} reviewActions={reviewActions} obscured={modalOpen} visible={detailsOpen} resizingDetails={resizingDetails} onClose={closeDetails} onOpen={() => setDetailsOpen(true)} onSelect={setSelectedId} copyNoticeTarget={copyNoticeTarget} workRequest={workRequest} onDirty={onDirty} onObscured={setSessionOverlay} />
     </aside><div className="workflow-copy-notices" ref={setCopyNoticeTarget} /></div>
     {menu && <div className="canvas-context-menu action-menu" role="menu" aria-label="画布操作" ref={menuRef}>
       <button role="menuitem" onClick={() => create(menu.position, menu.nodeId)}><Icon name="plus" size={16} />{menu.nodeId ? '新增关联节点' : '新增节点'}</button>

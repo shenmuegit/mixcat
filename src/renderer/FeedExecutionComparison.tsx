@@ -40,6 +40,7 @@ export function useFeedExecutionComparison(snapshot: FeedSnapshot | null, active
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [selectedWeekday, selectWeekday] = useState<number | null>(null);
   const generation = snapshot?.generation, revision = snapshot?.revision, storageError = snapshot?.storageError;
 
   useEffect(() => {
@@ -65,14 +66,16 @@ export function useFeedExecutionComparison(snapshot: FeedSnapshot | null, active
   }, [active, calendar.day, calendar.timeZone, generation, revision, storageError, retry]);
 
   const comparison = generation === undefined || lastResult?.generation === generation ? lastResult : undefined;
-  return { comparison, loading, error, onRetry: () => setRetry(value => value + 1) };
+  return { comparison, loading, error, selectedWeekday, selectWeekday, onRetry: () => setRetry(value => value + 1) };
 }
 
-export function FeedExecutionComparisonCard({ comparison, loading, error, onRetry }: ReturnType<typeof useFeedExecutionComparison>) {
+export function FeedExecutionComparisonCard({ comparison, loading, error, selectedWeekday, selectWeekday, onRetry }: ReturnType<typeof useFeedExecutionComparison>) {
   const id = useId();
   return <section className="feed-execution-comparison" aria-labelledby={id}>
     <h3 id={id}>采集执行对比</h3>
-    {comparison && (comparison.collectionCount ? <ExecutionChart comparison={comparison} /> : <p className="feed-execution-caption">暂无采集记录</p>)}
+    {comparison && (comparison.collectionCount
+      ? <ExecutionChart comparison={comparison} selectedWeekday={selectedWeekday} selectWeekday={selectWeekday} />
+      : <p className="feed-execution-caption">暂无采集记录</p>)}
     {!comparison && loading && !error && <p className="feed-execution-caption" role="status">正在读取执行统计…</p>}
     {error && <div className="feed-execution-error">
       <p role="alert">执行统计读取失败。{error}{comparison && ' 当前显示上次读取的统计。'}</p>
@@ -81,15 +84,16 @@ export function FeedExecutionComparisonCard({ comparison, loading, error, onRetr
   </section>;
 }
 
-function ExecutionChart({ comparison }: { comparison: FeedExecutionComparison }) {
+function ExecutionChart({ comparison, selectedWeekday, selectWeekday }: {
+  comparison: FeedExecutionComparison; selectedWeekday: number | null; selectWeekday(index: number): void;
+}) {
   const { weeks, today, timeZone } = comparison;
   const [current, previous] = weeks;
-  const [selection, setSelection] = useState<number | null>(null);
   const [hovered, setHovered] = useState<number | null>(null);
   const [opened, setOpened] = useState<number | null>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
-  const selected = selection ?? current.days.findIndex(day => day.date === today);
+  const selected = selectedWeekday ?? current.days.findIndex(day => day.date === today);
   const highlighted = hovered ?? selected;
   const peak = Math.max(1, ...weeks.flatMap(week => week.days.map(day => day.count ?? 0)));
 
@@ -98,12 +102,16 @@ function ExecutionChart({ comparison }: { comparison: FeedExecutionComparison })
     event.preventDefault();
     setHovered(null);
     const next = index + (event.key === 'ArrowLeft' ? -1 : 1);
-    buttons.current[next]?.focus();
+    const button = buttons.current[next];
+    if (!button) return;
+    selectWeekday(next);
+    button.focus();
   }
 
   function open(index: number, target: HTMLButtonElement) {
     returnFocus.current = target;
-    setSelection(index);
+    setHovered(null);
+    selectWeekday(index);
     setOpened(index);
   }
 
@@ -125,24 +133,25 @@ function ExecutionChart({ comparison }: { comparison: FeedExecutionComparison })
     {comparison.unknownStartCount > 0 && <p className="feed-execution-caption">另有 {countText(comparison.unknownStartCount)}执行日期未确认</p>}
     <div className="feed-execution-axis"><span>{timeZone}</span><span>次</span></div>
     <div className="feed-execution-plot" role="group" aria-label="采集执行次数，使用左右方向键选择日期" onMouseLeave={() => setHovered(null)}>
-      {current.days.map((day, index) => <button type="button" key={index} className="feed-execution-day" data-highlighted={highlighted === index}
+      {current.days.map((day, index) => <button type="button" key={index} className="feed-execution-day" data-previewed={hovered === index}
         ref={button => { buttons.current[index] = button; }} tabIndex={selected === index ? 0 : -1} aria-haspopup="dialog"
+        aria-current={selected === index ? 'date' : undefined}
         aria-label={`周${weekdays[index]}，本周 ${dateText(day.date)} ${dayText(day)}，上周 ${dateText(previous.days[index].date)} ${dayText(previous.days[index])}`}
-        onFocus={() => { setSelection(index); setHovered(null); }} onMouseEnter={() => setHovered(index)} onKeyDown={event => move(event, index)}
+        onMouseEnter={() => setHovered(index)} onKeyDown={event => move(event, index)}
         onClick={event => open(index, event.currentTarget)}>
         <span className="feed-execution-pair" aria-hidden="true">{weeks.map((week, series) => {
           const value = week.days[index];
           return <span key={series} className="feed-execution-bar" data-series={series} data-state={value.count === 0 ? 'zero' : value.state}
             style={value.count ? { height: `${value.count * 100 / peak}%` } : undefined} />;
         })}</span>
-        <span aria-hidden="true">{weekdays[index]}</span>
+        <span className="feed-execution-weekday" aria-hidden="true">{weekdays[index]}</span>
       </button>)}
     </div>
     <div className="feed-execution-readings">{weeks.map((week, index) => <div key={weekNames[index]}>
       <span>{weekNames[index]} <time dateTime={week.days[highlighted].date}>{shortDate(week.days[highlighted].date)}</time></span>
       <strong>{dayText(week.days[highlighted])}</strong>
     </div>)}</div>
-    <button type="button" className="feed-execution-action" aria-haspopup="dialog" onClick={event => open(highlighted, event.currentTarget)}>查看明细</button>
+    <button type="button" className="feed-execution-action" aria-haspopup="dialog" onClick={event => open(selected, event.currentTarget)}>查看明细</button>
     {opened !== null && <ExecutionDetails index={opened} comparison={comparison} onClose={close} />}
   </div>;
 }

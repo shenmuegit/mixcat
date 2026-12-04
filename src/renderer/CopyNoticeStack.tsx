@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 import { Icon } from './Icon';
+import { PixelIcon } from './PixelIcon';
 
 const COPY_FEEDBACK_DURATION = 4000;
 const COPY_FEEDBACK_EXIT = 160;
-type CopyReceipt = { id: string; failed: boolean; trigger: HTMLButtonElement };
+const COPY_CONFIRMATION_DURATION = 160;
+type CopyReceipt = { id: string; failed: boolean; trigger: HTMLButtonElement; animateConfirmation: boolean };
 
 export interface CopyNoticeStackHandle {
   announce(id: string, failed: boolean, trigger: HTMLButtonElement): void;
@@ -25,9 +27,10 @@ export function CopyNoticeStack({ ref, reducedMotion = false }: {
       const container = stack.current;
       if (container?.scrollLeft) container.scrollLeft = 0;
       capturePositions();
-      setReceipts(current => [{ id, failed, trigger }, ...current.filter(receipt => receipt.id !== id)].slice(0, 3));
+      const animateConfirmation = !failed && !reducedMotion && trigger.isConnected && document.hasFocus() && !document.hidden;
+      setReceipts(current => [{ id, failed, trigger, animateConfirmation }, ...current.filter(receipt => receipt.id !== id)].slice(0, 3));
     },
-  }), [capturePositions]);
+  }), [capturePositions, reducedMotion]);
 
   const remove = useCallback((receipt: CopyReceipt) => {
     capturePositions();
@@ -56,6 +59,40 @@ export function CopyNoticeStack({ ref, reducedMotion = false }: {
   </div>;
 }
 
+function playCopyConfirmation(symbol: HTMLSpanElement) {
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const [check, paper] = symbol.querySelectorAll('svg');
+  const frontPage = paper?.querySelector('path:last-child');
+  if (motion.matches || !frontPage) return;
+
+  const timing = { duration: COPY_CONFIRMATION_DURATION, fill: 'backwards' } as const;
+  const confirmationStart = 100 / COPY_CONFIRMATION_DURATION;
+  const animations = [
+    paper.animate([
+      { opacity: 1, easing: 'step-end' },
+      { opacity: 0, offset: confirmationStart },
+      { opacity: 0 },
+    ], timing),
+    frontPage.animate([
+      { transform: 'none', easing: 'step-end' },
+      { transform: 'translate(-1px, -1px)', offset: 60 / COPY_CONFIRMATION_DURATION },
+      { transform: 'translate(-1px, -1px)' },
+    ], timing),
+    check.animate([
+      { clipPath: 'inset(0 100% 0 0)', easing: 'step-end' },
+      { clipPath: 'inset(0 6px 0 0)', offset: confirmationStart, easing: 'step-end' },
+      { clipPath: 'inset(0)' },
+    ], timing),
+  ];
+  const stop = () => animations.forEach(animation => animation.cancel());
+  const stopIfReduced = () => { if (motion.matches) stop(); };
+  motion.addEventListener('change', stopIfReduced);
+  return () => {
+    motion.removeEventListener('change', stopIfReduced);
+    stop();
+  };
+}
+
 function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt; onRemove(receipt: CopyReceipt): void; reducedMotion: boolean }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -63,6 +100,11 @@ function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt
   const paused = hovered || focused;
   const leaving = leavingReceipt === receipt;
   const clock = useRef({ receipt, remaining: COPY_FEEDBACK_DURATION });
+  const symbol = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (receipt.animateConfirmation && symbol.current) return playCopyConfirmation(symbol.current);
+  }, [receipt]);
 
   useEffect(() => {
     if (clock.current.receipt !== receipt) clock.current = { receipt, remaining: COPY_FEEDBACK_DURATION };
@@ -88,7 +130,10 @@ function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt
         aria-hidden={leaving || undefined} onPointerEnter={event => { if (event.pointerType !== 'touch') setHovered(true); }}
         onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
-        <Icon name={receipt.failed ? 'alert' : 'check'} size={16} />
+        <span ref={symbol} className="message-copy-notice-symbol" aria-hidden="true">
+          <PixelIcon name={receipt.failed ? 'alert' : 'check'} />
+          {!receipt.failed && <PixelIcon name="copy" className="message-copy-notice-paper" />}
+        </span>
         <span>{receipt.failed ? '复制失败，请重试' : '已复制'}</span>
         <button type="button" className="icon-button" aria-label="关闭通知" disabled={leaving} onClick={event => {
           if (document.activeElement === event.currentTarget) receipt.trigger.focus({ preventScroll: true });

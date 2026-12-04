@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { projectDirectory } from '../src/core/paths.ts';
+import { createCollection, openFeedFixture, reloadFeed } from './feed-electron-fixture.mjs';
+
+const rail = label => `.icon-rail button[aria-label="${label}"]`;
+const drawer = 'button[aria-controls=workspace-sidebar-content]';
+const chart = '.feed-execution-comparison';
+const day = weekday => `${chart} .feed-execution-day:nth-child(${weekday})`;
+const details = 'dialog[aria-label="采集执行明细"]';
+const readings = `${chart} .feed-execution-readings time`;
+const projectCards = '.project-home .project-card';
+const projects = ['像素导航项目', '像素导航测试项目抽屉中截断时仍展示完整的项目名称'];
+
+test('the compiled workspace shows pixel navigation at its existing controls', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-11T12:00:00Z') });
+  const f = await openFeedFixture(t, { async prepare(engine, fixture) {
+    for (const [index, name] of projects.entries()) {
+      await engine.command({ type: 'create_project', name, root: projectDirectory(fixture, `project-${index}`) });
+    }
+    await createCollection({ engine }, '像素日期采集');
+  } });
+  await f.rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await f.rpc('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await reloadFeed(f);
+  const resize = async (width, height, scale) => {
+    await f.rpc('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
+    await f.poll(() => f.evaluate(`innerWidth === ${width} && innerHeight === ${height} && devicePixelRatio === ${scale}`));
+  };
+  const focus = selector => f.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+  const focused = selector => f.evaluate(`document.activeElement.matches(${JSON.stringify(selector)})`);
+  const current = () => f.evaluate("document.querySelector('.icon-rail [aria-current=page]').ariaLabel");
+  const waitFrames = () => f.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  const measureDrawer = width => f.poll(() => f.evaluate(`document.querySelector('.workspace-sidebar').getBoundingClientRect().width === ${width}`));
+  const dates = selector => f.evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), value => value.dateTime)`);
+  await resize(1460, 960, 1);
+  await f.poll(() => f.evaluate(`document.querySelector('${chart}')?.textContent.includes('UTC')`));
+  await f.poll(() => f.evaluate(`getComputedStyle(document.querySelector('${chart} .feed-execution-data')).opacity === '1'`));
+  await f.screenshot('pixel-navigation-rail.png');
+
+  const railIcons = () => f.evaluate(`Array.from(document.querySelectorAll('.icon-rail button'), button => {
+      const svg = button.querySelector('svg');
+      const { width, height } = svg.getBoundingClientRect();
+      return [button.ariaLabel, button.title, svg.dataset.pixelIcon ?? null, width, height];
+    })`);
+  const expectedRail = [
+    ['项目', '项目', 'folder', 24, 24],
+    ['信息流', '信息流', 'article', 24, 24],
+    ['笔记', '笔记', 'note', 24, 24],
+    ['画布', '画布', 'image', 24, 24],
+    ['知识库', '知识库', 'book', 24, 24],
+    ['设置', '设置', 'sliders', 24, 24],
+  ];
+  assert.deepEqual(await railIcons(), expectedRail);
+  assert.equal(await current(), '信息流');
+  await f.evaluate(`(() => {
+    window.railCornerChanges = [];
+    document.querySelector('.icon-rail').addEventListener('transitionrun', event => {
+      if (event.propertyName === 'clip-path') window.railCornerChanges.push(event.target.ariaLabel);
+    });
+  })()`);
+  await focus(rail('信息流'));
+  const space = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32 };
+  await f.rpc('Input.dispatchKeyEvent', { ...space, type: 'keyDown', text: ' ' });
+  assert.equal(await f.evaluate(`getComputedStyle(document.querySelector('${rail('信息流')} svg')).translate`), '0px 2px');
+  await f.rpc('Input.dispatchKeyEvent', { ...space, type: 'keyUp' });
+  await f.pressKey('Tab', 'Tab', 9);
+  assert.equal(await focused(`${rail('笔记')}:focus-visible`), true);
+  assert.equal(await current(), '信息流');
+  await f.pressKey('Enter', 'Enter', 13);
+  await f.poll(() => f.evaluate("window.railCornerChanges.filter(label => label === '笔记').length === 2"));
+  assert.equal(await current(), '笔记');
+  await f.pressKey('Enter', 'Enter', 13);
+  await waitFrames();
+  assert.deepEqual(await f.evaluate('window.railCornerChanges'), ['笔记', '笔记']);
+
+  await f.click(rail('项目'));
+  const projectIcon = svg => f.evaluate(`Array.from(document.querySelectorAll('${svg}'), element => {
+    const { width, height } = element.getBoundingClientRect();
+    return [element.dataset.pixelIcon, width, height];
+  })`);
+  assert.deepEqual(await projectIcon(`${projectCards} .project-icon > svg`), [['folder', 24, 24], ['folder', 24, 24]]);
+  assert.deepEqual(await projectIcon('.sidebar-project-list svg'), [['folder-small', 14, 14], ['folder-small', 14, 14]]);
+  await focus(projectCards);
+  await f.pressKey('F10', 'F10', 121, 8);
+  await f.poll(() => f.evaluate("document.querySelector('#project-operations-menu')?.contains(document.activeElement)"));
+  await f.pressKey('Escape', 'Escape', 27);
+  assert.equal(await focused(projectCards), true);
+  for (const name of projects) {
+    await f.click('#sidebar-project-list button', name);
+    await f.poll(() => f.evaluate(`!!document.querySelector('.session-workbench')
+      && document.querySelector('#sidebar-project-list [aria-current=page]:enabled .sidebar-project-name')?.textContent === ${JSON.stringify(name)}`));
+    const activeProject = await f.evaluate(`(() => {
+      const active = document.querySelector('#sidebar-project-list [aria-current=page]');
+      return [active.querySelector('.sidebar-project-name').title, getComputedStyle(active, '::before').visibility];
+    })()`);
+    assert.deepEqual(activeProject, [name, 'visible']);
+  }
+  await f.click(rail('项目'));
+  await f.poll(() => f.evaluate(`document.querySelectorAll('${projectCards}').length === 2`));
+  await f.screenshot('pixel-navigation-projects-100.png');
+
+  const frame = () => f.evaluate(`Array.from(document.querySelectorAll('${drawer} svg'), svg => {
+    const bounds = svg.getBoundingClientRect();
+    return [svg.dataset.pixelIcon, bounds.width, bounds.height, getComputedStyle(svg).opacity];
+  })`);
+  await measureDrawer(220);
+  assert.deepEqual(await frame(), [['drawer', 16, 16, '1'], ['drawer-open', 16, 16, '0']]);
+  await focus(drawer);
+  await f.pressKey('Enter', 'Enter', 13);
+  await measureDrawer(32);
+  assert.deepEqual(await frame(), [['drawer', 16, 16, '0'], ['drawer-open', 16, 16, '1']]);
+  await f.click(drawer);
+  await measureDrawer(220);
+
+  await f.click(rail('信息流'));
+  await f.poll(() => f.evaluate(`document.querySelector('${day(3)}')?.matches('[aria-current=date]')`));
+  await resize(1150, 800, 1.25);
+  await measureDrawer(180);
+  assert.deepEqual(await railIcons(), expectedRail);
+  const monday = await f.evaluate(`(() => {
+    const { x, y, width, height } = document.querySelector('${day(1)}').getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`);
+  await f.rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...monday });
+  await f.poll(async () => (await dates(readings))[0] === '2026-03-09');
+  const corners = weekday => f.evaluate(`['::before', '::after'].map(pseudo => {
+    const style = getComputedStyle(document.querySelector('${day(weekday)} .feed-execution-weekday'), pseudo);
+    return [style.width, style.height, style.opacity];
+  })`);
+  assert.deepEqual(await corners(3), [['2px', '2px', '1'], ['2px', '2px', '1']]);
+  assert.deepEqual(await corners(1), [['2px', '2px', '0'], ['2px', '2px', '0']]);
+  await focus(day(3));
+  await f.pressKey('ArrowLeft', 'ArrowLeft', 37);
+  assert.equal(await focused(`${day(2)}[aria-current=date]:focus-visible`), true);
+  assert.deepEqual(await dates(readings), ['2026-03-10', '2026-03-03']);
+  await f.screenshot('pixel-navigation-feed-180-125.png');
+  await f.pressKey('Enter', 'Enter', 13);
+  await f.poll(() => f.evaluate(`document.querySelector('${details}')?.open`));
+  assert.deepEqual(await dates(`${details} h3 time`), ['2026-03-10', '2026-03-03']);
+  await f.pressKey('Escape', 'Escape', 27);
+  await f.poll(() => focused(day(2)));
+  await f.click(day(1));
+  await f.poll(() => f.evaluate(`document.querySelector('${details}')?.open`));
+  assert.deepEqual(await dates(`${details} h3 time`), ['2026-03-09', '2026-03-02']);
+  await f.pressKey('Escape', 'Escape', 27);
+  await f.poll(() => focused(day(1)));
+
+  await f.click(rail('设置'));
+  await f.click('.theme-choice:has(input[value=dark])');
+  await f.poll(() => f.evaluate("document.documentElement.dataset.theme === 'dark'"));
+  await f.click(rail('信息流'));
+  await f.poll(() => f.evaluate(`document.querySelector('${day(1)}')?.matches('[aria-current=date]')`));
+  assert.deepEqual(await dates(readings), ['2026-03-09', '2026-03-02']);
+  await resize(1100, 720, 1.25);
+  await f.poll(() => f.evaluate("!!document.querySelector('.app-shell-compact')"));
+  await measureDrawer(32);
+  await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await focus(drawer);
+  await f.pressKey(' ', 'Space', 32);
+  await measureDrawer(180);
+  assert.deepEqual(await frame(), [['drawer', 16, 16, '1'], ['drawer-open', 16, 16, '0']]);
+  await f.screenshot('pixel-navigation-compact-125-dark.png');
+  await focus(day(1));
+  await f.pressKey('Escape', 'Escape', 27);
+  await measureDrawer(32);
+  assert.equal(await focused(drawer), true);
+});

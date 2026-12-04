@@ -40,8 +40,16 @@
   pointer-events: auto;
   transition: opacity var(--copy-notice-fade) ease-out, transform var(--copy-notice-fade) ease-out;
 }
-.message-copy-notice > svg { color: var(--theme-success); }
-.message-copy-notice[data-failed] > svg { color: var(--theme-danger); }
+.message-copy-notice-symbol {
+  display: grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--copy-notice-symbol-color, var(--theme-success));
+}
+.message-copy-notice-symbol > svg { grid-area: 1 / 1; }
+.message-copy-notice-paper { opacity: 0; }
+.message-copy-notice[data-failed] { --copy-notice-symbol-color: var(--theme-danger); }
 .message-copy-notice .icon-button { width: 32px; height: 32px; padding: 0; }
 .message-copy-notice-row[data-leaving] { grid-template-rows: 0fr; }
 .message-copy-notice[data-leaving] { opacity: 0; transform: translateY(6px); pointer-events: none; }
@@ -54,4 +62,7 @@
 @media (prefers-reduced-motion: reduce) {
   .message-copy-notice-row, .message-copy-notice { transition: none; }
   .message-copy-notice[data-leaving] { transform: none; }
+}
+@media (forced-colors: active) {
+  .message-copy-notice-symbol { color: CanvasText; }
 }

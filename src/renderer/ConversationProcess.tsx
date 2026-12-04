@@ -106,6 +106,13 @@ export function useArrivingRecords(ids: string[], scope: string | undefined, liv
   return new Set(live && old && old.scope === scope ? ids.filter(id => !old.ids.has(id)) : []);
 }
 
+export function nudgePixelIcon(icon: Element | null | undefined, transform: string, duration: number) {
+  if (!icon || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  icon.getAnimations().find(animation => animation.id === 'pixel-action-nudge')?.cancel();
+  const motion = icon.animate([{ transform }, { transform: 'none' }], { duration, easing: 'steps(2, end)' });
+  motion.id = 'pixel-action-nudge';
+}
+
 export function ExecutionRecordGroup({ count, state, title, historical = false, children }: {
   count: number; state?: 'active' | 'failed'; title?: string; historical?: boolean; children: ReactNode;
 }) {

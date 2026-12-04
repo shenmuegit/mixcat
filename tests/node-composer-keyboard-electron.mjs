@@ -20,7 +20,7 @@ const image={type:'localImage',path:${JSON.stringify(path('attachment.png'))}};
 const file=(artifact_id,name)=>({type:'text',text:'附件：'+name,mixcatAttachment:{artifact_id,name,path:${JSON.stringify(path('artifacts'))}+'/'+name}});
 const fileA='内容校对参考资料与背景研究访谈纪要及原始引用清单（修订版）.md';
 const fileB='最终证据与来源索引和跨部门交接资料说明（供审阅）.txt';
-let attachmentChoices=0, fileMode;
+let attachmentChoices=0, fileMode, finishAttachment;
 window.mixcat={panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},
 chooseAttachments:async()=>{
   if(fileMode==='fail')throw Error("Error invoking remote method 'mixcat:attachments': Error: 本地文件暂不可读取。");
@@ -30,6 +30,7 @@ chooseAttachments:async()=>{
   if(fileMode==='add')return [file('document-c','补充材料.txt')];
   if(fileMode==='media')return Array.from({length:7},(_,index)=>({...image,mixcatAttachment:{artifact_id:'media-'+index,name:'审阅图片 '+index+'.png',path:image.path}}));
   if(fileMode==='media-replacement')return [{...image,mixcatAttachment:{artifact_id:'media-replacement',name:'审阅图片替换.png',path:image.path}}];
+  if(fileMode==='focus-late')return new Promise(resolve=>{finishAttachment=()=>resolve([file('late-focus','回到会话后显示.txt')]);});
   return (++attachmentChoices===1?['removed','kept']:['replacement']).map(artifact_id=>({...image,mixcatAttachment:{artifact_id,name:'同名附件.png',path:image.path}}));
 },
 previewAttachment:async(_project,node,id,thumbnail)=>{
@@ -77,6 +78,7 @@ window.fixture.startReply=()=>setSnapshot(s=>({...s,nodes:s.nodes.map(node=>node
 window.fixture.guides=()=>commands.filter(command=>command.type==='steer_node_message');
 window.fixture.editor=(id='task-instruction')=>EditorView.findFromDOM(document.getElementById(id));
 window.fixture.fileMode=value=>{fileMode=value};
+window.fixture.releaseAttachment=()=>finishAttachment?.();
 window.fixture.fileName=()=>fileA;
 window.fixture.longTitle=(name,resource)=>{
   setSnapshot(s=>({...s,nodes:s.nodes.map(node=>node.id==='b'?{...node,name}:node),conversation:[...s.conversation,
@@ -96,6 +98,8 @@ async function keyPress(key, windowsVirtualKeyCode) {
 }
 try {
   await poll(() => evaluate("!!document.querySelector('#task-instruction')"));
+  assert(await evaluate(`!!document.querySelector('.session-send [data-pixel-icon="arrow-up"]')
+    && !!document.querySelector('.session-attach [data-pixel-icon="plus"]')`), 'PX-018 and PX-020 render pixel actions in the real composer');
   await evaluate('window.fixture.appendHistory(0, 24)');
   await poll(() => evaluate("!!document.querySelector('[data-entry-id=history-23]')"));
   await poll(() => evaluate("(()=>{const e=document.querySelector('.session-scroll');return e.scrollHeight-e.clientHeight-e.scrollTop<2})()"));
@@ -324,6 +328,8 @@ try {
   await fill('#task-instruction', '先用三句话总结当前进展');
   await click('.node-composer button[type=submit]', '发送');
   await poll(() => evaluate(`document.querySelector(${JSON.stringify(queue)})?.innerText.includes('先用三句话总结当前进展')`));
+  assert(await evaluate(`!!document.querySelector('[data-queued-message="queued-7"] small [data-pixel-icon="clock"]')
+    && !!document.querySelector('[data-queued-message="queued-7"] button [data-pixel-icon="arrow-right"]')`));
   assert.equal(await evaluate(`document.querySelector('.session-scroll').innerText.includes('先用三句话总结当前进展')`), false);
   assert(await evaluate(`document.querySelector(${JSON.stringify(queue)}).getBoundingClientRect().bottom<=document.querySelector('.node-composer .reference-editor-input').getBoundingClientRect().top`));
   await screenshot('queued-messages.png');
@@ -466,5 +472,24 @@ try {
   await poll(() => evaluate(`window.fixture.messages().length === ${messagesBefore + 1}`));
   assert.deepEqual(await evaluate('window.fixture.messages().at(-1).input.map(value => value.mixcatAttachment.artifact_id)'),
     ['document-b', 'document-c', 'media-0', 'media-1', 'media-replacement', 'media-3', 'media-4', 'media-5']);
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await evaluate(`Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true });
+    window.dispatchEvent(new Event('focus')); window.fixture.fileMode('focus-late')`);
+  await click('.session-attach');
+  await poll(() => evaluate(`document.querySelector('.session-attach').disabled`));
+  await evaluate(`Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
+    window.dispatchEvent(new Event('blur')); window.fixture.releaseAttachment()`);
+  await poll(() => evaluate(`!!document.querySelector('[data-attachment-id=late-focus]')`));
+  assert(await evaluate(`(() => {
+    const tile = document.querySelector('[data-attachment-id=late-focus]'), bounds = tile.getBoundingClientRect();
+    const cue = tile.querySelector('.session-attachment-cue').getBoundingClientRect();
+    return cue.left >= bounds.left && cue.right <= bounds.right && cue.top >= bounds.top && cue.bottom <= bounds.bottom;
+  })()`), 'the two-cell cue is contained by the newly attached tile');
+  assert.equal(await evaluate(`document.querySelector('[data-attachment-id=late-focus]').getAnimations({subtree:true})
+    .some(animation => animation.id === 'pixel-attachment-arrive')`), false);
+  await evaluate(`Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => true });
+    window.dispatchEvent(new Event('focus'))`);
+  await poll(() => evaluate(`document.querySelector('[data-attachment-id=late-focus]').getAnimations({subtree:true})
+    .some(animation => animation.id === 'pixel-attachment-arrive' && animation.effect.getTiming().duration === 140)`));
   console.log(JSON.stringify({ fixture, readingPosition: 'passed', editorLayout: 'passed', enterSend: 'passed', ctrlNewline: 'passed', composition: 'passed', references: 'passed', limitsAndDisabled: 'passed', attachmentsAndDrafts: 'passed', otherEditors: 'passed' }));
 } finally { await driver.close(); }

@@ -250,20 +250,20 @@ try {
   assert.equal(keyboard.position.x, plan.position.x + 300); assert(keyboard.position.y>child.position.y);
   await click('.react-flow__node[data-id="plan"] h3'); await fill('#task-instruction', 'hold busy node for layout check'); await click('.node-composer button', '发送');
   await poll(async () => (await state()).nodes.find(n => n.id === 'plan').status === 'running');
-  const activityDot = '.current-activity[data-status=running] .node-status-dot';
-  await poll(() => evaluate(`!!document.querySelector('${activityDot}')`));
-  assert(await evaluate("getComputedStyle(document.querySelector('.react-flow__node[data-id=plan] .node-status-dot'), '::after').animationName === 'none'"));
+  const activityLights = '.current-activity[data-status=running] .pixel-node-status-lights';
+  await poll(() => evaluate(`!!document.querySelector('${activityLights}')`));
+  assert(await evaluate("document.querySelector('.react-flow__node[data-id=plan] .pixel-node-status').getAnimations({subtree:true}).every(animation => animation.effect.getTiming().iterations !== Infinity)"));
   if (await evaluate('!document.hidden')) {
     await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
     await evaluate("window.dispatchEvent(new Event('focus'))");
-    await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityDot}'), '::after').animationName === 'node-status-breathe'`));
+    await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityLights}')).animationName === 'pixel-node-live'`));
   }
   await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-  await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityDot}'), '::after').display === 'none'`));
+  await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityLights}')).animationName === 'none'`));
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await rpc('Emulation.setFocusEmulationEnabled', { enabled: false });
   await evaluate("Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false }); window.dispatchEvent(new Event('blur'))");
-  await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityDot}'), '::after').animationName === 'none'`));
+  await poll(() => evaluate(`getComputedStyle(document.querySelector('${activityLights}')).animationName === 'none'`));
   await evaluate("delete document.hasFocus; window.dispatchEvent(new Event('focus'))");
   await keyboardMenu('.flow-wrap');
   await click('[role=menuitem]', '项目会话历史');
@@ -516,7 +516,7 @@ try {
 
   await click('.node-controls button', '暂停节点');
   await poll(() => evaluate("document.querySelector('.current-activity[data-status=paused]')?.textContent.trim() === '已暂停'"));
-  assert.equal(await evaluate("getComputedStyle(document.querySelector('.current-activity .node-status-dot'), '::after').animationName"), 'none');
+  assert.equal(await evaluate("document.querySelector('.current-activity .pixel-node-status').getAnimations({subtree:true}).length"), 0);
   assert.equal(await evaluate("document.querySelector('.current-activity').getAnimations().length"), 0);
   await screenshot('node-activity-paused.png');
   await click('.node-controls button', '启用节点');

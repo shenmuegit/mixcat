@@ -77,7 +77,9 @@
 
 .workspace-sidebar nav .feed-execution-day > span { width: 100%; font-size: 11px; }
 
-.workspace-sidebar nav .feed-execution-day:is(:hover, [data-highlighted=true]) {
+.workspace-sidebar nav .feed-execution-day:hover { background: transparent; }
+
+.workspace-sidebar nav .feed-execution-day[data-previewed=true] {
   background: var(--theme-accent-bg);
   color: var(--theme-text);
 }
@@ -85,6 +87,31 @@
 .workspace-sidebar nav .feed-execution-day:focus-visible {
   outline: 2px solid var(--theme-accent);
   outline-offset: -2px;
+}
+
+.feed-execution-weekday { position: relative; border-radius: 2px; }
+
+.feed-execution-weekday::before,
+.feed-execution-weekday::after {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  background: currentColor;
+  content: '';
+  opacity: 0;
+  pointer-events: none;
+}
+
+.feed-execution-weekday::before { top: 2px; right: 2px; }
+.feed-execution-weekday::after { bottom: 2px; left: 2px; }
+
+.feed-execution-day[aria-current=date] > .feed-execution-weekday { background: var(--theme-accent-bg); color: var(--theme-accent); }
+.feed-execution-day[aria-current=date] > .feed-execution-weekday::before,
+.feed-execution-day[aria-current=date] > .feed-execution-weekday::after { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .feed-execution-day[aria-current=date] > .feed-execution-weekday::before { transition: opacity 60ms step-start; }
+  .feed-execution-day[aria-current=date] > .feed-execution-weekday::after { transition: opacity 60ms step-start 60ms; }
 }
 
 .feed-execution-pair {
@@ -184,6 +211,32 @@ dialog.feed-execution-details { width: min(640px, calc(100vw - 32px)); }
 .feed-execution-detail-weeks li time { font-variant-numeric: tabular-nums; }
 .feed-execution-detail-weeks li small { color: var(--theme-muted); font-size: 12px; }
 .feed-execution-detail-weeks li span { grid-column: 1 / -1; color: var(--theme-muted); font-size: 12px; }
+
+@media (forced-colors: active) {
+  .workspace-sidebar nav .feed-execution-day[data-previewed=true] {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: inset 0 0 0 1px GrayText;
+  }
+
+  .workspace-sidebar nav .feed-execution-day:focus-visible,
+  .workspace-sidebar nav .feed-execution-action:focus-visible { outline-color: Highlight; }
+
+  .feed-execution-day[aria-current=date] > .feed-execution-weekday {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  :is(.feed-execution-swatch, .feed-execution-bar) { forced-color-adjust: none; }
+  :is(.feed-execution-swatch, .feed-execution-bar)[data-series='0'] { background: CanvasText; }
+  :is(.feed-execution-swatch, .feed-execution-bar)[data-series='1'] {
+    background: repeating-linear-gradient(135deg, CanvasText 0 1px, Canvas 1px 3px);
+  }
+
+  .feed-execution-bar:is([data-state=missing], [data-state=future]) { border-color: CanvasText; background: none; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .feed-execution-data { animation: none; }

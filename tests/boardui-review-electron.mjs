@@ -25,7 +25,7 @@ test('the desktop review runs the current catalogue and its cases in isolation',
       'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css',
       'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css', 'src/renderer/ConversationProcess.tsx',
       'src/renderer/workspace-disclosure.ts', 'src/shared/native-records.ts',
-      'src/renderer/CopyNoticeStack.tsx', 'src/renderer/CopyNoticeStack.css',
+      'src/renderer/CopyNoticeStack.tsx', 'src/renderer/CopyNoticeStack.css', 'src/renderer/PixelIcon.tsx',
       'src/renderer/ReviewCount.tsx', 'src/renderer/ReviewCount.css'].includes(path)));
   assert.deepEqual(new Set(inputs.desktopImports), new Set(['electron', 'node:fs', 'node:path']));
   assert.deepEqual(inputs.rendererImports, []);

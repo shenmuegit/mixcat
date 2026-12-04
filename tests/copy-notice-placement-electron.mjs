@@ -8,6 +8,7 @@ const query = selector => `document.querySelector(${JSON.stringify(selector)})`;
 const messages = '.session-scroll';
 const firstCopy = '[data-entry-id="source"] button[aria-label="复制消息"]';
 const resource = '[data-entry-id="source"] .resource-actions button';
+const jumpLatest = '.session-jump-latest';
 const notice = '.message-copy-notice:not([data-leaving])';
 const closeNotice = 'button[aria-label="关闭通知"]';
 const draft = '仍要发送的核对说明';
@@ -50,7 +51,7 @@ for (const template of ['workflow', 'comfyui']) {
     await click('.icon-rail button[aria-label="项目"]');
     await click('#sidebar-project-list button,.project-card', projectName);
     await rpc('Emulation.setDeviceMetricsOverride', { width: 880, height: 576, deviceScaleFactor: 1.25, mobile: false });
-    await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await poll(() => evaluate(`innerWidth === 880 && !!${query('.app-shell-compact .session-scroll')}`));
     if (comfy) {
       await poll(() => evaluate(`${query('.comfy-workspace .project-statusbar')}?.textContent.includes('原生画布已就绪')`));
@@ -66,6 +67,27 @@ for (const template of ['workflow', 'comfyui']) {
     } })`);
     await fill('#task-instruction', draft);
     await evaluate(`${query(messages)}.focus({ preventScroll: true })`);
+    await key('End', 'End', 35);
+    await poll(() => evaluate(`(() => {
+      const scroll = ${query(messages)};
+      return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 3;
+    })()`));
+    await evaluate(`window.jumpAppearance = new Promise(resolve => {
+      const observer = new MutationObserver(() => {
+        const button = ${query(jumpLatest)};
+        if (!button) return;
+        observer.disconnect();
+        const glyph = button.querySelector('svg');
+        resolve({ icon: glyph.dataset.pixelIcon, width: glyph.getBoundingClientRect().width,
+          duration: glyph.getAnimations()[0]?.effect.getTiming().duration });
+      });
+      observer.observe(document.querySelector('.session-jump-slot'), { childList: true });
+    }); true`);
+    await key('PageUp', 'PageUp', 33);
+    await t.test('PX-021 Page Up reveals a 14 px down arrow with a 120 ms entrance', async () => {
+      assert.deepEqual(await evaluate('window.jumpAppearance'), { icon: 'arrow-down', width: 14, duration: 120 });
+    });
+    await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await key('Home', 'Home', 36);
     await poll(() => evaluate(`${query(messages)}.scrollTop === 0`));
 
@@ -78,7 +100,22 @@ for (const template of ['workflow', 'comfyui']) {
     await click(firstCopy);
     await poll(() => evaluate(`${query(notice)}?.textContent.includes('已复制')`));
     assert.equal(await evaluate('window.copiedText'), '首行核对材料。\n\n请打开资料核对原始记录。');
+    await t.test('PX-022 and PX-023 show a pixel copy button and immediate static confirmation with reduced motion', async () => {
+      const glyphs = await evaluate(`(() => {
+        const copy = ${query(firstCopy)}.querySelector('svg');
+        const check = ${query(notice)}.querySelector('svg');
+        const rect = check.parentElement.getBoundingClientRect();
+        return { copy: copy.dataset.pixelIcon, copySize: copy.getBoundingClientRect().width, check: check.dataset.pixelIcon,
+          noticeSize: [rect.width, rect.height], decorative: copy.getAttribute('aria-hidden') === 'true' &&
+            (check.getAttribute('aria-hidden') === 'true' || !!check.closest('[aria-hidden="true"]')),
+          checkAnimationCount: check.getAnimations().length, checkVisible: check.checkVisibility({ opacityProperty: true }) &&
+            getComputedStyle(check).clipPath === 'none' };
+      })()`);
+      assert.deepEqual(glyphs, { copy: 'copy', copySize: 14, check: 'check', noticeSize: [16, 16], decorative: true,
+        checkAnimationCount: 0, checkVisible: true });
+    });
     assert.deepEqual(await geometry(), before, 'showing a receipt preserves the canvas, messages and composer bounds');
+    await screenshot(`PX-copy-controls-${template}.png`);
     await key('Tab', 'Tab', 9);
     await poll(() => evaluate(`document.activeElement === ${query(resource)}`));
     const placement = await evaluate(`(() => {
@@ -130,14 +167,18 @@ for (const template of ['workflow', 'comfyui']) {
       await evaluate(`${query(messages)}.focus({ preventScroll: true })`);
       await key('Home', 'Home', 36);
       await poll(() => evaluate(`${query(messages)}.scrollTop === 0`));
-      await click(firstCopy);
+      await evaluate(`window.copiedText = ''; ${query(firstCopy)}.focus({ preventScroll: true })`);
+      await key('Enter', 'Enter', 13);
       await poll(() => evaluate(`!!${query(notice)}`));
-      await click('.session-jump-latest', '回到最新');
+      assert.equal(await evaluate('window.copiedText'), '首行核对材料。\n\n请打开资料核对原始记录。');
+      await evaluate(`${query(jumpLatest)}.focus({ preventScroll: true })`);
+      await key('Enter', 'Enter', 13);
       await poll(() => evaluate(`(() => {
         const scroll = ${query(messages)};
-        return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 3;
+        return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 3 && document.activeElement === scroll;
       })()`));
       assert(await evaluate(`!!${query(notice)}`), 'jumping to the latest message keeps the receipt active');
+      assert.equal(await evaluate(editorText('#task-instruction')), editedDraft);
     }
     if (comfy) {
       const footerStack = '.comfy-canvas-status .message-copy-notices';
@@ -196,14 +237,21 @@ for (const template of ['workflow', 'comfyui']) {
       })()`), 'three complete cards are visible at the same time in a wide window');
       await screenshot('019-copy-stack-comfyui.png');
       await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+      const sourceReceipt = `${footerStack} [data-message-id="source"]`;
+      await evaluate(`window.sourceReceipt = ${query(sourceReceipt)}; true`);
+      assert(await evaluate(`!!window.sourceReceipt && !window.sourceReceipt.querySelector('svg')?.getAnimations().length`),
+        'changing the motion preference leaves the prior confirmation at rest');
       const movesOtherCards = (selector, newestId) => evaluate(`new Promise(resolve => {
         const stack = ${query(footerStack)};
         const observer = new MutationObserver(() => {
           if (stack.firstElementChild?.dataset.messageId !== ${JSON.stringify(newestId)}) return;
           observer.disconnect();
-          resolve([...stack.children].some(row => row.getAnimations().some(animation =>
+          const glyph = stack.firstElementChild.querySelector('[data-pixel-icon="check"]');
+          const reordered = [...stack.children].some(row => row.getAnimations().some(animation =>
             animation.id === 'copy-notice-reorder' && animation.effect.getTiming().duration === 140 &&
-            Math.abs(new DOMMatrix(animation.effect.getKeyframes()[0].transform).m41) > 8)));
+            Math.abs(new DOMMatrix(animation.effect.getKeyframes()[0].transform).m41) > 8));
+          resolve({ reordered, sameCard: stack.firstElementChild === window.sourceReceipt,
+            confirmationDuration: glyph?.getAnimations()[0]?.effect.getTiming().duration });
         });
         observer.observe(stack, { childList: true });
         ${query(selector)}.click();
@@ -211,11 +259,28 @@ for (const template of ['workflow', 'comfyui']) {
       })`);
       const waitForRest = () => poll(() => evaluate(`![...${query(footerStack)}.children].some(row =>
         row.getAnimations().some(animation => animation.id === 'copy-notice-reorder'))`));
-      assert(await movesOtherCards(firstCopy, 'source'), 're-copying the oldest receipt animates the horizontal reorder');
+      const repeated = await movesOtherCards(firstCopy, 'source');
+      assert(repeated.reordered, 're-copying the oldest receipt animates the horizontal reorder');
+      await t.test('PX-023 a new receipt replays 160 ms confirmation in the same card', () => {
+        assert(repeated.sameCard);
+        assert.equal(repeated.confirmationDuration, 160);
+      });
       await waitForRest();
-      assert(await movesOtherCards(lastCopy, 'message-47'), 'adding another receipt shifts existing cards over 140 ms');
+      assert((await movesOtherCards(lastCopy, 'message-47')).reordered, 'adding another receipt shifts existing cards over 140 ms');
       await waitForRest();
-      assert(await movesOtherCards(lastNoticeClose, 'source'), 'closing the newest receipt shifts existing cards over 140 ms');
+      assert((await movesOtherCards(lastNoticeClose, 'source')).reordered, 'closing the newest receipt shifts existing cards over 140 ms');
+      await evaluate('window.rejectClipboardWrite = true');
+      await click(lastCopy);
+      await poll(() => evaluate(`!!${query(lastNoticeClose)}?.closest('.message-copy-notice[data-failed]')`));
+      await t.test('PX-023 clipboard failure shows a static alert and its existing message', async () => {
+        const failed = await evaluate(`(() => {
+          const card = ${query(lastNoticeClose)}.closest('.message-copy-notice');
+          const glyph = card.querySelector('svg');
+          return { icon: glyph.dataset.pixelIcon, animations: glyph.getAnimations().length,
+            text: card.textContent };
+        })()`);
+        assert.deepEqual(failed, { icon: 'alert', animations: 0, text: '复制失败，请重试' });
+      });
       await click('.comfy-canvas-footer > button', '安全关闭画布');
       await poll(() => evaluate(`${query('.comfy-native-frame h3')}?.textContent === '画布已关闭'`));
     }

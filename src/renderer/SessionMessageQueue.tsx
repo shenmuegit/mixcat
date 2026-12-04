@@ -1,4 +1,7 @@
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { NativeInput, TaskView } from '../shared/types';
+import { nudgePixelIcon, useArrivingRecords } from './ConversationProcess';
+import { PixelIcon } from './PixelIcon';
 
 function messagePreview(task: TaskView) {
   const input = Array.isArray(task.input) ? task.input as NativeInput[] : [];
@@ -9,17 +12,48 @@ function messagePreview(task: TaskView) {
   return [body, materials].filter(Boolean).join(' · ') || task.instruction;
 }
 
-export function SessionMessageQueue({ messages, active, paused, busy, onSteer, onCheck, onRetry }: {
+function stopQueueMotion(list: HTMLElement | null) {
+  for (const motion of list?.getAnimations({ subtree: true }) ?? []) {
+    if (motion.id === 'pixel-queue-arrive') motion.cancel();
+  }
+}
+
+export function SessionMessageQueue({ messages, active, paused, busy, scope, foreground, onSteer, onCheck, onRetry }: {
   messages: TaskView[];
   active?: TaskView;
   paused: boolean;
   busy: boolean;
+  scope: string;
+  foreground: boolean;
   onSteer(task: TaskView, trigger: HTMLButtonElement): void;
   onCheck(task: TaskView, trigger: HTMLButtonElement): void;
   onRetry(task: TaskView): void;
 }) {
+  const list = useRef<HTMLUListElement>(null);
+  const arrivals = useArrivingRecords(messages.map(message => message.id), scope, foreground);
+  useLayoutEffect(() => {
+    const queue = list.current;
+    if (!foreground) { stopQueueMotion(queue); return; }
+    if (!queue || !arrivals.size || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const id of arrivals) {
+      const clock = queue.querySelector(`[data-queued-message="${CSS.escape(id)}"] small [data-pixel-icon="clock"]`);
+      if (!clock) continue;
+      const motion = clock.animate([
+        { clipPath: 'inset(0 60% 0 0)', opacity: 0.65, offset: 0, easing: 'steps(1, end)' },
+        { clipPath: 'inset(0)', opacity: 1, offset: 0.5 },
+        { clipPath: 'inset(0)', opacity: 1, offset: 1 },
+      ], { duration: 140 });
+      motion.id = 'pixel-queue-arrive';
+    }
+  }, [arrivals, foreground]);
+  useEffect(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const cancel = () => { if (reduced.matches) stopQueueMotion(list.current); };
+    reduced.addEventListener('change', cancel);
+    return () => reduced.removeEventListener('change', cancel);
+  }, []);
   if (!messages.length) return null;
-  return <ul className="session-queue" aria-label="排队消息">
+  return <ul ref={list} className="session-queue" aria-label="排队消息">
     {messages.map(task => {
       const preview = messagePreview(task);
       const previewId = `waiting-${task.id}`;
@@ -30,10 +64,16 @@ export function SessionMessageQueue({ messages, active, paused, busy, onSteer, o
       return <li className="session-queue-row" key={task.id} data-queued-message={task.id}>
         <div className="session-queue-copy">
           <span id={previewId} className="session-queue-preview" title={preview}>{preview}</span>
-          <small role="status" data-warning={uncertain || !!task.error || undefined} title={task.error ?? undefined}>{status}</small>
+          <small role="status" data-warning={uncertain || !!task.error || undefined} title={task.error ?? undefined}>
+            <PixelIcon name={uncertain || task.error ? 'alert' : 'clock'} />{status}
+          </small>
         </div>
-        {(steering || task.canSteer && active?.turnId) && <button type="button" className="button secondary compact" disabled={steering || busy}
-          title="交给当前轮次" aria-describedby={previewId} onClick={event => onSteer(task, event.currentTarget)}>{steering ? '引导中…' : '引导'}</button>}
+        {(steering || task.canSteer && active?.turnId) && <button type="button" className="button secondary compact session-steer" disabled={steering || busy}
+          title="交给当前轮次" aria-describedby={previewId} onClick={event => {
+            const trigger = event.currentTarget;
+            nudgePixelIcon(trigger.querySelector('[data-pixel-icon]'), 'translateX(2px)', 120);
+            onSteer(task, trigger);
+          }}><PixelIcon name={steering ? 'clock' : 'arrow-right'} />{steering ? '引导中…' : '引导'}</button>}
         {uncertain && <div className="session-queue-actions">
           <button type="button" className="button secondary compact" disabled={busy} aria-describedby={previewId} onClick={event => onCheck(task, event.currentTarget)}>核对原生记录</button>
           {!active && <button type="button" className="text-button" disabled={busy} aria-describedby={previewId} onClick={() => onRetry(task)}>核对后重试</button>}

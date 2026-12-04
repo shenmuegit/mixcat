@@ -1,4 +1,5 @@
 import { Icon, MixcatMark } from './Icon';
+import { PixelIcon, type PixelIconName } from './PixelIcon';
 import { AccountAccessCard } from './AccountAccessCard';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
@@ -134,14 +135,33 @@ function ProjectCard({ project, onOpen, onMenu, menuOpen, disabled }: { project:
   return <div className="project-card-entry">
     <button className="project-card" type="button" aria-keyshortcuts="Shift+F10" onClick={onOpen} onContextMenu={onMenu}
       onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') onMenu(event); }} disabled={disabled}>
-      <div className="project-card-top"><span className="project-icon"><Icon name="folder" size={22} /></span><Status status={project.status} /></div>
-      <h2>{project.name}</h2>{project.unavailable && <p className="inline-error" role="status">{project.unavailable}</p>}
+      <div className="project-card-top"><span className="project-icon"><PixelIcon name="folder" /></span><Status status={project.status} /></div>
+      <h2 title={project.name}>{project.name}</h2>{project.unavailable && <p className="inline-error" role="status">{project.unavailable}</p>}
       <div className="project-path" title={project.root}>{project.root}</div>
     </button>
     <button type="button" className="icon-button project-card-more" aria-label={`更多项目操作 · ${project.name}`} title="更多项目操作"
       aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'project-operations-menu' : undefined}
       disabled={disabled} onClick={onMenu} onContextMenu={onMenu}><Icon name="more" size={16} /></button>
   </div>;
+}
+
+function RailButton({ label, icon, current, settings, onClick }: {
+  label: string; icon: PixelIconName; current: boolean; settings?: boolean; onClick: () => void;
+}) {
+  const [keyPressed, setKeyPressed] = useState(false);
+  useEffect(() => {
+    if (!keyPressed) return;
+    const release = () => setKeyPressed(false);
+    window.addEventListener('blur', release);
+    return () => window.removeEventListener('blur', release);
+  }, [keyPressed]);
+  return <button type="button" className={`icon-button ${settings ? 'rail-settings' : 'rail-section'}`} aria-label={label} title={label}
+    aria-current={current ? 'page' : undefined} data-key-pressed={keyPressed || undefined} onClick={onClick}
+    onKeyDown={event => { if (!event.nativeEvent.isComposing && !event.repeat && (event.key === 'Enter' || event.key === ' ')) setKeyPressed(true); }}
+    onKeyUp={event => { if (event.key === 'Enter' || event.key === ' ') setKeyPressed(false); }}
+    onBlur={() => setKeyPressed(false)}>
+    <PixelIcon name={icon} /><span className="visually-hidden">{label}</span>
+  </button>;
 }
 
 function Projects({ projects, busy, menuProjectId, onCreate, onOpen, onMenu }: { projects: ProjectSummary[]; busy: boolean; menuProjectId?: string; onCreate: () => void; onOpen: (id: string) => void; onMenu: (event: ProjectMenuEvent, projectId: string) => void }) {
@@ -476,22 +496,24 @@ export default function App() {
     closeSidebarOverlay();
   }}><div className="window-titlebar" aria-hidden="true"><MixcatMark /><span>Mixcat</span></div>
     <nav className="icon-rail" aria-label="工作空间"><MixcatMark />
-      <button type="button" className="icon-button rail-section" aria-label="项目" title="项目" aria-current={foregroundSection === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="笔记" title="笔记" aria-current={section === 'notes' ? 'page' : undefined} onClick={() => goSection('notes')}><Icon name="note" size={20} /><span className="visually-hidden">笔记</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="画布" title="画布" aria-current={section === 'canvases' ? 'page' : undefined} onClick={() => goSection('canvases')}><Icon name="canvas" size={20} /><span className="visually-hidden">画布</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="知识库" title="知识库" aria-current={section === 'knowledge' ? 'page' : undefined} onClick={() => goSection('knowledge')}><Icon name="book" size={20} /><span className="visually-hidden">知识库</span></button>
-      <button type="button" className="icon-button rail-settings" aria-label="设置" title="设置" aria-current={foregroundSection === 'settings' ? 'page' : undefined} onClick={() => goSection('settings')}><Icon name="settings" size={20} /></button>
+      <RailButton label="项目" icon="folder" current={foregroundSection === 'projects'} onClick={goProjects} />
+      <RailButton label="信息流" icon="article" current={foregroundSection === 'feed'} onClick={() => goSection('feed')} />
+      <RailButton label="笔记" icon="note" current={foregroundSection === 'notes'} onClick={() => goSection('notes')} />
+      <RailButton label="画布" icon="image" current={foregroundSection === 'canvases'} onClick={() => goSection('canvases')} />
+      <RailButton label="知识库" icon="book" current={foregroundSection === 'knowledge'} onClick={() => goSection('knowledge')} />
+      <RailButton label="设置" icon="sliders" current={foregroundSection === 'settings'} onClick={() => goSection('settings')} settings />
     </nav>
     <aside className="workspace-sidebar" data-section={section} inert={settingsOverProject}>
       {sidebarShown && <button ref={sidebarToggle} type="button" className="icon-button workspace-sidebar-toggle" aria-label={sidebarLabel}
         title={sidebarLabel} aria-controls="workspace-sidebar-content" aria-expanded={sidebarExpanded}
-        onClick={() => compactDrawer ? setCompactSidebarOpen(value => !value) : setSidebarCollapsed(value => !value)}><Icon name="panel" size={16} /></button>}
+        onClick={() => compactDrawer ? setCompactSidebarOpen(value => !value) : setSidebarCollapsed(value => !value)}>
+        <PixelIcon name="drawer" /><PixelIcon name="drawer-open" />
+      </button>}
       <nav id="workspace-sidebar-content" aria-label="当前模块" ref={setSidebar} inert={!sidebarExpanded}>
       {section === 'projects' && <>
         <ul id="sidebar-project-list" className="sidebar-project-list workspace-list" aria-label="项目列表">{snapshot?.projects.map(project => {
           const active = openProject && snapshot.selected?.project.id === project.id;
-          return <li key={project.id}><button type="button" className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} title={project.root} disabled={busy} onClick={() => void openProjectById(project.id)} onContextMenu={event => openProjectMenu(event, project.id)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openProjectMenu(event, project.id); }}><Icon name="nodes" size={14} /><span className="sidebar-project-name">{project.name}</span></button></li>;
+          return <li key={project.id}><button type="button" className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} title={project.root} disabled={busy} onClick={() => void openProjectById(project.id)} onContextMenu={event => openProjectMenu(event, project.id)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openProjectMenu(event, project.id); }}><PixelIcon name="folder-small" /><span className="sidebar-project-name" title={project.name}>{project.name}</span></button></li>;
         })}</ul>{snapshot && !snapshot.projects.length && <p className="sidebar-empty">暂无项目</p>}</>}
       {section === 'knowledge' && <p className="sidebar-empty">待定</p>}
 

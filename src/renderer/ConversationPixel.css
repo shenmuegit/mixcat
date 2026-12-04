@@ -1,0 +1,15 @@
+.session-jump-latest [data-pixel-icon='arrow-down'] {
+  flex: none;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-copy-button [data-pixel-icon='copy'] path:last-child {
+    transition: transform 100ms step-end;
+  }
+
+  .chat-copy-button:active [data-pixel-icon='copy'] path:last-child {
+    transform: translate(-1px, -1px);
+    transition: none;
+  }
+}
