@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { getViewportForBounds, Handle, MarkerType, Panel, Position, ReactFlow, useInternalNode, useNodesState, useUpdateNodeInternals, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, EdgeLayout, NodeDefinition, NodeStatus, NodeView, ProjectSnapshot, WorkflowEdge, WorkflowGroup } from '../shared/types';
 import { EditableEdge } from './EditableEdge';
@@ -16,6 +16,7 @@ import { classifyNativeRequest } from '../shared/native-requests';
 import { pendingReviewItems, type ReviewAction } from './HumanReviews';
 import type { WorkbenchRequest } from './ProjectManagement';
 import { SessionPane, type SessionPaneHandle } from './SessionPane';
+import { SessionAttachmentContext } from './session-attachment-imports';
 
 import { commandMessage, type Execute } from './execute-command';
 type WorkflowNode = Node<{
@@ -55,7 +56,7 @@ function subscribeCanvasWindow(update: () => void) {
   };
 }
 
-type NodeMotion = { selection: boolean; review: boolean; status?: { value: 'running' | 'completed'; turn?: string } };
+type NodeMotion = { selection: boolean; review: boolean; status?: { value: 'running' | 'completed'; eventId?: string } };
 const staticNodeMotion: NodeMotion = { selection: false, review: false };
 
 function useNodeMotion(data: WorkflowNode['data'], selected: boolean): NodeMotion {
@@ -85,9 +86,12 @@ function useNodeMotion(data: WorkflowNode['data'], selected: boolean): NodeMotio
       let statusMotion = acceptUpdates ? current.status : undefined;
       const statusChanged = before.status !== status;
       if (acceptUpdates && status === 'running' && (statusChanged || runningTurn && runningTurn !== before.runningTurn)) {
-        statusMotion = { value: 'running', turn: runningTurn };
-      } else if (acceptUpdates && statusChanged) {
-        statusMotion = status === 'completed' && completedTaskId && completedTaskId !== before.completedTaskId ? { value: 'completed' } : undefined;
+        statusMotion = { value: 'running', eventId: runningTurn };
+      } else if (acceptUpdates && status === 'completed' && completedTaskId && completedTaskId !== before.completedTaskId) {
+        // A fast turn can finish before a snapshot publishes its intermediate states.
+        statusMotion = { value: 'completed', eventId: completedTaskId };
+      } else if (statusChanged) {
+        statusMotion = undefined;
       }
       if (selection === current.selection && review === current.review && statusMotion === current.status) return current;
       return { selection, review, status: statusMotion };
@@ -127,7 +131,7 @@ export function toWorkflowEdges(definitions: WorkflowEdge[], nodes: NodeView[], 
   }; });
 }
 function Status({ value, motion }: { value: NodeStatus; motion?: NodeMotion['status'] }) {
-  return <span className={`status status-${value}`} data-status={value}><PixelNodeStatus key={motion?.turn} value={value} motion={motion?.value} />{labels[value]}</span>;
+  return <span className={`status status-${value}`} data-status={value}><PixelNodeStatus key={motion?.eventId} value={value} motion={motion?.value} />{labels[value]}</span>;
 }
 function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
   const node = data.node;
@@ -236,7 +240,11 @@ export function Workbench({ snapshot, snapshotReplayEpoch = 0, runtime, execute,
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState('');
-  const [unconfirmedReset, setUnconfirmedReset] = useState<ResetAttempt | null>(null);
+  const attachmentImports = useContext(SessionAttachmentContext)?.imports;
+  const [unconfirmedReset, setUnconfirmedReset] = useState<ResetAttempt | null>(() => {
+    const id = attachmentImports?.resetReceiptId(project.id);
+    return id ? { id, dismissed: true } : null;
+  });
   const resetInFlight = useRef(false);
   const restoreResetFocus = useRef(false);
   useEffect(() => {
@@ -395,6 +403,7 @@ export function Workbench({ snapshot, snapshotReplayEpoch = 0, runtime, execute,
         const inspected = await window.mixcat?.inspect?.(attempt.id).catch(() => null);
         const receipt = inspected?.id === attempt.id ? inspected : null;
         if (receipt?.status === 'failed' || receipt?.status === 'cancelled') {
+          attachmentImports?.readResetReceipt(project.id, receipt);
           setUnconfirmedReset(null);
           setResetError(receipt.error || failure || '重置已结束，请重新确认后重试。');
           return;

@@ -15,23 +15,36 @@ const initial={project:{id:'p',name:'消息定位',root:${JSON.stringify(fixture
 const commands=[];let released=false;
 window.mixcat={panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},chooseAttachments:async()=>[]};
 function Fixture(){const[snapshot,setSnapshot]=useState(initial),[request,setRequest]=useState();
-window.fixture={inspect:()=>({commands,requestId:request?.id}),append:nodeId=>setSnapshot(s=>({...s,conversation:[...s.conversation,entry(nodeId+'-newest',nodeId)]})),release:()=>{released=true;setSnapshot(s=>({...s,nodes:s.nodes.map(n=>n.id==='c'?{...n,historyPending:false}:n),conversation:[...s.conversation,...Array.from({length:75},(_,i)=>entry('c-'+i,'c')),entry('c-latest','c')]}));},locateTask:()=>setRequest({id:'work-task',nodeId:'a',taskId:'old-task'}),clearRequest:()=>setRequest(undefined),locateTaskB:()=>setRequest({id:'work-task-b',nodeId:'b',taskId:'old-task-b'}),locateDelayed:()=>setRequest({id:'delayed-work',nodeId:'a',taskId:'delayed-task'}),releaseTask:()=>setSnapshot(s=>({...s,conversation:[...s.conversation,entry('a-delayed','a',{direction:'input',taskId:'delayed-task',createdAt:new Date(1700000001500).toISOString(),source:{kind:'user'}})]}))};
+window.fixture={inspect:()=>({commands,requestId:request?.id}),append:(nodeId,id=nodeId+'-newest')=>setSnapshot(s=>({...s,conversation:[...s.conversation,entry(id,nodeId)]})),release:()=>{released=true;setSnapshot(s=>({...s,nodes:s.nodes.map(n=>n.id==='c'?{...n,historyPending:false}:n),conversation:[...s.conversation,...Array.from({length:75},(_,i)=>entry('c-'+i,'c')),entry('c-latest','c')]}));},locateTask:()=>setRequest({id:'work-task',nodeId:'a',taskId:'old-task'}),clearRequest:()=>setRequest(undefined),locateTaskB:(id='work-task-b')=>setRequest({id,nodeId:'b',taskId:'old-task-b'}),locateDelayed:()=>setRequest({id:'delayed-work',nodeId:'a',taskId:'delayed-task'}),releaseTask:()=>setSnapshot(s=>({...s,conversation:[...s.conversation,entry('a-delayed','a',{direction:'input',taskId:'delayed-task',createdAt:new Date(1700000001500).toISOString(),source:{kind:'user'}})]}))};
+window.fixture.addTailTask=id=>setSnapshot(s=>({...s,conversation:[...s.conversation,entry(id,'b',{direction:'input',taskId:id,source:{kind:'user'}}),entry(id+'-reply','b')]}));
+window.fixture.locateTailTask=id=>setRequest({id,nodeId:'b',taskId:id});
+window.fixture.addScrollRecord=()=>setSnapshot(s=>({...s,conversation:[...s.conversation,entry('nested-output','b',{direction:'event',text:'滚动记录\\n'.repeat(75),content:{type:'commandExecution',command:'本地记录',exitCode:0}})]}));
 async function execute(command){commands.push(command);if(command.type==='read_history'&&!released){setSnapshot(s=>({...s,nodes:s.nodes.map(n=>n.id==='c'?{...n,historyPending:true}:n)}));return{snapshot:{projects:[],selected:snapshot,runtime:null},historyPending:true};}return{snapshot:{projects:[],selected:snapshot,runtime:null},catalog:{models:[],skills:[],plugins:[],errors:[]}};}
 return <Workbench snapshot={snapshot} runtime={{mode:'codex',connected:true,authenticated:true,accountLabel:'fixture',error:null}} execute={execute} busy={false} error={null} onError={message=>{throw Error(message)}} workRequest={request}/>;}
 createRoot(document.getElementById('root')).render(<Fixture/>);`, resolveDir: root, loader: 'tsx' }, outfile: path('renderer.js'), bundle: true, format: 'iife', platform: 'browser', logLevel: 'silent' });
 writeFileSync(path('index.html'), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"><div id="root" style="height:100vh;display:flex"></div><script src="renderer.js"></script>');
 writeFileSync(path('main.cjs'), `const{app,BrowserWindow}=require('electron');for(const name of ['userData','sessionData','logs','crashDumps','temp'])app.setPath(name,require('node:path').join(${JSON.stringify(fixture)},name));app.commandLine.appendSwitch('disk-cache-dir',${JSON.stringify(path('cache'))});app.whenReady().then(()=>{const win=new BrowserWindow({width:1650,height:1000,show:false,webPreferences:{backgroundThrottling:false}});win.webContents.once('did-finish-load',()=>win.showInactive());win.loadFile(${JSON.stringify(path('index.html'))});});app.on('window-all-closed',()=>app.quit());`);
-const driver = await openRendererFixture(root, fixture), { click, fill, evaluate, poll, rpc, screenshot } = driver;
+const driver = await openRendererFixture(root, fixture), { click, fill, evaluate, poll, pressKey, rpc, screenshot } = driver;
 const metrics = () => evaluate("(()=>{const e=document.querySelector('.session-scroll');return{top:e.scrollTop,gap:e.scrollHeight-e.clientHeight-e.scrollTop,height:e.clientHeight}})()");
 async function latest(id) {
   await poll(() => evaluate(`(()=>{const e=document.querySelector('.session-scroll'),last=e.querySelector('[data-entry-id=${id}]');if(!last)return false;const r=last.getBoundingClientRect(),v=e.getBoundingClientRect();return e.scrollHeight-e.clientHeight-e.scrollTop<=2&&r.bottom<=v.bottom+2&&r.bottom>v.top})()`));
 }
+async function wheel(deltaY, selector = '.session-scroll') {
+  const point = await evaluate(`(() => {
+    const viewport = document.querySelector('.session-scroll').getBoundingClientRect();
+    const target = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x: (Math.max(viewport.left, target.left) + Math.min(viewport.right, target.right)) / 2,
+      y: (Math.max(viewport.top, target.top) + Math.min(viewport.bottom, target.bottom)) / 2 };
+  })()`);
+  await rpc('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
+  await rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
+}
 async function scrollUp() {
-  const point = await evaluate("(()=>{const r=document.querySelector('.session-scroll').getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()");
-  await rpc('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: -2000 });
+  await wheel(-2000);
   await poll(async () => (await metrics()).gap > 500);
 }
 try {
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
   await poll(() => evaluate("!!document.querySelector('[data-entry-id=a-latest]')"));
   await click('.react-flow__node[data-id=a] h3');
   await latest('a-latest');
@@ -83,6 +96,66 @@ try {
   await new Promise(done => setTimeout(done, 100));
   assert(Math.abs((await metrics()).top - bTop) < 3, 'Another node update must not change this node reading position');
   await click('.react-flow__node[data-id=b] h3'); await latest('b-latest');
+
+  await evaluate("window.fixture.locateTaskB('keyboard-history')");
+  await poll(() => evaluate("document.activeElement?.dataset.entryId === 'b-1' && !!document.querySelector('button.session-jump-latest')"));
+  await pressKey('End', 'End', 35);
+  await latest('b-latest');
+  assert.equal(await evaluate("!!document.querySelector('button.session-jump-latest')"), false,
+    'End after a location jump leaves history reading and hides 回到最新');
+  await evaluate("window.fixture.append('b', 'b-after-end')");
+  await latest('b-after-end');
+
+  await evaluate("window.fixture.locateTaskB('wheel-history')");
+  await poll(() => evaluate("document.activeElement?.dataset.entryId === 'b-1' && !!document.querySelector('button.session-jump-latest')"));
+  await wheel(50_000);
+  await latest('b-after-end');
+  assert.equal(await evaluate("!!document.querySelector('button.session-jump-latest')"), false,
+    'Wheeling to the bottom after a location jump leaves history reading');
+  await evaluate("window.fixture.append('b', 'b-after-wheel')");
+  await latest('b-after-wheel');
+
+  const jumpVisible = () => evaluate("!!document.querySelector('button.session-jump-latest')");
+  async function locateClampedTail(id) {
+    await evaluate(`window.fixture.addTailTask('${id}')`);
+    await latest(`${id}-reply`);
+    await evaluate(`window.fixture.locateTailTask('${id}')`);
+    await poll(() => evaluate(`document.activeElement?.dataset.entryId === '${id}' && !!document.querySelector('button.session-jump-latest')`));
+    assert((await metrics()).gap <= 2, 'Locating the input next to the latest reply clamps to the existing bottom');
+  }
+  for (const [id, resume] of [['tail-end', () => pressKey('End', 'End', 35)], ['tail-wheel', () => wheel(600, '[data-entry-id=tail-wheel-reply]')]]) {
+    await locateClampedTail(id);
+    if (id === 'tail-end') {
+      await fill('#task-instruction', '继续编辑节点消息');
+      await pressKey('End', 'End', 35);
+      assert.equal(await jumpVisible(), true, 'End in the composer preserves the located history position');
+      assert.equal(await evaluate(editorText('#task-instruction')), '继续编辑节点消息');
+      await evaluate(`document.querySelector('[data-entry-id=${id}]').focus({ preventScroll: true })`);
+    }
+    await resume();
+    await poll(async () => !(await jumpVisible())).catch(cause => {
+      throw Error(`${id} should resume following even when the view cannot scroll any further`, { cause });
+    });
+    await evaluate(`window.fixture.append('b', '${id}-newest')`);
+    await latest(`${id}-newest`);
+  }
+
+  const scrollRecord = '[data-entry-id=nested-output]';
+  const nestedOutput = `${scrollRecord} .native-output`;
+  await evaluate('window.fixture.addScrollRecord()');
+  await click(`${scrollRecord} .native-tool > summary`);
+  await click('.react-flow__node[data-id=b] h3');
+  await latest('nested-output');
+  await locateClampedTail('tail-nested-wheel');
+  const locatedTop = (await metrics()).top;
+  await wheel(180, nestedOutput);
+  await poll(() => evaluate(`document.querySelector('${nestedOutput}').scrollTop > 0`));
+  assert.equal(await jumpVisible(), true, 'Wheeling inside the execution output preserves the located history position');
+  await evaluate("window.fixture.append('b', 'while-located')");
+  await poll(() => evaluate("!!document.querySelector('[data-entry-id=while-located]')"));
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  assert(Math.abs((await metrics()).top - locatedTop) < 1, 'New output does not move the still-located conversation');
+
   await screenshot('latest-node-message.png');
-  console.log(JSON.stringify({ fixture, initialAndRepeated: 'passed', switchingAndReopen: 'passed', delayedHistory: 'passed', manualReading: 'passed', references: 'passed', emptyAndOtherNode: 'passed' }));
+  console.log(JSON.stringify({ fixture, initialAndRepeated: 'passed', switchingAndReopen: 'passed', delayedHistory: 'passed', manualReading: 'passed', references: 'passed', emptyAndOtherNode: 'passed', endAndWheelFollowing: 'passed' }));
 } finally { await driver.close(); }

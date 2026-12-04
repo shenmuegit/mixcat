@@ -94,3 +94,37 @@ test('completed receipts have a finite count and replay window without evicting 
   await assert.rejects(dispatcher.dispatch({ id: 'uncertain', command: { type: 'snapshot' } }), /编号/);
   gate.resolve(); await pending;
 });
+
+test('the latest reset outcome of each project survives ordinary receipt eviction', async t => {
+  let now = 1;
+  t.mock.method(Date, 'now', () => now);
+  const resets: string[] = [];
+  const result = { snapshot: { projects: [], selected: null, runtime: null } };
+  const dispatcher = new CommandDispatcher({ async command(command, id) {
+    if (command.type === 'reset_workflow') {
+      resets.push(id!);
+      if (command.projectId === 'failed') throw Error('项目仍有待处理的请求');
+    }
+    return result;
+  } });
+  const reset = (id: string, projectId: string) => ({ id, command: { type: 'reset_workflow' as const, projectId, confirmed: true as const } });
+  await dispatcher.dispatch(reset('earlier', 'p'));
+  now++;
+  const latest = reset('latest', 'p');
+  await dispatcher.dispatch(latest);
+  await assert.rejects(dispatcher.dispatch(reset('failed', 'failed')), /待处理/);
+  for (let index = 0; index < 40; index++) await dispatcher.dispatch({ id: `view-${index}`, command: { type: 'snapshot' } });
+  now += 120_001;
+
+  assert.deepEqual(dispatcher.inspect('latest'), { id: 'latest', status: 'succeeded', result });
+  assert.equal(dispatcher.inspect('failed').status, 'failed');
+  assert.equal(dispatcher.inspect('earlier').status, 'unknown');
+  assert.equal(dispatcher.inspect('view-39').status, 'unknown');
+  assert.deepEqual(await dispatcher.dispatch(latest), result);
+  await assert.rejects(dispatcher.dispatch(reset('failed', 'failed')), /待处理/);
+  assert.deepEqual(resets, ['earlier', 'latest', 'failed']);
+
+  await dispatcher.dispatch({ id: 'remove-p', command: { type: 'delete_project', projectId: 'p' } });
+  assert.equal(dispatcher.inspect('latest').status, 'unknown');
+  assert.equal(dispatcher.inspect('failed').status, 'failed');
+});

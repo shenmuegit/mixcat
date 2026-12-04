@@ -8,6 +8,8 @@ import { FeedWorkspace } from './FeedWorkspace';
 import type { FeedCommand, FeedCommandResult, FeedSnapshot } from '../shared/feed';
 import { SnapshotReceiver } from '../shared/snapshots';
 import { Notes } from './Notes';
+import { discardSessionCopyNotices, SessionCopyNotices, type SessionCopyNoticeRegistry } from './MessageCopyFeedback';
+import { SessionAttachmentContext, SessionAttachmentImports } from './session-attachment-imports';
 import { ProjectWorkspace, confirmProjectNavigation } from './ProjectManagement';
 import type { ReviewAction } from './HumanReviews';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
@@ -271,6 +273,9 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
 }
 
 export default function App() {
+  const [attachmentImports] = useState(() => new SessionAttachmentImports((projectId, dirty) => {
+    void window.mixcat?.setUnsaved?.(projectId, dirty);
+  }));
   const [feedSnapshot, setFeedSnapshot] = useState<FeedSnapshot | null>(null);
   const [feedEventRevision, setFeedEventRevision] = useState(0);
   const acceptedFeed = useRef<FeedSnapshot | null>(null);
@@ -288,6 +293,7 @@ export default function App() {
   function reportError(message: string, scope = errorScope.current) { if (scope === errorScope.current) setFailure({ message }); }
   const [pending, setPending] = useState<{ type: AppCommand['type']; projectId: string | undefined }[]>([]);
   const [openProject, setOpenProject] = useState(false);
+  const [copyNotices] = useState<SessionCopyNoticeRegistry>(() => new Map());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [compactShell, setCompactShell] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1100px)').matches);
   const [compactSidebarOpen, setCompactSidebarOpen] = useState(false);
@@ -350,6 +356,8 @@ export default function App() {
     caught => reportError(messageOf(caught)),
   );
   const busy = pending.some(request => request.type !== 'template_setup');
+  const attachmentNavigationPending = pending.some(request => request.type === 'create_project' || request.type === 'snapshot'
+    && request.projectId && request.projectId !== snapshot?.selected?.project.id);
   const projectBusy = busy || pending.some(request => request.type === 'template_setup' && request.projectId === snapshot?.selected?.project.id);
   const pendingExecution = pending.some(request => request.projectId === snapshot?.selected?.project.id && ['start', 'send_message', 'retry_task', 'resume', 'resume_node'].includes(request.type));
   async function execute(command: AppCommand, actionId?: string, options?: ExecuteOptions) {
@@ -360,7 +368,16 @@ export default function App() {
     if (navigationToken !== undefined) clearError();
     const scope = errorScope.current, fingerprint = JSON.stringify(command);
     const envelope = { id: actionId ?? crypto.randomUUID(), command };
+    if (command.type === 'reset_workflow' && !options?.confirmedReceipt) attachmentImports.beginReset(command.projectId, envelope.id);
     try {
+      if (command.type === 'snapshot' && command.projectId && !command.background
+        && (!openProject || section !== 'projects' || snapshot?.selected?.project.id !== command.projectId)) {
+        const receiptId = attachmentImports.resetReceiptId(command.projectId);
+        if (receiptId) {
+          const receipt = await window.mixcat.inspect?.(receiptId).catch(() => null);
+          attachmentImports.readResetReceipt(command.projectId, receipt);
+        }
+      }
       let reply: AppReply;
       if (options?.confirmedReceipt) {
         const { confirmedReceipt } = options;
@@ -370,6 +387,13 @@ export default function App() {
         reply = confirmedReceipt.result;
       } else reply = await window.mixcat.command(envelope);
       if (!reply?.snapshot) throw new Error('未收到完整的操作回执。请核对后重试。');
+      if (command.type === 'reset_workflow') attachmentImports.finishReset(command.projectId, envelope.id, true);
+      if (command.type === 'delete_project' || command.type === 'delete_node') {
+        const nodeId = command.type === 'delete_node' ? command.nodeId : undefined;
+        if (nodeId === undefined) attachmentImports.discardProject(command.projectId);
+        else attachmentImports.discard(command.projectId, nodeId);
+        discardSessionCopyNotices(copyNotices, command.projectId, nodeId);
+      }
       const accept = () => receiver.current!.accept({ kind: 'full', snapshot: reply.snapshot }, navigationToken);
       // Publish the saved revision before the configuration editor releases its draft.
       if (command.type === 'save_node') flushSync(accept);
@@ -509,7 +533,7 @@ export default function App() {
     {failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}
     <button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button>
   </div>;
-  return <div className={`app-shell ${shellClass}`} onFocusCapture={event => {
+  return <SessionAttachmentContext value={{ imports: attachmentImports, navigationPending: attachmentNavigationPending }}><div className={`app-shell ${shellClass}`} onFocusCapture={event => {
     const { target } = event;
     if (foregroundSection === 'projects' && target instanceof HTMLElement
       && target.closest('.workspace-sidebar, .workspace-shell')?.parentElement === event.currentTarget) projectFocus.current = target;
@@ -554,7 +578,7 @@ export default function App() {
         {section === 'settings' && settingsPage}
         {section === 'knowledge' && <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main>}
         {section === 'projects' && (snapshot ? openProject && snapshot.selected
-          ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} settingsOverlayOpen={settingsOverProject} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} snapshotReplayEpoch={snapshotReplayEpoch} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} />
+          ? <SessionCopyNotices value={copyNotices}><ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} settingsOverlayOpen={settingsOverProject} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} snapshotReplayEpoch={snapshotReplayEpoch} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} /></SessionCopyNotices>
           : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} />
           : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>)}
       </div>
@@ -565,5 +589,5 @@ export default function App() {
     {createOpen && <CreateProject execute={execute} busy={busy} onClose={() => setCreateOpen(false)} onCreated={openCreatedProject} />}
     {projectActions}
     {activeSetup && snapshot?.selected && <TemplateSetup key={activeSetup.id} projectId={activeSetup.id} projectRoot={snapshot.selected.project.root} execute={execute} progress={snapshot?.selected?.templateSetup} autoReuseOnCreate={activeSetup.autoReuseOnCreate} retryUnfinishedOnOpen={activeSetup.retryUnfinishedOnOpen} onClose={() => setSetupProject(current => current === activeSetup ? null : current)} />}
-  </div>;
+  </div></SessionAttachmentContext>;
 }

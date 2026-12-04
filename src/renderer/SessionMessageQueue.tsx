@@ -73,11 +73,26 @@ export function SessionMessageQueue({ messages, active, paused, busy, scope, for
           </small>
         </div>
         {(steering || task.canSteer && active?.turnId) && <button type="button" className="button secondary compact session-steer" disabled={steering || busy}
+          data-steering={steering || undefined}
           title="交给当前轮次" aria-describedby={previewId} onClick={event => {
             const trigger = event.currentTarget;
-            if (foreground) nudgePixelIcon(trigger.querySelector('[data-pixel-icon]'), 'translateX(2px)', 120);
+            const arrow = trigger.querySelector('[data-pixel-icon="arrow-right"]');
+            const press = foreground && nudgePixelIcon(arrow, 'translateX(2px)', 120);
+            if (press) {
+              // The native waiting state may arrive before the first frame of the press.
+              trigger.setAttribute('data-pressing', '');
+              const finish = () => {
+                if (!arrow?.getAnimations().some(animation => animation !== press && animation.id === press.id)) {
+                  trigger.removeAttribute('data-pressing');
+                }
+              };
+              void press.finished.then(finish, finish);
+            }
             onSteer(task, trigger);
-          }}><PixelIcon key={steering ? 'clock' : 'arrow-right'} name={steering ? 'clock' : 'arrow-right'} />{steering ? '引导中…' : '引导'}</button>}
+          }}><span className="session-steer-icon">
+            <PixelIcon name="arrow-right" />
+            {steering && <PixelIcon name="clock" />}
+          </span>{steering ? '引导中…' : '引导'}</button>}
         {uncertain && <div className="session-queue-actions">
           <button type="button" className="button secondary compact" disabled={busy} aria-describedby={previewId} onClick={event => onCheck(task, event.currentTarget)}>核对原生记录</button>
           {!active && <button type="button" className="text-button" disabled={busy} aria-describedby={previewId} onClick={() => onRetry(task)}>核对后重试</button>}

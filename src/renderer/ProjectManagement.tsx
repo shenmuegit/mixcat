@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Workbench } from './Workbench';
 import { ComfyWorkspace } from './ComfyWorkspace';
+import { SessionAttachmentContext } from './session-attachment-imports';
 import { ProjectMarkdown, ReferenceNavigation, itemKinds, itemStatuses, markdownHeadings, type OpenProjectReference } from './ProjectMarkdown';
 import { DocumentTree, documentFolders } from './DocumentTree';
 import { Dialog } from './Dialog';
@@ -81,6 +82,7 @@ export function confirmProjectNavigation() {
 
 export function ProjectWorkspace({ settingsOverlayOpen = false, ...props }: ComponentProps<typeof Workbench> & { settingsOverlayOpen?: boolean }) {
   const { snapshot } = props, projectId = snapshot.project.id;
+  const attachmentImports = useContext(SessionAttachmentContext)?.imports;
   const Workspace = snapshot.project.template === 'comfyui' ? ComfyWorkspace : Workbench;
   const [view, setView] = useState<ProjectView>('workflow'), [kind, setKind] = useState<'issue' | 'document'>('issue');
   const issueEditor = useRef<IssueEditorHandle>(null);
@@ -137,9 +139,16 @@ export function ProjectWorkspace({ settingsOverlayOpen = false, ...props }: Comp
       if (documentMediaPending || issueEditor.current?.busy() || (dirty && !window.confirm(prompt))) event.preventDefault();
     };
     window.addEventListener('mixcat:before-project-navigation', guard);
-    void window.mixcat?.setUnsaved?.(projectId, dirty || documentMediaPending);
-    return () => { window.removeEventListener('mixcat:before-project-navigation', guard); void window.mixcat?.setUnsaved?.(projectId, false); };
-  }, [dirty, documentMediaPending, projectId]);
+    return () => window.removeEventListener('mixcat:before-project-navigation', guard);
+  }, [dirty, documentMediaPending]);
+  useEffect(() => {
+    if (attachmentImports) attachmentImports.setDraftDirty(projectId, dirty || documentMediaPending);
+    else void window.mixcat?.setUnsaved?.(projectId, dirty || documentMediaPending);
+  }, [attachmentImports, dirty, documentMediaPending, projectId]);
+  useEffect(() => () => {
+    if (attachmentImports) attachmentImports.setDraftDirty(projectId, false);
+    else void window.mixcat?.setUnsaved?.(projectId, false);
+  }, [attachmentImports, projectId]);
   function leaveIssue() {
     if (view !== 'issue') return true;
     if (issueEditor.current?.leave() === false) return false;

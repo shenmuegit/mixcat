@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { projectDirectory } from '../src/core/paths.ts';
+import { accountFixture } from './account-fixture.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
 
 test('the desktop workflow animates new foreground states without changing canvas geometry', { timeout: 90_000 }, async t => {
@@ -207,12 +208,34 @@ test('the desktop workflow animates new foreground states without changing canva
   assert.equal((await signatures()).filter(entry => entry === 'plan/pixel-node-completed').length, 1, 'A catch-up completion after reconnection must not animate');
 
   const beforeReducedMotion = await signatures();
-  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }] });
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'forced-colors', value: 'active' }] });
   setStatus('implement', 'running');
   publish();
   await status('implement', '运行中');
   assert.deepEqual(await glyph('implement'), ['running', '0 0 12 12', 'true']);
   await screenshot('workflow-forced-colors.png');
+  for (const theme of ['dark', 'violet', 'light']) {
+    await click('.icon-rail [aria-label="设置"]');
+    await click('.theme-choice:has(input[value=' + theme + '])');
+    await poll(() => evaluate('document.documentElement.dataset.theme === ' + JSON.stringify(theme)));
+    await click('.icon-rail [aria-label="项目"]');
+    await poll(() => evaluate('!document.querySelector(".project-settings-shell")'));
+    const colors = await evaluate('(' + function readForcedColors() {
+      const badge = document.querySelector('.session-node-title .pixel-node-status');
+      const reference = document.createElement('span');
+      reference.style.color = 'CanvasText';
+      reference.style.backgroundColor = 'Canvas';
+      document.body.append(reference);
+      const expected = getComputedStyle(reference);
+      const result = {
+        badge: [getComputedStyle(badge.querySelector('svg')).fill, getComputedStyle(badge).backgroundColor],
+        system: [expected.color, expected.backgroundColor],
+      };
+      reference.remove();
+      return result;
+    } + ')()');
+    assert.deepEqual(colors.badge, colors.system, 'The detail status must use system foreground and background in the ' + theme + ' theme');
+  }
   await rpc('Emulation.setEmulatedMedia', { features: [] });
   await settle();
   assert.deepEqual(await signatures(), beforeReducedMotion, 'Reduced motion shows the static frames without leaving an animation to replay');
@@ -355,4 +378,74 @@ test('the desktop workflow animates new foreground states without changing canva
     const bright = bars.map(rgb => rgb.every((channel, index) => Math.abs(channel - foreground[index]) <= 8));
     assert.deepEqual(bright, [0, 1, 2].map(index => index === brightBar), `Unexpected rendered light colors at ${time} ms: ${JSON.stringify(bars)}`);
   }
+});
+
+test('a fresh native completion animates when the canvas remains completed between snapshots', { timeout: 40_000 }, async t => {
+  const projectName = '快速完成回执验收';
+  let projectId, turnCount = 0;
+  const fixture = await openFeedFixture(t, {
+    subscribeApp: true,
+    accountFactory: accountFixture().factory,
+    nativeFactory(options) {
+      return {
+        async connect() {},
+        async close() {},
+        async rpc(method, params) {
+          if (method === 'account/read') return { account: { email: 'fixture@example.invalid' } };
+          if (method === 'windowsSandbox/readiness') return { status: 'configured' };
+          if (method === 'thread/start' || method === 'thread/resume') return { thread: { id: params.threadId ?? 'quick-completion-thread' } };
+          if (method === 'turn/start') {
+            const id = 'quick-completion-' + ++turnCount;
+            const threadId = params.threadId;
+            options.onEvent({ method: 'turn/started', params: { threadId, turn: { id } } });
+            queueMicrotask(() => options.onEvent({ method: 'turn/completed', params: { threadId, turn: { id, status: 'completed', items: [] } } }));
+            return { turn: { id } };
+          }
+          return {};
+        },
+      };
+    },
+    async prepare(engine, directory) {
+      const { snapshot } = await engine.command({ type: 'create_project', name: projectName, root: projectDirectory(directory, 'quick-completion') });
+      projectId = snapshot.selected.project.id;
+      await engine.command({ type: 'connect_account' });
+      await engine.command({ type: 'connect', projectId });
+    },
+  });
+  const { click, evaluate, poll, rpc } = fixture;
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await click('.icon-rail [aria-label="项目"]');
+  await click('.project-card', projectName);
+  await poll(() => evaluate('document.querySelector(".react-flow__node[data-id=plan] .status")?.textContent === "空闲"'));
+  await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  await evaluate('(' + function observeCompletions() {
+    window.quickCompletions = { animations: 0, updates: [] };
+    window.mixcat.subscribe(update => {
+      const selected = update.kind === 'full' ? update.snapshot.selected : update.selected;
+      const node = selected?.nodes.find(node => node.id === 'plan');
+      if (node) window.quickCompletions.updates.push({
+        status: node.status,
+        completed: selected.tasks.filter(task => task.nodeId === node.id && task.status === 'completed').map(task => task.turnId),
+      });
+    });
+    document.addEventListener('animationstart', event => {
+      if (event.animationName !== 'pixel-node-completed' || !event.target.closest('.react-flow__node[data-id=plan]')) return;
+      window.quickCompletions.animations++;
+      // Keep the previous feedback active to check that the new receipt starts its own animation.
+      event.target.getAnimations().find(animation => animation.animationName === event.animationName)?.pause();
+    });
+  } + ')()');
+  const send = text => fixture.engine.command({
+    type: 'send_message', projectId, nodeId: 'plan', mode: 'codex', input: [{ type: 'text', text, text_elements: [] }],
+  });
+  await send('第一个快速完成的轮次');
+  await poll(() => evaluate('window.quickCompletions.animations === 1'));
+  await evaluate('window.quickCompletions.updates = []');
+  await send('第二个快速完成的轮次');
+  const updates = await poll(() => evaluate('window.quickCompletions.updates.find(update => update.completed.includes("quick-completion-2")) && window.quickCompletions.updates'));
+  assert.deepEqual([...new Set(updates.map(update => update.status))], ['completed'], 'The second turn should arrive without reporting an intermediate node status');
+  assert.deepEqual(updates.at(-1).completed, ['quick-completion-1', 'quick-completion-2']);
+  await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  assert.equal(await evaluate('window.quickCompletions.animations'), 2, 'Each distinct live completion must start a new checkmark animation');
 });

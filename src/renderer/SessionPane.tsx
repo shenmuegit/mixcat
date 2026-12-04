@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactElement, type Ref } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, NativeInput, NodeView, PendingNativeRequest, ProjectSnapshot, TaskView } from '../shared/types';
 import { Dialog } from './Dialog';
@@ -11,7 +11,7 @@ import { updateScrollEdge } from './ReadingFeedback';
 import { NodeConfig, nodeConfigLockReason, nodeConfigModel, type DraftNode } from './NodeSettings';
 import { useDocumentAutosave } from './document-autosave';
 import { ConversationFeed, describeCurrentActivity, isCurrentActivity } from './Conversation';
-import { MessageCopyFeedback, type MessageCopyFeedbackHandle } from './MessageCopyFeedback';
+import { discardSessionCopyNotices, MessageCopyFeedback, SessionCopyNotices, type MessageCopyFeedbackHandle, type SessionCopyNoticeRegistry } from './MessageCopyFeedback';
 import { NativeRequestCard, type NativeQuestionFeedback } from './NativeRequests';
 import { NodePanels } from './NodePanels';
 import { ReviewCount } from './ReviewCount';
@@ -21,6 +21,7 @@ import { classifyNativeRequest, NATIVE_REQUEST_UNAVAILABLE } from '../shared/nat
 import { ReferenceEditor } from './ReferenceEditor';
 import { referencesIn, type WorkContext } from '../shared/project-items';
 import { attachmentPreviewMime } from '../shared/attachment-preview';
+import { SessionAttachmentContext, SessionAttachmentImports, type AttachmentSelection } from './session-attachment-imports';
 import { ImageAttachmentPreview, type ImagePreviewItem } from './ImageAttachmentPreview';
 import { nudgePixelIcon, useArrivingRecords } from './ConversationProcess';
 import { SessionMessageQueue } from './SessionMessageQueue';
@@ -220,7 +221,16 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
   const composer = useRef<HTMLFormElement>(null);
   const composerContext = useRef<HTMLDivElement>(null);
   const composerNudge = useRef<Animation | undefined>(undefined);
+  const sharedImports = useContext(SessionAttachmentContext);
+  const [attachmentImports] = useState(() => sharedImports?.imports ?? new SessionAttachmentImports());
+  const attachmentNavigationPending = !!sharedImports?.navigationPending;
+  const importState = useSyncExternalStore(attachmentImports.subscribe, attachmentImports.getSnapshot, attachmentImports.getSnapshot);
+  const attaching = importState.pending?.projectId === project.id;
   const attachmentMotionScope = useRef(0);
+  const attachmentOrigins = useRef(new WeakMap<AttachmentSelection, { motionScope: number; trigger?: HTMLButtonElement | null; restoreFocus: boolean }>());
+  const attachmentSources = useRef(new WeakMap<NativeInput, AttachmentSelection>());
+  const stagedImports = useRef(new WeakSet<AttachmentSelection>());
+  const [committedImports, setCommittedImports] = useState<AttachmentSelection[]>([]);
   const attachmentReceipt = useRef<string[]>([]);
   useLayoutEffect(() => {
     attachmentMotionScope.current++;
@@ -230,7 +240,6 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
   const attachmentReveal = useRef<{ nodeId: string; selector: string } | null>(null);
   const historyDestination = useRef<string | null>(null);
   const replacementFocus = useRef<{ nodeId: string; artifactId?: string; trigger: HTMLButtonElement } | null>(null);
-  const [attaching, setAttaching] = useState(false);
   const [attachmentErrors, setAttachmentErrors] = useState<Record<string, string | undefined>>({});
   const attachmentErrorId = useId();
   const attachmentError = selected && attachmentErrors[selected.id];
@@ -252,10 +261,16 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
   }, [snapshot.requests, snapshot.humanReviews]);
-  const dirty = attaching || Object.keys(configDrafts).length > 0 || Object.values(drafts).some(draft => !!draft.text || draft.attachments.length > 0 || !!draft.context)
+  const hasDraftAttachments = Object.values(drafts).some(draft => draft.attachments.length > 0);
+  const dirty = attaching || hasDraftAttachments || Object.keys(configDrafts).length > 0 || Object.values(drafts).some(draft => !!draft.text || !!draft.context)
     || (snapshot.requests ?? []).some(request => Object.values(nativeAnswers[request.key]?.answers ?? {}).some(Boolean))
     || (snapshot.humanReviews ?? []).some(review => review.status === 'pending' && !!reviewAnswers[review.id]);
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
+  useLayoutEffect(() => {
+    attachmentImports.commitDraft(project.id, hasDraftAttachments, attachmentNavigationPending ? [] : committedImports);
+    if (committedImports.length && !attachmentNavigationPending) setCommittedImports([]);
+  }, [attachmentImports, attachmentNavigationPending, committedImports, hasDraftAttachments, project.id]);
+  useLayoutEffect(() => () => attachmentImports.commitDraft(project.id, false), [attachmentImports, project.id]);
   const draft = drafts[selected?.id ?? ''] ?? { text: '', attachments: [] };
   useLayoutEffect(() => {
     const reveal = attachmentReveal.current, context = composerContext.current;
@@ -424,7 +439,6 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
         finally { nativeResponses.current.delete(key); }
       }} onError={onError} />;
   }
-  const sessionRequest = useRef(0);
   const historyRequest = useRef(0);
   const historyReturnFocus = useRef<HTMLElement | null>(null);
   const historyStatus = useRef<HTMLParagraphElement>(null);
@@ -499,6 +513,8 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     : selected?.status === 'resuming' ? '新消息将在节点续接后处理' : '';
   const showActivity = selected && ['starting', 'running', 'pausing', 'paused', 'resuming'].includes(selected.status);
   const copyFeedback = useRef<MessageCopyFeedbackHandle>(null);
+  const sharedCopyNotices = useContext(SessionCopyNotices);
+  const [copyNotices] = useState<SessionCopyNoticeRegistry>(() => sharedCopyNotices ?? new Map());
   const [jumpTarget, setJumpTarget] = useState<HTMLDivElement | null>(null);
   const [windowFocused, setWindowFocused] = useState(false);
   useEffect(() => {
@@ -653,7 +669,17 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     setSendingMessage(true);
     try {
       if (await execute({ type: 'send_message', projectId: project.id, nodeId, input, mode, ...(work_context ? { work_context } : {}) })) {
-        setDrafts(current => current[nodeId] === draft ? { ...current, [nodeId]: { text: '', attachments: [] } } : current);
+        const cancelled = attachmentImports.cancelReplacements(project.id, nodeId, draft.attachments);
+        setDrafts(current => {
+          const latest = current[nodeId];
+          if (latest === draft) return { ...current, [nodeId]: { text: '', attachments: [] } };
+          if (!latest || !cancelled.length) return current;
+          const attachments = latest.attachments.filter(item => {
+            const source = attachmentSources.current.get(item);
+            return !source || !cancelled.includes(source);
+          });
+          return attachments.length === latest.attachments.length ? current : { ...current, [nodeId]: { ...latest, attachments } };
+        });
       }
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
@@ -666,7 +692,8 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     const restoreFocus = document.activeElement === trigger;
     void execute(command).finally(() => {
       if (restoreFocus) requestAnimationFrame(() => {
-        if (composer.current?.dataset.nodeId !== command.nodeId || composer.current.hidden || document.activeElement !== document.body) return;
+        const active = document.activeElement;
+        if (composer.current?.dataset.nodeId !== command.nodeId || composer.current.hidden || (active !== document.body && active !== trigger)) return;
         if (trigger.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
         else composer.current.querySelector<HTMLElement>('#task-instruction')?.focus({ preventScroll: true });
       });
@@ -674,6 +701,7 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
   }
   function removeAttachment(item: NativeInput, index: number) {
     const artifactId = item.mixcatAttachment?.artifact_id;
+    if (artifactId && selected) attachmentImports.cancelReplacements(project.id, selected.id, [item]);
     if (artifactId && selected && visible && !document.hidden && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       // The departing tile is visual only. Submission reads the updated attachments immediately.
       const departing = { nodeId: selected.id, item, index };
@@ -687,51 +715,18 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     }
     updateDraft({ attachments: draft.attachments.filter(attachment => artifactId ? attachment.mixcatAttachment?.artifact_id !== artifactId : attachment !== item) });
   }
-  async function attach(replace?: { artifactId: string; trigger: HTMLButtonElement }) {
-    if (!selected || attaching) return;
-    const nodeId = selected.id, request = sessionRequest.current;
-    const motionScope = attachmentMotionScope.current;
+  function attach(replace?: { artifactId: string; trigger: HTMLButtonElement }) {
+    if (!selected) return;
+    const nodeId = selected.id;
     const trigger = replace?.trigger ?? composer.current?.querySelector<HTMLButtonElement>('.session-attach');
-    const restoreFocus = trigger && document.activeElement === trigger;
-    if (!replace) nudgeComposer('.session-attach [data-pixel-icon]', 'translateY(2px)');
+    const restoreFocus = document.activeElement === trigger;
+    const selection = attachmentImports.choose({ projectId: project.id, nodeId, replacementId: replace?.artifactId }, () => {
+      if (!replace) nudgeComposer('.session-attach [data-pixel-icon]', 'translateY(2px)');
+      return window.mixcat.chooseAttachments(project.id, nodeId);
+    });
+    if (!selection) return;
+    attachmentOrigins.current.set(selection, { motionScope: attachmentMotionScope.current, trigger, restoreFocus });
     setAttachmentErrors(current => current[nodeId] ? { ...current, [nodeId]: undefined } : current);
-    setAttaching(true);
-    try {
-      const input = await window.mixcat.chooseAttachments(project.id, nodeId);
-      if (request !== sessionRequest.current) return;
-      if (!input.length) {
-        if (restoreFocus) requestAnimationFrame(() => {
-          if (motionScope === attachmentMotionScope.current && trigger.isConnected && !trigger.disabled
-            && document.activeElement === document.body) trigger.focus({ preventScroll: true });
-        });
-        return;
-      }
-      if (motionScope === attachmentMotionScope.current) {
-        attachmentReceipt.current = input.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []);
-      }
-      if (replace) replacementFocus.current = { nodeId, trigger: replace.trigger, artifactId: input[0].mixcatAttachment?.artifact_id };
-      else {
-        const artifactId = input.at(-1)?.mixcatAttachment?.artifact_id;
-        attachmentReveal.current = { nodeId, selector: artifactId
-          ? `[data-attachment-id="${CSS.escape(artifactId)}"]` : '.session-attachments' };
-      }
-      setDrafts(current => {
-        const previous = current[nodeId] ?? { text: '', attachments: [] };
-        const attachments = replace
-          ? previous.attachments.flatMap(item => item.mixcatAttachment?.artifact_id === replace.artifactId ? input : [item])
-          : [...previous.attachments, ...input];
-        return { ...current, [nodeId]: { ...previous, attachments } };
-      });
-    } catch (error) {
-      if (request === sessionRequest.current) {
-        const detail = error instanceof Error ? error.message : String(error);
-        const reason = detail.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
-        attachmentReveal.current = { nodeId, selector: '.session-attachment-error' };
-        setAttachmentErrors(current => ({ ...current, [nodeId]: reason || '请重新选择附件。' }));
-      }
-    } finally {
-      if (request === sessionRequest.current) setAttaching(false);
-    }
   }
   function closeAttachmentPreview() {
     const trigger = activeAttachmentPreview?.trigger;
@@ -827,9 +822,62 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     });
     return () => cancelAnimationFrame(frame);
   }, [selected?.id, tab, visible, modalOpen]);
+  useEffect(() => {
+    const nodeId = selected?.id;
+    if (!nodeId || tab !== 'conversation' || !visible || obscured || attachmentNavigationPending) return;
+    for (const { selection, result } of attachmentImports.getSnapshot().receipts) {
+      if (selection.projectId !== project.id || selection.nodeId !== nodeId || stagedImports.current.has(selection)
+        || attachmentImports.heldByReset(selection)) continue;
+      stagedImports.current.add(selection);
+      const origin = attachmentOrigins.current.get(selection);
+      const sameView = origin?.motionScope === attachmentMotionScope.current;
+      attachmentOrigins.current.delete(selection);
+      if (result.type === 'cancelled') {
+        const trigger = sameView && origin.trigger;
+        if (trigger && origin.restoreFocus) requestAnimationFrame(() => {
+          if (origin.motionScope === attachmentMotionScope.current && trigger.isConnected && !trigger.disabled
+            && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+        });
+        attachmentImports.acknowledge(project.id, [selection]);
+        continue;
+      }
+      if (result.type === 'failed') {
+        attachmentReveal.current = { nodeId, selector: '.session-attachment-error' };
+        setAttachmentErrors(current => ({ ...current, [nodeId]: result.reason }));
+        attachmentImports.acknowledge(project.id, [selection]);
+        continue;
+      }
+      const { input } = result;
+      const { replacementId } = selection;
+      if (replacementId && origin && !drafts[nodeId]?.attachments.some(item => item.mixcatAttachment?.artifact_id === replacementId)) {
+        attachmentImports.acknowledge(project.id, [selection]);
+        continue;
+      }
+      if (sameView) attachmentReceipt.current.push(...input.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []));
+      if (replacementId && sameView && origin.trigger) {
+        replacementFocus.current = { nodeId, trigger: origin.trigger, artifactId: input[0].mixcatAttachment?.artifact_id };
+      } else {
+        const artifactId = input.at(-1)?.mixcatAttachment?.artifact_id;
+        attachmentReveal.current = { nodeId, selector: artifactId
+          ? `[data-attachment-id="${CSS.escape(artifactId)}"]` : '.session-attachments' };
+      }
+      for (const item of input) attachmentSources.current.set(item, selection);
+      setDrafts(current => {
+        const previous = current[nodeId] ?? { text: '', attachments: [] };
+        const replacesExisting = replacementId && previous.attachments.some(item => item.mixcatAttachment?.artifact_id === replacementId);
+        if (replacementId && origin && !replacesExisting) return current;
+        const attachments = replacesExisting
+          ? previous.attachments.flatMap(item => item.mixcatAttachment?.artifact_id === replacementId ? input : [item])
+          : [...previous.attachments, ...input];
+        return { ...current, [nodeId]: { ...previous, attachments } };
+      });
+      setCommittedImports(current => [...current, selection]);
+    }
+  }, [attachmentImports, attachmentNavigationPending, drafts, importState, project.id, selected?.id, tab, visible, obscured]);
   useLayoutEffect(() => {
     if (!foregroundConversation || !attachmentReceipt.current.length) return;
     const ids = attachmentReceipt.current;
+    if (!draft.attachments.some(item => item.mixcatAttachment && ids.includes(item.mixcatAttachment.artifact_id))) return;
     attachmentReceipt.current = [];
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (motion.matches) return;
@@ -910,23 +958,46 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     latest: (targetId = nodeId) => { setLocation(null); setLatestConversation({ nodeId: targetId }); },
     open: path => setResourceIntent({ nodeId, path }),
     prepareReset: () => {
+      const attachmentCutoff = attachmentImports.latestSelection;
+      const { pending, receipts } = attachmentImports.getSnapshot();
+      const pendingSelections = new Set(receipts.map(receipt => receipt.selection));
+      if (pending) pendingSelections.add(pending);
       const originalDrafts = drafts;
       const originalActions = [...actionStore].filter(([, action]) => 'projectId' in action.command && action.command.projectId === project.id);
       return dismissed => {
         loadedHistory.current.clear();
+        discardSessionCopyNotices(copyNotices, project.id);
+        attachmentImports.discard(project.id, undefined, attachmentCutoff);
         for (const [key, action] of originalActions) if (actionStore.get(key) === action) actionStore.delete(key);
         if (dismissed) {
           // Composer entries edited after dismissal belong to the current session.
-          setDrafts(current => Object.fromEntries(Object.entries(current).filter(([id, draft]) => draft !== originalDrafts[id])));
+          setDrafts(current => {
+            const preserved: SessionDrafts = {};
+            for (const [id, draft] of Object.entries(current)) {
+              const original = originalDrafts[id];
+              if (draft === original) continue;
+              const attachments = draft.attachments.filter(item => {
+                const selection = attachmentSources.current.get(item);
+                return !selection || !pendingSelections.has(selection);
+              });
+              if (attachments.length === draft.attachments.length || draft.text !== (original?.text ?? '') || draft.context !== original?.context
+                || attachments.some(item => !original?.attachments.includes(item))) {
+                preserved[id] = { ...draft, attachments };
+              }
+            }
+            return preserved;
+          });
           return;
         }
-        sessionRequest.current++; resourceRequest.current++;
-        setDrafts({}); setAttachmentErrors({}); setAttaching(false); setAttachmentPreview(null);
+        resourceRequest.current++;
+        setDrafts({}); setAttachmentErrors({}); setAttachmentPreview(null);
         setRetry(null); setConfirmed(false); setLocation(null); closeProjectHistory();
         setHistoryLoading(null); setHistoryFailures([]); setReviewScope(null); setTab('conversation');
       };
     },
     discard: id => {
+      discardSessionCopyNotices(copyNotices, project.id, id);
+      attachmentImports.discard(project.id, id);
       updateConfigDraft(id, null);
       setDrafts(current => { const next = { ...current }; delete next[id]; return next; });
       setAttachmentErrors(current => current[id] ? { ...current, [id]: undefined } : current);
@@ -992,7 +1063,9 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
             </div>
           </div>
           {copyNoticeTarget && visible && tab === 'conversation' && createPortal(<MessageCopyFeedback key={selected.id} ref={copyFeedback}
-            foreground={foregroundConversation} />, copyNoticeTarget)}
+            registry={copyNotices} projectId={project.id} nodeId={selected.id} foreground={foregroundConversation}
+            hasMessage={id => nodeEntries.some(entry => entry.id === id)}
+            locateTrigger={id => messageStack.current?.querySelector(`[data-entry-id="${CSS.escape(id)}"] .chat-copy-button`)} />, copyNoticeTarget)}
         </div>
         <div id="node-config-panel" role="tabpanel" aria-labelledby="tab-config" className="detail-scroll session-config" hidden={tab !== 'config'}>
           <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} project={project} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
@@ -1038,7 +1111,7 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
             <ReferenceEditor key={selected.id} submitOnEnter id="task-instruction" projectId={project.id} value={draft.text} onChange={text => updateDraft({ text })}
               execute={execute} label="节点消息" placeholder="输入消息，@ 引用项目内容" rows={3} />
             <div className="composer-bottom">
-              <button type="button" className="text-button session-attach" disabled={attaching}
+              <button type="button" className="text-button session-attach" disabled={!!importState.pending}
                 aria-describedby={attachmentError ? attachmentErrorId : undefined} onClick={() => void attach()}>
                 <PixelIcon name="plus" />{attaching ? '添加中…' : '添加附件'}
               </button>
@@ -1053,11 +1126,13 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
       ? <ImageAttachmentPreview key={activeAttachmentPreview.artifactId} images={activeAttachmentPreview.images}
         initialId={activeAttachmentPreview.artifactId} loadImage={loadPreviewImage} onClose={closeAttachmentPreview}
         onReselect={artifactId => {
+          if (attachmentImports.getSnapshot().pending) return;
           closeAttachmentPreview();
           void attach({ artifactId, trigger: activeAttachmentPreview.trigger });
         }} />
       : <AttachmentPreviewDialog key={activeAttachmentPreview.artifactId} {...activeAttachmentPreview}
         onClose={closeAttachmentPreview} onReselect={() => {
+          if (attachmentImports.getSnapshot().pending) return;
           closeAttachmentPreview();
           void attach(activeAttachmentPreview);
         }} />)}

@@ -54,8 +54,8 @@
 .message-copy-notice-row[data-leaving] { grid-template-rows: 0fr; }
 .message-copy-notice[data-leaving] { opacity: 0; transform: translateY(6px); pointer-events: none; }
 @starting-style {
-  .message-copy-notice-row { grid-template-rows: 0fr; }
-  .message-copy-notice { opacity: 0; transform: translateY(6px); }
+  .message-copy-notice-row:not([data-restored]) { grid-template-rows: 0fr; }
+  .message-copy-notice-row:not([data-restored]) .message-copy-notice { opacity: 0; transform: translateY(6px); }
 }
 .message-copy-notices[data-reduced-motion] :is(.message-copy-notice-row, .message-copy-notice) { transition: none; }
 .message-copy-notices[data-reduced-motion] .message-copy-notice { transform: none; }

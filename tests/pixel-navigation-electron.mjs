@@ -79,6 +79,34 @@ test('the compiled workspace shows pixel navigation at its existing controls', a
   await waitFrames();
   assert.deepEqual(await f.evaluate('window.railCornerChanges'), ['笔记', '笔记']);
 
+  await t.test('PX-002 keeps two pixels between the pressed book and the selection corner', async () => {
+    const book = rail('知识库');
+    await f.click(book);
+    await f.poll(() => f.evaluate(`getComputedStyle(document.querySelector('${book}'), '::after').clipPath
+      .startsWith('polygon(0px 0px, 6px 0px, 6px 6px')`));
+    await focus(book);
+    await f.rpc('Input.dispatchKeyEvent', { ...space, type: 'keyDown', text: ' ' });
+    try {
+      const gap = await f.evaluate(`(() => {
+        const button = document.querySelector('${book}');
+        const bounds = button.getBoundingClientRect();
+        const svg = button.querySelector('svg');
+        const icon = svg.getBoundingClientRect();
+        const corner = getComputedStyle(button, '::after');
+        const stemRight = bounds.left + parseFloat(corner.left) + 2;
+        const stemTop = bounds.bottom - parseFloat(corner.bottom) - parseFloat(corner.height);
+        const canvas = document.createElement('canvas').getContext('2d');
+        const paths = [...svg.querySelectorAll('path')].map(path => new Path2D(path.getAttribute('d')));
+        const row = stemTop - 0.5 - icon.y;
+        const inkInGap = [0.5, 1.5].some(offset => paths.some(path => canvas.isPointInPath(path, stemRight + offset - icon.x, row)));
+        return { press: getComputedStyle(svg).translate, inkInGap };
+      })()`);
+      assert.deepEqual(gap, { press: '0px 2px', inkInGap: false });
+    } finally {
+      await f.rpc('Input.dispatchKeyEvent', { ...space, type: 'keyUp' });
+    }
+  });
+
   await f.click(rail('项目'));
   const projectIcon = svg => f.evaluate(`Array.from(document.querySelectorAll('${svg}'), element => {
     const { width, height } = element.getBoundingClientRect();
@@ -111,7 +139,12 @@ test('the compiled workspace shows pixel navigation at its existing controls', a
   assert.equal(await focused(projectMore), true);
 
   await focus(projectCards);
-  const cardRest = await projectPress(projectCards, '.project-icon svg');
+  const cardRest = await f.poll(async () => {
+    const before = await projectPress(projectCards, '.project-icon svg');
+    await waitFrames();
+    const after = await projectPress(projectCards, '.project-icon svg');
+    return after.every((value, index) => value === before[index]) && after;
+  });
   const pendingOpen = f.hold(command => command.type === 'snapshot' && command.projectId && !command.background, { before: true });
   await enterDown();
   const { projectId } = await pendingOpen.arrived;
@@ -207,14 +240,46 @@ test('the compiled workspace shows pixel navigation at its existing controls', a
   await f.pressKey('Escape', 'Escape', 27);
   await f.poll(() => focused(day(1)));
 
+  await resize(1100, 720, 1.25);
+  await f.poll(() => f.evaluate("!!document.querySelector('.app-shell-compact')"));
   await f.click(rail('设置'));
+  await t.test('PX-002 applies each navigation palette on the theme change frame', async () => {
+    const settings = rail('设置');
+    await f.poll(() => f.evaluate(`!document.querySelector('${settings}').getAnimations().length`));
+    for (const theme of ['violet', 'dark', 'light']) {
+      await f.evaluate(`window.navigationPalette = new Promise(resolve => {
+        const root = document.documentElement;
+        const observer = new MutationObserver(() => {
+          if (root.dataset.theme !== ${JSON.stringify(theme)}) return;
+          observer.disconnect();
+          const selected = getComputedStyle(document.querySelector('${settings}'));
+          const inactive = getComputedStyle(document.querySelector('${rail('项目')}'));
+          const sample = document.body.appendChild(document.createElement('span'));
+          const tone = name => {
+            sample.style.color = 'var(--theme-' + name + ')';
+            return getComputedStyle(sample).color;
+          };
+          resolve({ actual: [selected.color, selected.backgroundColor, inactive.color],
+            expected: [tone('accent'), tone('accent-bg'), tone('muted')] });
+          sample.remove();
+        });
+        observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+      }); true`);
+      if (theme === 'dark') {
+        await focus('.theme-choice input[value=violet]');
+        await f.pressKey('ArrowLeft', 'ArrowLeft', 37);
+      } else {
+        await f.click(`.theme-choice:has(input[value=${theme}])`);
+      }
+      const palette = await f.evaluate('window.navigationPalette');
+      assert.deepEqual(palette.actual, palette.expected, theme);
+    }
+  });
   await f.click('.theme-choice:has(input[value=dark])');
   await f.poll(() => f.evaluate("document.documentElement.dataset.theme === 'dark'"));
   await f.click(rail('信息流'));
   await f.poll(() => f.evaluate(`document.querySelector('${day(1)}')?.matches('[aria-current=date]')`));
   assert.deepEqual(await dates(readings), ['2026-03-09', '2026-03-02']);
-  await resize(1100, 720, 1.25);
-  await f.poll(() => f.evaluate("!!document.querySelector('.app-shell-compact')"));
   await measureDrawer(32);
   await f.rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await focus(drawer);
