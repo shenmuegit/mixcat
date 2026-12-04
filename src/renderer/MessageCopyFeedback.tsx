@@ -1,22 +1,62 @@
-import { useImperativeHandle, useRef, type Ref } from 'react';
-import { CopyNoticeStack, type CopyNoticeStackHandle } from './CopyNoticeStack';
+import { createContext, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { CopyNoticeStack, createCopyNoticeDeck, type CopyNoticeDeck } from './CopyNoticeStack';
+
+export type SessionCopyNoticeRegistry = Map<string, Map<string, CopyNoticeDeck>>;
+export const SessionCopyNotices = createContext<SessionCopyNoticeRegistry | null>(null);
+
+export function discardSessionCopyNotices(registry: SessionCopyNoticeRegistry, projectId: string, nodeId?: string) {
+  const project = registry.get(projectId);
+  if (!project) return;
+  if (nodeId === undefined) {
+    project.forEach(deck => deck.clear());
+    registry.delete(projectId);
+  } else {
+    project.get(nodeId)?.clear();
+    project.delete(nodeId);
+    if (!project.size) registry.delete(projectId);
+  }
+}
+
+function rememberDeck(registry: SessionCopyNoticeRegistry, projectId: string, nodeId: string, deck: CopyNoticeDeck) {
+  for (const [project, scopes] of registry) {
+    for (const [id, previous] of scopes) if (!previous.hasActivity()) scopes.delete(id);
+    if (!scopes.size) registry.delete(project);
+  }
+  const project = registry.get(projectId) ?? new Map<string, CopyNoticeDeck>();
+  project.set(nodeId, deck);
+  registry.set(projectId, project);
+}
 
 export interface MessageCopyFeedbackHandle {
   copy(id: string, text: string, trigger: HTMLButtonElement): Promise<void>;
 }
 
-export function MessageCopyFeedback({ ref, foreground = true }: { ref: Ref<MessageCopyFeedbackHandle>; foreground?: boolean }) {
-  const notices = useRef<CopyNoticeStackHandle>(null);
+export function MessageCopyFeedback({ ref, registry, projectId, nodeId, foreground, locateTrigger, hasMessage }: {
+  ref: Ref<MessageCopyFeedbackHandle>; registry: SessionCopyNoticeRegistry; projectId: string; nodeId: string; foreground: boolean;
+  locateTrigger(id: string): HTMLButtonElement | null | undefined;
+  hasMessage(id: string): boolean;
+}) {
+  const [deck] = useState(() => {
+    const existing = registry.get(projectId)?.get(nodeId);
+    return existing?.hasActivity() ? existing : createCopyNoticeDeck();
+  });
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = foreground;
+    return () => { active.current = false; };
+  }, [foreground]);
   useImperativeHandle(ref, () => ({
     async copy(id, text, trigger) {
+      const finish = deck.beginWrite();
+      rememberDeck(registry, projectId, nodeId, deck);
       let failed = false;
       try {
         await navigator.clipboard.writeText(text);
       } catch {
         failed = true;
       }
-      notices.current?.announce(id, failed, trigger);
+      finish(id, failed, trigger, active.current);
     },
-  }), []);
-  return <CopyNoticeStack ref={notices} foreground={foreground} />;
+  }), [deck, registry, projectId, nodeId]);
+  return <CopyNoticeStack deck={deck} foreground={foreground} locateTrigger={locateTrigger} hasMessage={hasMessage} />;
 }

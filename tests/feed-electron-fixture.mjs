@@ -4,11 +4,12 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { WorkflowEngine } from '../src/core/engine.ts';
 import { CommandDispatcher } from '../src/core/commands.ts';
-import { projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from '../src/core/paths.ts';
 import { openRendererFixture } from './human-review-electron-fixture.mjs';
 export async function openFeedFixture(t, options = {}) {
-  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, subscribeApp = false, inspectCommands = false, comfyWorkspace, attachments, ...engineOptions } = options;
+  const { chooseDirectory = null, openExternal, prepare, seed, onCommand, onUnsaved, subscribeApp = false, inspectCommands = false, comfyWorkspace, attachments, ...engineOptions } = options;
   const root = resolve('.'), fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'implementation', 'feed'), 'races-'));
+  const rendererEntry = insideProject(root, resolve(process.env.MIXCAT_TEST_RENDERER_ENTRY ?? 'dist/client/renderer/index.html'));
   process.env.MIXCAT_HOST_CODEX_HOME ??= join(fixture, 'host');
   await seed?.(fixture);
   const models = { data: [{ model: 'fixture-model', displayName: 'Fixture', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }] }], nextCursor: null };
@@ -57,6 +58,11 @@ export async function openFeedFixture(t, options = {}) {
           response.end(JSON.stringify(result));
           return;
         }
+        if (onUnsaved && envelope.unsaved) {
+          onUnsaved(...envelope.unsaved);
+          response.end('null');
+          return;
+        }
         onCommand?.(command, envelope.id);
         if (hold?.before && hold.match(command)) { const gate = hold; hold = null; gate.entered(command); await gate.promise; }
         if (rejectBefore?.match(command)) { const { error } = rejectBefore; rejectBefore = null; throw Error(error); }
@@ -84,7 +90,8 @@ export async function openFeedFixture(t, options = {}) {
       ${comfyWorkspace ? "comfyWorkspace: request => ipcRenderer.invoke('command', { comfyWorkspace: request })," : ''}
       subscribe: callback => ${subscribeApp} ? subscribe('snapshot', callback) : () => {},
       subscribeFeed: callback => subscribe('feed', callback),
-      setFeedUnsaved: async () => {}, setUnsaved: async () => {},
+      setFeedUnsaved: async () => {},
+      setUnsaved: ${onUnsaved ? "(...unsaved) => ipcRenderer.invoke('command', { unsaved })" : 'async () => {}'},
       chooseDirectory: async () => ${JSON.stringify(chooseDirectory)},
       ${attachments ? `chooseAttachments: (...args) => ipcRenderer.invoke('command', { attachment: { action: 'choose', args } }),
       previewAttachment: (...args) => ipcRenderer.invoke('command', { attachment: { action: 'preview', args } }),` : ''}
@@ -131,7 +138,7 @@ export async function openFeedFixture(t, options = {}) {
       }
       forward('', 'feed');
       if (${subscribeApp}) forward('/app-updates', 'snapshot');
-      win.loadFile(${JSON.stringify(join(root, 'dist/client/renderer/index.html'))});
+      win.loadFile(${JSON.stringify(rendererEntry)});
     });
   `);
   t.after(async () => {

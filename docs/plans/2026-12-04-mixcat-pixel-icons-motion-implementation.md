@@ -61,7 +61,11 @@
 
 ## 6 集成与交付 · PX-T04、PX-T05
 
-- [ ] 正式构建执行相关 Electron 专项和现有 BoardUI 对应验收。覆盖三主题、强制颜色、减少动态、代表尺寸、125% 缩放、键盘和输入法。
-- [ ] 以 Impeccable 审看实际渲染，并执行一次变更目标的检测。用 GitNexus 和双轴审阅检查正式入口接线及影响。
-- [ ] 完成类型检查与完整测试。记录逐项测试、实拍截图和实际动效片段。
-- [ ] 提交并推送 Issue 分支，PR 关联 #482。通过当前 head 的检查与审阅后合并，同步正式 `main`，重新构建和安全重启，核实 SHA、实际进程和 `desktop ready`。
+- [x] 正式构建执行相关 Electron 专项和现有 BoardUI 对应验收。覆盖三主题、强制颜色、减少动态、代表尺寸、125% 缩放、键盘和输入法。
+- [x] 以 Impeccable 审看实际渲染，并执行变更目标检测。用 GitNexus 和双轴审阅检查正式入口接线及影响。
+- [x] 完成类型检查与完整测试，记录逐项测试、实拍截图和动效帧。
+- [x] 在 [PR #483](https://github.com/shenmuegit/mixcat/pull/483) 合并 #482。提交 `7ceb32f` 的正式构建已启动，核实了可执行路径、进程时间和 `desktop ready`。
+
+## 7 全量复核
+
+[Issue #484](https://github.com/shenmuegit/mixcat/issues/484) 记录整份规格的复核缺口。复现覆盖三主题首帧的图标对比和图标间距、同一快照批次的实际任务完成、引导按压与等待、附件晚回执、手动滚回最新以及复制通知归属与归焦。验收入口使用 `tests/pixel-navigation-electron.mjs`、`tests/pixel-workflow-electron.mjs`、`tests/node-composer-keyboard-electron.mjs`、`tests/pixel-attachment-navigation-electron.mjs`、`tests/node-latest-electron.mjs` 与 `tests/session-copy-scopes-electron.mjs`。

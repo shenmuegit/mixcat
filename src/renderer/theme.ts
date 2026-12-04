@@ -5,7 +5,18 @@ export function readTheme(): 'light' | 'dark' | 'violet' {
   catch { return 'light'; }
 }
 
+let themeFrame = 0;
+
 export function applyTheme(theme: 'light' | 'dark' | 'violet') {
-  document.documentElement.dataset.theme = theme;
+  const root = document.documentElement;
+  if (root.dataset.theme !== theme) {
+    root.dataset.applyingTheme = '';
+    root.dataset.theme = theme;
+    cancelAnimationFrame(themeFrame);
+    // Paint the new palette before restoring transitions for ordinary navigation.
+    themeFrame = requestAnimationFrame(() => {
+      themeFrame = requestAnimationFrame(() => { delete root.dataset.applyingTheme; });
+    });
+  }
   return window.mixcat?.setTheme?.(theme) ?? Promise.resolve();
 }

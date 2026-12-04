@@ -304,7 +304,8 @@ Mixcat 已有像素猫标。早期项目页以方形文件夹和选中折角区�
 | 原文件 | 本地名称和适配 |
 | --- | --- |
 | [`folder.svg`][folder] | `folder` 为原 24 px 路径，`folder-small` 重绘为 14 px |
-| [`article.svg`][article]、[`note.svg`][note]、[`book-open.svg`][book]、[`sliders.svg`][sliders] | `article`、`note`、`book`、`sliders` 保留原 24 px 路径 |
+| [`article.svg`][article]、[`note.svg`][note]、[`sliders.svg`][sliders] | `article`、`note`、`sliders` 保留原 24 px 路径 |
+| [`book-open.svg`][book] | `book` 保留 24 px 网格，下缘两侧各内收 1 px，留出按压时与选中折角的间距 |
 | [`image.svg`][image] | `image` 保留 24 px 边框，重绘内部图形并留出 2 px 间距 |
 | [`copy.svg`][copy] | `copy` 和 `copy-notice` 分别在 14 px、16 px 网格重绘，纸片各有路径 |
 | [`check.svg`][check]、[`flag.svg`][flag]、[`clock.svg`][clock]、[`pause.svg`][pause] | `check`、`flag`、`clock`、`pause` 在 12 px 网格重绘，`check-notice` 使用 16 px 网格 |

@@ -5,9 +5,12 @@ import { COMMAND_JSON_LIMIT } from '../shared/commands.js';
 // Receipts live only in this worker; after restart reconcile durable tasks and native threads.
 export class CommandDispatcher {
   private entries = new Map<string, { command: AppCommand; receipt: CommandReceipt; promise: Promise<AppReply>; completedAt?: number }>();
+  private latestResetReceipts = new Map<string, string>();
   constructor(private engine: { command(command: AppCommand, actionId?: string): Promise<AppReply> }) {}
   private prune() {
-    const completed = [...this.entries].filter(([, entry]) => entry.completedAt !== undefined).sort((a, b) => a[1].completedAt! - b[1].completedAt!);
+    const completed = [...this.entries].filter(([id, { command, completedAt }]) => completedAt !== undefined
+      && (command.type !== 'reset_workflow' || this.latestResetReceipts.get(command.projectId) !== id))
+      .sort((a, b) => a[1].completedAt! - b[1].completedAt!);
     for (let i = 0; i < completed.length; i++) if (i < completed.length - 32 || Date.now() - completed[i][1].completedAt! > 120000) this.entries.delete(completed[i][0]);
   }
   async dispatch(envelope: CommandEnvelope): Promise<AppReply> {
@@ -31,7 +34,12 @@ export class CommandDispatcher {
     this.entries.set(envelope.id, { command, receipt, promise });
     void promise.finally(() => {
       const entry = this.entries.get(envelope.id);
-      if (entry && receipt.status !== 'unknown') { entry.completedAt = Date.now(); this.prune(); }
+      if (!entry || receipt.status === 'unknown') return;
+      entry.completedAt = Date.now();
+      // A session can return to an unresolved reset after ordinary receipts have expired.
+      if (command.type === 'reset_workflow') this.latestResetReceipts.set(command.projectId, envelope.id);
+      if (command.type === 'delete_project' && receipt.status === 'succeeded') this.latestResetReceipts.delete(command.projectId);
+      this.prune();
     }).catch(() => {});
     return promise;
   }

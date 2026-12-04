@@ -31,6 +31,7 @@ chooseAttachments:async()=>{
   if(fileMode==='media')return Array.from({length:7},(_,index)=>({...image,mixcatAttachment:{artifact_id:'media-'+index,name:'审阅图片 '+index+'.png',path:image.path}}));
   if(fileMode==='media-replacement')return [{...image,mixcatAttachment:{artifact_id:'media-replacement',name:'审阅图片替换.png',path:image.path}}];
   if(fileMode==='focus-late')return new Promise(resolve=>{finishAttachment=()=>resolve([file('late-focus','回到会话后显示.txt')]);});
+  if(fileMode==='replacement-late')return new Promise(resolve=>{finishAttachment=()=>resolve([file('discarded-reselection','已移除的替换目标.txt')]);});
   return (++attachmentChoices===1?['removed','kept']:['replacement']).map(artifact_id=>({...image,mixcatAttachment:{artifact_id,name:'同名附件.png',path:image.path}}));
 },
 previewAttachment:async(_project,node,id,thumbnail)=>{
@@ -345,7 +346,14 @@ try {
     const trigger = document.querySelector('[data-queued-message="queued-7"] button');
     window.guideArrow = trigger.querySelector('[data-pixel-icon="arrow-right"]');
     const animate = window.guideArrow.animate.bind(window.guideArrow);
-    window.guideArrow.animate = (...args) => window.guidePress = animate(...args);
+    window.guideArrow.animate = (...args) => {
+      window.guidePress = animate(...args);
+      window.guidePressFrame = new Promise(resolve => requestAnimationFrame(() => resolve(
+        window.guideArrow.isConnected && getComputedStyle(window.guideArrow).visibility === 'visible'
+          && getComputedStyle(window.guideArrow).transform !== 'none'
+      )));
+      return window.guidePress;
+    };
     trigger.focus();
   })()`);
   await enter();
@@ -358,6 +366,8 @@ try {
   })()`);
   assert.deepEqual(guideFeedback, {focused: true, hidden: false, activity: 'live', duration: 120, distinct: true, motion: 0},
     'PX-019 the pressed guide arrow gives way to a static waiting icon');
+  assert.equal(await evaluate('window.guidePressFrame'), true,
+    'PX-019 an immediate waiting snapshot leaves a frame for the pressed arrow to paint');
   const focusDuringGuide = await evaluate("({tag:document.activeElement?.tagName, id:document.activeElement?.id, disabled:document.activeElement?.disabled ?? false})");
   await evaluate('window.fixture.releaseGuide()');
   await poll(() => evaluate(`!document.querySelector('[data-queued-message="queued-7"]')`));
@@ -529,5 +539,20 @@ try {
     window.dispatchEvent(new Event('focus'))`);
   await poll(() => evaluate(`document.querySelector('[data-attachment-id=late-focus]').getAnimations({subtree:true})
     .some(animation => animation.id === 'pixel-attachment-arrive' && animation.effect.getTiming().duration === 140)`));
+  await evaluate("window.fixture.fileMode('media')");
+  await click('.session-attach');
+  const staleTarget = '[data-attachment-id=media-2]';
+  await click(`${staleTarget} .attachment-preview-button`);
+  await poll(() => evaluate("document.querySelector('dialog[open] [role=alert]')?.textContent.includes('已经移除')"));
+  await evaluate("window.fixture.fileMode('replacement-late')");
+  await click('dialog[open] button', '重新选择');
+  await poll(() => evaluate("document.querySelector('.session-attach').disabled"));
+  await click(`${staleTarget} .attachment-remove-button`);
+  await click('.react-flow__node[data-id=a] h3');
+  await click('.react-flow__node[data-id=b] h3');
+  await evaluate('window.fixture.releaseAttachment()');
+  await poll(() => evaluate("!document.querySelector('.session-attach').disabled"));
+  await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  assert(!(await fileIds()).includes('discarded-reselection'), 'a late reselection cannot replace an explicitly removed tile in the same composer');
   console.log(JSON.stringify({ fixture, readingPosition: 'passed', editorLayout: 'passed', enterSend: 'passed', ctrlNewline: 'passed', composition: 'passed', references: 'passed', limitsAndDisabled: 'passed', attachmentsAndDrafts: 'passed', otherEditors: 'passed' }));
 } finally { await driver.close(); }

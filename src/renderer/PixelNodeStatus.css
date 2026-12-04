@@ -52,4 +52,8 @@
     color: CanvasText;
     forced-color-adjust: none;
   }
+
+  .session-pane .session-node-title .session-node-status > .pixel-node-status {
+    background-color: Canvas;
+  }
 }
