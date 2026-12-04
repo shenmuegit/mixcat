@@ -73,7 +73,7 @@ try {
   await poll(() => evaluate("!!document.querySelector('#task-instruction')"));
   await poll(async () => (await markedNodes()).length === 2);
   assert.deepEqual(await markedNodes(), ['design', 'product']);
-  assert(await evaluate("!!document.querySelector('.conversation-node .status .node-status-dot') && !!document.querySelector('.session-node-status .node-status-dot')"));
+  assert(await evaluate("!!document.querySelector('.conversation-node .status .pixel-node-status') && !!document.querySelector('.session-node-status .pixel-node-status')"));
   assert.equal(await evaluate("!!document.querySelector('.project-header .project-statusbar')"), false);
   assert.match(await evaluate("document.querySelector('.project-header').textContent"), /1 个请求待回应/);
   assert.equal(await evaluate("document.querySelectorAll('.session-detail button.question-option').length"), 3);

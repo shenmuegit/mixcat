@@ -85,40 +85,8 @@ textarea.response-textarea:focus-visible { outline: 2px solid var(--theme-accent
 }
 
 :is(.conversation-node .status, .session-node-status, .session-pane .current-activity) { gap: 4px; }
-:is(.conversation-node .status, .session-node-status, .current-activity) > .node-status-dot {
-  position: relative;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 12px;
-  height: 12px;
-  margin: 0;
-  background: transparent;
-}
-.node-status-dot::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--node-dot-color, var(--theme-muted));
-}
-.node-status-dot::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--node-dot-color, var(--theme-muted));
-  border-radius: 50%;
-  opacity: .45;
-}
-:is(.status,.session-node-status,.current-activity):is([data-status=starting],[data-status=running],[data-status=resuming]) { --node-dot-color: var(--theme-accent); }
-:is(.status,.session-node-status,.current-activity):is([data-status=pausing],[data-status=paused]) { --node-dot-color: var(--theme-warning); }
-:is(.status,.session-node-status,.current-activity):is([data-status=blocked],[data-status=failed]) { --node-dot-color: var(--theme-danger); }
-:is(.status,.session-node-status,.current-activity)[data-status=completed] { --node-dot-color: var(--theme-success); }
-.current-activity[data-status=running][data-pulse] > .node-status-dot::after { animation: node-status-breathe 1.4s ease-in-out infinite; }
-@keyframes node-status-breathe { 50% { opacity: .18; transform: scale(.78); } }
 
 @media (prefers-reduced-motion: reduce) {
   textarea.response-textarea { transition: none; }
-  .document-save-notice, .current-activity[data-status=running][data-pulse] > .node-status-dot::after { animation: none; }
-  .node-status-dot::after { display: none; }
+  .document-save-notice { animation: none; }
 }

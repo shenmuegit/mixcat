@@ -5,6 +5,7 @@ import { orderedConversation } from '../shared/conversation-order';
 import { fields } from '../shared/native-records';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
 import { Icon } from './Icon';
+import { PixelIcon } from './PixelIcon';
 import { LinkAction } from './LinkAction';
 import { NodeAvatar, nodeSourceIdentifier, type NodeIdentityRecord } from './NodeAvatar';
 import { itemNumber } from '../shared/project-items';
@@ -140,7 +141,24 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
   const executionGroupKeys = useRef({ entries: new Map<string, string>(), nextId: 0 });
   const openHistoryTools = useRef(new Set<string>());
   const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const jumpButton = useRef<HTMLButtonElement>(null);
+  const wasReadingHistory = useRef(false);
   const arrivals = useArrivingRecords(ordered.map(entry => entry.id), selectedNodeId, animateLive && !projectTimeline);
+  useLayoutEffect(() => {
+    const enteredHistory = awayFromLatest && !wasReadingHistory.current;
+    wasReadingHistory.current = awayFromLatest;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const arrow = jumpButton.current?.querySelector('svg');
+    if (!enteredHistory || !animateLive || motion.matches || !arrow) return;
+    const entrance = arrow.animate([{ transform: 'translateY(-2px)' }, { transform: 'none' }],
+      { duration: 120, easing: 'steps(2, end)' });
+    const stopIfReduced = () => { if (motion.matches) entrance.cancel(); };
+    motion.addEventListener('change', stopIfReduced);
+    return () => {
+      motion.removeEventListener('change', stopIfReduced);
+      entrance.cancel();
+    };
+  }, [animateLive, awayFromLatest, jumpTarget]);
   useLayoutEffect(() => {
     const content = feed.current, viewport = content?.closest<HTMLElement>('.session-scroll');
     if (!content || !viewport) return;
@@ -284,7 +302,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
             : onCopy && entry.direction !== 'event' && entry.text.trim() ? <div className="chat-message-meta">
               {time}
               <button type="button" className="icon-button chat-copy-button" aria-label="复制消息" title="复制消息"
-                onClick={event => onCopy(entry.id, entry.text, event.currentTarget)}><Icon name="copy" size={14} /></button>
+                onClick={event => onCopy(entry.id, entry.text, event.currentTarget)}><PixelIcon name="copy" /></button>
             </div> : time}
         </div>
         <div className="chat-bubble">
@@ -374,7 +392,7 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
         {onRetry && <button className="text-button" onClick={() => onRetry(task)}>核对后重试</button>}
       </div>
     ))}
-  </div>{!projectTimeline && awayFromLatest && jumpTarget && createPortal(<button type="button" className="session-jump-latest" aria-label="回到最新" onClick={() => {
+  </div>{!projectTimeline && awayFromLatest && jumpTarget && createPortal(<button ref={jumpButton} type="button" className="session-jump-latest" aria-label="回到最新" onClick={() => {
     const viewport = feed.current?.closest<HTMLElement>('.session-scroll');
     if (!viewport) return;
     pausedAtLocation.current = false;
@@ -382,5 +400,5 @@ export function ConversationFeed({ entries, nodes, tasks = [], messages = [], pr
     setAwayFromLatest(false);
     viewport.scrollTop = viewport.scrollHeight;
     viewport.focus({ preventScroll: true });
-  }}><Icon name="chevron" size={14} />回到最新</button>, jumpTarget)}</>;
+  }}><PixelIcon name="arrow-down" />回到最新</button>, jumpTarget)}</>;
 }

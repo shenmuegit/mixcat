@@ -3,6 +3,8 @@ import { createPortal, flushSync } from 'react-dom';
 import type { AppCommand, AppSnapshot, CapabilityCatalog, NativeInput, NodeView, PendingNativeRequest, ProjectSnapshot, TaskView } from '../shared/types';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
+import { PixelIcon } from './PixelIcon';
+import { PixelNodeStatus } from './PixelNodeStatus';
 import { NodeAvatar, NodeSource } from './NodeAvatar';
 import { NodeDetailsButton } from './NodeDetailsButton';
 import { updateScrollEdge } from './ReadingFeedback';
@@ -20,7 +22,7 @@ import { ReferenceEditor } from './ReferenceEditor';
 import { referencesIn, type WorkContext } from '../shared/project-items';
 import { attachmentPreviewMime } from '../shared/attachment-preview';
 import { ImageAttachmentPreview, type ImagePreviewItem } from './ImageAttachmentPreview';
-import { useArrivingRecords } from './ConversationProcess';
+import { nudgePixelIcon, useArrivingRecords } from './ConversationProcess';
 import { SessionMessageQueue } from './SessionMessageQueue';
 import { ReferenceNavigation } from './ProjectMarkdown';
 import type { WorkbenchRequest } from './ProjectManagement';
@@ -79,7 +81,7 @@ type NativeAnswer = { answers: Record<string, string>; feedback?: NativeQuestion
 type DepartingAttachment = { nodeId: string; item: NativeInput; index: number };
 export interface SessionPaneProps {
   snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; nodeId: string; busy: boolean; error: string | null; onError(error: string): void;
-  obscured?: boolean; visible?: boolean; resizingDetails?: boolean; onClose(): void; onSelect?(nodeId: string): void; onOpen?(): void;
+  snapshotReplayEpoch?: number; obscured?: boolean; visible?: boolean; resizingDetails?: boolean; onClose(): void; onSelect?(nodeId: string): void; onOpen?(): void;
   copyNoticeTarget: HTMLDivElement | null;
   workRequest?: WorkbenchRequest; reviewActions?: Map<string, ReviewAction>; onDirty?(dirty: boolean): void; onObscured?(obscured: boolean): void;
   ref?: Ref<SessionPaneHandle>;
@@ -118,8 +120,8 @@ function useAttachmentMedia(projectId: string, nodeId: string, artifactId: strin
   return media;
 }
 
-function AttachmentTile({ projectId, nodeId, item, label, ordinal, mime, arriving, departing, onPreview, onRemove }: {
-  projectId: string; nodeId: string; item: NativeInput; label: string; ordinal?: number; mime?: string; arriving: boolean; departing: boolean;
+function AttachmentTile({ projectId, nodeId, item, label, ordinal, mime, departing, onPreview, onRemove }: {
+  projectId: string; nodeId: string; item: NativeInput; label: string; ordinal?: number; mime?: string; departing: boolean;
   onPreview?(trigger: HTMLButtonElement): void; onRemove(): void;
 }) {
   const tile = useRef<HTMLDivElement>(null);
@@ -159,7 +161,8 @@ function AttachmentTile({ projectId, nodeId, item, label, ordinal, mime, arrivin
       onRemove();
     }}><Icon name="close" size={14} /></button>;
   return <div className="session-attachment" data-attachment-id={departing ? undefined : registration?.artifact_id} data-file={!onPreview || undefined}
-    data-arriving={arriving || undefined} data-departing={departing || undefined} inert={departing} aria-hidden={departing || undefined} ref={tile}>
+    data-departing={departing || undefined} inert={departing} aria-hidden={departing || undefined} ref={tile}>
+    {registration && !departing && <span className="session-attachment-cue" aria-hidden="true" />}
     {onPreview ? <>
       <div className="session-attachment-visual">
         <button type="button" className="session-attachment-surface attachment-preview-button" title={previewLabel}
@@ -200,7 +203,7 @@ function focusChoice(event: KeyboardEvent<HTMLButtonElement>, index: number, cou
   return target;
 }
 
-export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, copyNoticeTarget, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
+export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, copyNoticeTarget, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
   const { project } = snapshot, mode = project.mode, selected = snapshot.nodes.find(node => node.id === nodeId);
   const detailsOpen = visible, closeDetails = onClose;
   const referenceNavigation = useContext(ReferenceNavigation);
@@ -216,6 +219,14 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const removalTimers = useRef(new Set<number>());
   const composer = useRef<HTMLFormElement>(null);
   const composerContext = useRef<HTMLDivElement>(null);
+  const composerNudge = useRef<Animation | undefined>(undefined);
+  const attachmentMotionScope = useRef(0);
+  const attachmentReceipt = useRef<string[]>([]);
+  useLayoutEffect(() => {
+    attachmentMotionScope.current++;
+    attachmentReceipt.current = [];
+    return () => composerNudge.current?.cancel();
+  }, [project.id, selected?.id, tab, visible, obscured]);
   const attachmentReveal = useRef<{ nodeId: string; selector: string } | null>(null);
   const historyDestination = useRef<string | null>(null);
   const replacementFocus = useRef<{ nodeId: string; artifactId?: string; trigger: HTMLButtonElement } | null>(null);
@@ -627,11 +638,17 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }
   const sending = useRef(false);
   const [sendingMessage, setSendingMessage] = useState(false);
+  function nudgeComposer(selector: string, transform: string) {
+    if (!foregroundConversation) return;
+    composerNudge.current?.cancel();
+    composerNudge.current = nudgePixelIcon(composer.current?.querySelector(selector), transform, 100);
+  }
   async function send(event: FormEvent) {
     event.preventDefault();
     if (busy || sending.current || !selected || (!draft.text.trim() && !draft.attachments.length)) return;
     const nodeId = selected.id; const input: NativeInput[] = [...(draft.text ? [{ type: 'text', text: draft.text, text_elements: [] }] : []), ...draft.attachments];
     const work_context = draft.context || references.length ? { primary_issue_id: draft.context?.primary_issue_id ?? draft.context?.primary_todo_id ?? null, references } : undefined;
+    nudgeComposer('.session-send [data-pixel-icon]', 'translateY(-2px)');
     sending.current = true;
     setSendingMessage(true);
     try {
@@ -673,11 +690,25 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   async function attach(replace?: { artifactId: string; trigger: HTMLButtonElement }) {
     if (!selected || attaching) return;
     const nodeId = selected.id, request = sessionRequest.current;
+    const motionScope = attachmentMotionScope.current;
+    const trigger = replace?.trigger ?? composer.current?.querySelector<HTMLButtonElement>('.session-attach');
+    const restoreFocus = trigger && document.activeElement === trigger;
+    if (!replace) nudgeComposer('.session-attach [data-pixel-icon]', 'translateY(2px)');
     setAttachmentErrors(current => current[nodeId] ? { ...current, [nodeId]: undefined } : current);
     setAttaching(true);
     try {
       const input = await window.mixcat.chooseAttachments(project.id, nodeId);
-      if (request !== sessionRequest.current || !input.length) return;
+      if (request !== sessionRequest.current) return;
+      if (!input.length) {
+        if (restoreFocus) requestAnimationFrame(() => {
+          if (motionScope === attachmentMotionScope.current && trigger.isConnected && !trigger.disabled
+            && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+        });
+        return;
+      }
+      if (motionScope === attachmentMotionScope.current) {
+        attachmentReceipt.current = input.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []);
+      }
       if (replace) replacementFocus.current = { nodeId, trigger: replace.trigger, artifactId: input[0].mixcatAttachment?.artifact_id };
       else {
         const artifactId = input.at(-1)?.mixcatAttachment?.artifact_id;
@@ -732,6 +763,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }
   const modalOpen = obscured || historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview;
   const foregroundConversation = windowFocused && visible && tab === 'conversation' && !modalOpen;
+  useLayoutEffect(() => {
+    if (!foregroundConversation && !attaching) composerNudge.current?.cancel();
+  }, [foregroundConversation, attaching]);
   useLayoutEffect(() => {
     const previous = previousConversationNode.current;
     previousConversationNode.current = selected?.id;
@@ -793,8 +827,35 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     });
     return () => cancelAnimationFrame(frame);
   }, [selected?.id, tab, visible, modalOpen]);
-  const arrivingAttachments = useArrivingRecords(draft.attachments.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []), selected?.id,
-    foregroundConversation);
+  useLayoutEffect(() => {
+    if (!foregroundConversation || !attachmentReceipt.current.length) return;
+    const ids = attachmentReceipt.current;
+    attachmentReceipt.current = [];
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (motion.matches) return;
+    const arrivals = ids.flatMap(id => {
+      const tile = composerContext.current?.querySelector<HTMLElement>(`[data-attachment-id="${CSS.escape(id)}"]`);
+      const cue = tile?.querySelector('.session-attachment-cue');
+      if (!tile || !cue) return [];
+      tile.dataset.arriving = '';
+      const animation = cue.animate([
+        { clipPath: 'inset(0 60% 0 0)', opacity: 1, offset: 0 },
+        { clipPath: 'inset(0)', opacity: 1, offset: 0.5 },
+        { clipPath: 'inset(0)', opacity: 0, offset: 1 },
+      ], { duration: 140, easing: 'steps(2, end)' });
+      animation.id = 'pixel-attachment-arrive';
+      return [{ animation, tile }];
+    });
+    const clearArrival = () => arrivals.forEach(({ tile }) => { delete tile.dataset.arriving; });
+    void Promise.allSettled(arrivals.map(({ animation }) => animation.finished)).then(clearArrival);
+    const stop = () => {
+      arrivals.forEach(({ animation }) => animation.cancel());
+      clearArrival();
+    };
+    const reduce = () => { if (motion.matches) stop(); };
+    motion.addEventListener('change', reduce);
+    return () => { motion.removeEventListener('change', reduce); stop(); };
+  }, [draft.attachments, foregroundConversation]);
   function renderAttachments() {
     if (!selected || !tiles.length) return null;
     const nodeId = selected.id;
@@ -821,7 +882,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
       const group = preview ? media : files;
       group.push(<AttachmentTile key={artifactId ?? index} projectId={project.id} nodeId={nodeId} item={item} label={label} mime={mime}
         ordinal={nameCounts.get(label) === 1 ? undefined : ordinal}
-        arriving={!!artifactId && arrivingAttachments.has(artifactId)} departing={departing} onPreview={preview}
+        departing={departing} onPreview={preview}
         onRemove={() => removeAttachment(item, index)} />);
     }
     return <div className="session-attachments" role="group" aria-label="已选附件">
@@ -888,7 +949,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
           {selected && <NodeAvatar name={selected.name} nodeId={selected.id} detail />}
           <h2 key={selected?.id} title={selected?.name}>{selected?.name ?? '节点详情'}</h2>
           {selected && <span className="session-node-status status-chip" data-status={selected.status}>
-            <span className="node-status-dot" aria-hidden="true" />{nodeStatus}
+            <PixelNodeStatus value={selected.status} />{nodeStatus}
           </span>}
           <NodeDetailsButton expanded onClick={closeDetails} />
         </div>
@@ -930,7 +991,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
               {(snapshot.requests ?? []).filter(request => !request.nodeId || request.nodeId === selected.id).map(renderNativeRequest)}
             </div>
           </div>
-          {copyNoticeTarget && visible && tab === 'conversation' && createPortal(<MessageCopyFeedback key={selected.id} ref={copyFeedback} />, copyNoticeTarget)}
+          {copyNoticeTarget && visible && tab === 'conversation' && createPortal(<MessageCopyFeedback key={selected.id} ref={copyFeedback}
+            foreground={foregroundConversation} />, copyNoticeTarget)}
         </div>
         <div id="node-config-panel" role="tabpanel" aria-labelledby="tab-config" className="detail-scroll session-config" hidden={tab !== 'config'}>
           <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} project={project} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
@@ -941,7 +1003,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
         <div id="node-panels-panel" role="tabpanel" aria-labelledby="tab-panels" className="panels-container" hidden={tab !== 'panels'}><NodePanels key={selected.id} projectId={project.id} nodeId={selected.id} visible={detailsOpen && tab === 'panels' && !modalOpen && !resizingDetails} /></div>
         {showActivity && tab === 'conversation' && <div key={selected.id} className="current-activity" role="status" data-status={selected.status}
           data-pulse={foregroundActivity ? '' : undefined}>
-          <span className="node-status-dot" aria-hidden="true" />
+          <PixelNodeStatus value={selected.status} motion={foregroundActivity ? 'live' : undefined} />
           <span className="activity-label">{nodeStatus}</span>
           {activityDescription && <span ref={activityText} className="activity-copy" title={activityDescription}>{activityDescription}</span>}
         </div>}
@@ -955,6 +1017,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}
             {nodeControlFeedback}
             <SessionMessageQueue messages={queuedMessages} active={runningTask} paused={['paused', 'pausing', 'resuming'].includes(selected.status)} busy={busy}
+              scope={`${project.id}:${selected.id}:${snapshotReplayEpoch}`} foreground={foregroundConversation}
               onSteer={(task, trigger) => {
                 if (runningTask?.turnId) queueAction({ type: 'steer_node_message', projectId: project.id, nodeId: selected.id,
                   taskId: task.id, activeTaskId: runningTask.id, expectedTurnId: runningTask.turnId }, trigger);
@@ -977,9 +1040,11 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             <div className="composer-bottom">
               <button type="button" className="text-button session-attach" disabled={attaching}
                 aria-describedby={attachmentError ? attachmentErrorId : undefined} onClick={() => void attach()}>
-                <Icon name="plus" size={16} />{attaching ? '添加中…' : '添加附件'}
+                <PixelIcon name="plus" />{attaching ? '添加中…' : '添加附件'}
               </button>
-              <button type="submit" className="button primary session-send" disabled={busy || sendingMessage || (!draft.text.trim() && !draft.attachments.length)}>{sendingMessage ? '发送中…' : '发送'}</button>
+              <button type="submit" className="button primary session-send" disabled={busy || sendingMessage || (!draft.text.trim() && !draft.attachments.length)}>
+                <PixelIcon name="arrow-up" />{sendingMessage ? '发送中…' : '发送'}
+              </button>
             </div>
           </div>
         </form>

@@ -14,14 +14,33 @@
   padding-inline: 12px;
 }
 
-.icon-rail button { transition: background-color 120ms ease-out, color 120ms ease-out; }
+.icon-rail button { position: relative; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.icon-rail button > svg { flex: none; }
 .icon-rail button[aria-current=page] { background: var(--theme-accent-bg); color: var(--theme-accent); }
 .icon-rail button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
-@media (forced-colors: active) {
-  .icon-rail button { transition: none; }
-  .icon-rail button[aria-current=page] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .icon-rail button:focus-visible { outline-color: Highlight; }
-  .icon-rail button[aria-current=page]:focus-visible { outline-color: HighlightText; }
+
+.icon-rail button::before,
+.icon-rail button::after,
+.sidebar-project-list button::before {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  visibility: hidden;
+  background: currentColor;
+  clip-path: polygon(4px 0, 6px 0, 6px 2px, 4px 2px, 4px 2px, 4px 2px);
+  content: '';
+  pointer-events: none;
+}
+
+.icon-rail button::before { top: 2px; right: 2px; }
+.icon-rail button::after { bottom: 2px; left: 2px; transform: rotate(180deg); }
+.sidebar-project-list button::before { top: 3px; right: 3px; }
+
+.icon-rail button[aria-current=page]::before,
+.icon-rail button[aria-current=page]::after,
+.sidebar-project-list button[aria-current=page]::before {
+  visibility: visible;
+  clip-path: polygon(0 0, 6px 0, 6px 6px, 4px 6px, 4px 2px, 0 2px);
 }
 
 .app-shell-with-sidebar > .workspace-sidebar:is([data-section=projects], [data-section=knowledge]) > nav { margin-block-start: 36px; }
@@ -36,7 +55,7 @@
 
 .app-shell-with-sidebar .sidebar-project-list { flex: none; }
 .app-shell-with-sidebar .sidebar-project-list > li + li { margin-block-start: 0; padding-block-start: 4px; border-block-start: 1px solid var(--theme-line); }
-.app-shell-with-sidebar .sidebar-project-list button { height: 36px; transition: background-color 120ms ease; }
+.app-shell-with-sidebar .sidebar-project-list button { position: relative; height: 36px; transition: background-color 120ms ease; }
 .app-shell-with-sidebar .sidebar-project-list button:hover:not(:disabled, .active) { background: var(--theme-subtle); }
 .app-shell-with-sidebar .sidebar-project-list button > svg { flex: none; }
 .app-shell-with-sidebar .sidebar-project-list button.active { background: var(--theme-accent-bg); color: var(--theme-accent); }
@@ -49,18 +68,48 @@
   z-index: 2;
   width: 32px;
   height: 32px;
+  display: grid;
+  place-items: center;
   padding: 0;
   border-radius: 8px;
   color: var(--theme-muted);
   transition: inset-inline-end 180ms ease-out;
 }
 
-.workspace-sidebar-toggle > svg { transform: scaleX(-1); }
+.workspace-sidebar-toggle > svg { grid-area: 1 / 1; opacity: 0; }
+.workspace-sidebar-toggle[aria-expanded=true] > [data-pixel-icon=drawer],
+.workspace-sidebar-toggle[aria-expanded=false] > [data-pixel-icon=drawer-open] { opacity: 1; }
 .workspace-sidebar-toggle:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -3px; }
 .workspace-sidebar-collapsed { --sidebar-track: 32px; }
 .workspace-sidebar-collapsed .workspace-sidebar-toggle { inset-inline-end: 0; }
-.workspace-sidebar-collapsed .workspace-sidebar-toggle > svg { transform: none; }
 .workspace-sidebar-collapsed > .workspace-sidebar > nav { visibility: hidden; transition: visibility 0s 180ms; }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .icon-rail button > svg,
+  .project-card .project-icon > svg,
+  .project-card-more > svg { transition: translate 100ms steps(2, end); }
+
+  .icon-rail button:is(:active, [data-key-pressed]) > svg,
+  .project-card:is(:enabled:active, [data-key-pressed]) .project-icon > svg,
+  .project-card-more:is(:enabled:active, [data-key-pressed]) > svg { translate: 0 2px; transition: none; }
+
+  .icon-rail button[aria-current=page]::before,
+  .icon-rail button[aria-current=page]::after,
+  .sidebar-project-list button[aria-current=page]::before { transition: clip-path 120ms steps(2, end); }
+
+  .workspace-sidebar-toggle > svg { transition: opacity 120ms steps(2, jump-none); }
+}
+
+@media (forced-colors: active) {
+  .icon-rail button, .app-shell-with-sidebar .sidebar-project-list button { transition: none; }
+  .icon-rail button[aria-current=page],
+  .app-shell-with-sidebar .sidebar-project-list button.active { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .icon-rail button:focus-visible,
+  .app-shell-with-sidebar .sidebar-project-list button:focus-visible,
+  .workspace-sidebar-toggle:focus-visible { outline-color: Highlight; }
+  .icon-rail button[aria-current=page]:focus-visible,
+  .app-shell-with-sidebar .sidebar-project-list button.active:focus-visible { outline-color: HighlightText; }
+}
 
 @media (max-width: 1200px) {
   .app-shell.app-shell-with-sidebar { --rail-width: 42px; --sidebar-expanded-width: 180px; }

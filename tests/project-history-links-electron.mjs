@@ -77,14 +77,14 @@ test('same-name history sources keep stable node identities and original navigat
   const details = id => click(`.react-flow__node[data-id="${id}"] h3`);
   const detailMark = () => evaluate(`(() => {
     const title = document.querySelector('.session-node-title');
-    const avatar = title.querySelector('.node-avatar'), dot = title.querySelector('.node-status-dot');
+    const avatar = title.querySelector('.node-avatar'), dot = title.querySelector('.pixel-node-status');
     if (!avatar || !dot) return null;
     const mark = avatar.getBoundingClientRect(), point = dot.getBoundingClientRect();
     return {
       width: mark.width, height: mark.height, shape: avatar.dataset.shape, glyph: avatar.textContent,
       corner: point.left >= mark.left + 20 && point.top <= mark.top + 2,
       hidden: avatar.getAttribute('aria-hidden'), focusable: avatar.tabIndex >= 0,
-      colorDuration: getComputedStyle(dot, '::before').transitionDuration,
+      colorDuration: getComputedStyle(dot).transitionDuration,
     };
   })()`);
   await click('button[aria-label="项目"]');
@@ -103,8 +103,8 @@ test('same-name history sources keep stable node identities and original navigat
     await evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
     assert.deepEqual(await detailMark(), mark);
   }
-  await evaluate(`document.querySelector('.session-node-status .node-status-dot').addEventListener('transitionrun', event => {
-    if (event.pseudoElement === '::before' && event.propertyName === 'background-color') event.target.dataset.changed = '';
+  await evaluate(`document.querySelector('.session-node-status .pixel-node-status').addEventListener('transitionrun', event => {
+    if (event.propertyName === 'color') event.target.dataset.changed = '';
   })`);
   await click('.node-controls button', '暂停节点');
   await poll(() => evaluate("document.querySelector('.session-node-status').textContent === '已暂停' && !!document.querySelector('.session-node-status [data-changed]')"));

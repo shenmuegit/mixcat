@@ -86,10 +86,60 @@
   margin-inline-end: auto;
 }
 
+.node-review-marker > svg { flex: none; }
+.conversation-node .status { gap: 4px; }
+
 .node-review-marker:hover,
 .node-review-marker:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 1px;
+}
+
+.node-selection-corners {
+  position: absolute;
+  inset: 4px; /* The React Flow node includes the card's 1 px border. */
+  color: var(--theme-accent);
+  pointer-events: none;
+}
+
+.node-selection-corners::before,
+.node-selection-corners::after {
+  content: "";
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  clip-path: polygon(0 0, 8px 0, 8px 2px, 2px 2px, 2px 8px, 0 8px);
+}
+
+.node-selection-corners::before { top: 0; left: 0; }
+.node-selection-corners::after { bottom: 0; right: 0; transform: rotate(180deg); }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .node-selection-corners[data-reveal]::before,
+  .node-selection-corners[data-reveal]::after {
+    animation: pixel-node-selection 120ms steps(1, end);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .node-review-marker[data-reveal] > svg { animation: pixel-node-review 160ms steps(1, end); }
+}
+
+@keyframes pixel-node-selection {
+  from { clip-path: polygon(0 0, 2px 0, 2px 2px, 2px 2px, 2px 2px, 0 2px); }
+  33.333333% { clip-path: polygon(0 0, 5px 0, 5px 2px, 2px 2px, 2px 5px, 0 5px); }
+  66.666667%, to { clip-path: polygon(0 0, 8px 0, 8px 2px, 2px 2px, 2px 8px, 0 8px); }
+}
+
+@keyframes pixel-node-review {
+  from { clip-path: inset(0 8px 0 0); }
+  37.5% { clip-path: inset(0 5px 0 0); }
+  75%, to { clip-path: inset(0); }
+}
+
+@media (forced-colors: active) {
+  .node-selection-corners { color: Highlight; forced-color-adjust: none; }
 }
 
 .workflow-reset-reason {

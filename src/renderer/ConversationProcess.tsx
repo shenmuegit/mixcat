@@ -106,6 +106,25 @@ export function useArrivingRecords(ids: string[], scope: string | undefined, liv
   return new Set(live && old && old.scope === scope ? ids.filter(id => !old.ids.has(id)) : []);
 }
 
+export function nudgePixelIcon(icon: Element | null | undefined, transform: string, duration: number) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (!icon || document.hidden || !document.hasFocus() || reduced.matches) return;
+  icon.getAnimations().find(animation => animation.id === 'pixel-action-nudge')?.cancel();
+  const motion = icon.animate([{ transform }, { transform: 'none' }], { duration, easing: 'steps(2, end)' });
+  motion.id = 'pixel-action-nudge';
+  const cancel = () => motion.cancel();
+  window.addEventListener('blur', cancel);
+  document.addEventListener('visibilitychange', cancel);
+  reduced.addEventListener('change', cancel);
+  const stopListening = () => {
+    window.removeEventListener('blur', cancel);
+    document.removeEventListener('visibilitychange', cancel);
+    reduced.removeEventListener('change', cancel);
+  };
+  void motion.finished.then(stopListening, stopListening);
+  return motion;
+}
+
 export function ExecutionRecordGroup({ count, state, title, historical = false, children }: {
   count: number; state?: 'active' | 'failed'; title?: string; historical?: boolean; children: ReactNode;
 }) {

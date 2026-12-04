@@ -38,7 +38,7 @@ if (startup === '--build') {
   const rendererImports = externalImports(renderer);
   const unsafe = [...desktopInputs.filter(input => input.startsWith('src/') && input !== 'src/desktop/boardui-review.ts'),
     ...rendererInputs.filter(input => input.startsWith('src/') && !input.startsWith(rendererRoot)
-      && !['src/renderer/Icon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
+      && !['src/renderer/Icon.tsx', 'src/renderer/PixelIcon.tsx', 'src/renderer/theme.css', 'src/renderer/Dialog.tsx',
         'src/renderer/ImageAttachmentPreview.tsx', 'src/renderer/ImageAttachmentPreview.css',
         'src/renderer/AccountAccessCard.tsx', 'src/renderer/AccountAccessCard.css',
         'src/renderer/NodeAvatar.tsx', 'src/renderer/NodeAvatar.css', 'src/renderer/ConversationProcess.tsx',

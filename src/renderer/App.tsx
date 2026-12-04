@@ -1,4 +1,5 @@
 import { Icon, MixcatMark } from './Icon';
+import { PixelIcon, type PixelIconName } from './PixelIcon';
 import { AccountAccessCard } from './AccountAccessCard';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
@@ -131,17 +132,57 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
 }
 
 function ProjectCard({ project, onOpen, onMenu, menuOpen, disabled }: { project: ProjectSummary; onOpen: () => void; onMenu: (event: ProjectMenuEvent) => void; menuOpen: boolean; disabled: boolean }) {
+  const [pressedControl, setPressedControl] = useState<'project' | 'menu' | null>(null);
+  useEffect(() => {
+    if (!pressedControl) return;
+    const release = () => setPressedControl(null);
+    const releaseKey = (event: KeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') release(); };
+    // Activation can move focus into the menu or disable the card while the project opens.
+    window.addEventListener('keyup', releaseKey, true);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keyup', releaseKey, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [pressedControl]);
+  function press(event: ReactKeyboardEvent<HTMLButtonElement>, control: 'project' | 'menu') {
+    if (!event.nativeEvent.isComposing && !event.repeat && (event.key === 'Enter' || event.key === ' ')) setPressedControl(control);
+  }
+
   return <div className="project-card-entry">
     <button className="project-card" type="button" aria-keyshortcuts="Shift+F10" onClick={onOpen} onContextMenu={onMenu}
-      onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') onMenu(event); }} disabled={disabled}>
-      <div className="project-card-top"><span className="project-icon"><Icon name="folder" size={22} /></span><Status status={project.status} /></div>
-      <h2>{project.name}</h2>{project.unavailable && <p className="inline-error" role="status">{project.unavailable}</p>}
+      data-key-pressed={pressedControl === 'project' || undefined} onKeyDown={event => {
+        if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') onMenu(event);
+        else press(event, 'project');
+      }} disabled={disabled}>
+      <div className="project-card-top"><span className="project-icon"><PixelIcon name="folder" /></span><Status status={project.status} /></div>
+      <h2 title={project.name}>{project.name}</h2>{project.unavailable && <p className="inline-error" role="status">{project.unavailable}</p>}
       <div className="project-path" title={project.root}>{project.root}</div>
     </button>
     <button type="button" className="icon-button project-card-more" aria-label={`更多项目操作 · ${project.name}`} title="更多项目操作"
       aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'project-operations-menu' : undefined}
+      data-key-pressed={pressedControl === 'menu' || undefined} onKeyDown={event => press(event, 'menu')}
       disabled={disabled} onClick={onMenu} onContextMenu={onMenu}><Icon name="more" size={16} /></button>
   </div>;
+}
+
+function RailButton({ label, icon, current, settings, onClick }: {
+  label: string; icon: PixelIconName; current: boolean; settings?: boolean; onClick: () => void;
+}) {
+  const [keyPressed, setKeyPressed] = useState(false);
+  useEffect(() => {
+    if (!keyPressed) return;
+    const release = () => setKeyPressed(false);
+    window.addEventListener('blur', release);
+    return () => window.removeEventListener('blur', release);
+  }, [keyPressed]);
+  return <button type="button" className={`icon-button ${settings ? 'rail-settings' : 'rail-section'}`} aria-label={label} title={label}
+    aria-current={current ? 'page' : undefined} data-key-pressed={keyPressed || undefined} onClick={onClick}
+    onKeyDown={event => { if (!event.nativeEvent.isComposing && !event.repeat && (event.key === 'Enter' || event.key === ' ')) setKeyPressed(true); }}
+    onKeyUp={event => { if (event.key === 'Enter' || event.key === ' ') setKeyPressed(false); }}
+    onBlur={() => setKeyPressed(false)}>
+    <PixelIcon name={icon} /><span className="visually-hidden">{label}</span>
+  </button>;
 }
 
 function Projects({ projects, busy, menuProjectId, onCreate, onOpen, onMenu }: { projects: ProjectSummary[]; busy: boolean; menuProjectId?: string; onCreate: () => void; onOpen: (id: string) => void; onMenu: (event: ProjectMenuEvent, projectId: string) => void }) {
@@ -240,7 +281,7 @@ export default function App() {
   }
   async function executeFeed(command: FeedCommand): Promise<FeedCommandResult> { const reply = await window.mixcat.command({ id: crypto.randomUUID(), command }); if (!reply.feed) throw new Error('个人信息流未返回结果。'); acceptFeed(reply.feed.snapshot); return reply.feed; }
   useEffect(() => { if (!window.mixcat?.subscribeFeed) return; const unsubscribe = window.mixcat.subscribeFeed(next => { if (acceptFeed(next)) setFeedEventRevision(value => value + 1); }); void executeFeed({ type: 'feed_snapshot' }).catch(caught => reportError(messageOf(caught))); return unsubscribe; }, []);
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  const [{ snapshot, snapshotReplayEpoch }, publishSnapshot] = useState<{ snapshot: AppSnapshot | null; snapshotReplayEpoch: number }>({ snapshot: null, snapshotReplayEpoch: 0 });
   const [failure, setFailure] = useState<{ message: string; command?: AppCommand } | null>(null);
   const errorScope = useRef(0), renderedScope = errorScope.current, error = failure?.message ?? null;
   function clearError() { errorScope.current++; setFailure(null); }
@@ -303,7 +344,11 @@ export default function App() {
   useActionMenuPosition(projectMenuRef, projectMenu);
   const receiver = useRef<SnapshotReceiver | null>(null);
   const reviewActions = useRef(new Map<string, ReviewAction>());
-  receiver.current ??= new SnapshotReceiver(async id => (await window.mixcat.command({ id: crypto.randomUUID(), command: { type: 'snapshot', projectId: id, background: true } })).snapshot, setSnapshot, caught => reportError(messageOf(caught)));
+  receiver.current ??= new SnapshotReceiver(
+    async id => (await window.mixcat.command({ id: crypto.randomUUID(), command: { type: 'snapshot', projectId: id, background: true } })).snapshot,
+    (snapshot, snapshotReplayEpoch) => publishSnapshot({ snapshot, snapshotReplayEpoch }),
+    caught => reportError(messageOf(caught)),
+  );
   const busy = pending.some(request => request.type !== 'template_setup');
   const projectBusy = busy || pending.some(request => request.type === 'template_setup' && request.projectId === snapshot?.selected?.project.id);
   const pendingExecution = pending.some(request => request.projectId === snapshot?.selected?.project.id && ['start', 'send_message', 'retry_task', 'resume', 'resume_node'].includes(request.type));
@@ -476,22 +521,24 @@ export default function App() {
     closeSidebarOverlay();
   }}><div className="window-titlebar" aria-hidden="true"><MixcatMark /><span>Mixcat</span></div>
     <nav className="icon-rail" aria-label="工作空间"><MixcatMark />
-      <button type="button" className="icon-button rail-section" aria-label="项目" title="项目" aria-current={foregroundSection === 'projects' ? 'page' : undefined} onClick={goProjects}><Icon name="folder" size={20} /><span className="visually-hidden">项目</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="信息流" title="信息流" aria-current={section === 'feed' ? 'page' : undefined} onClick={() => goSection('feed')}><Icon name="feed" size={20} /><span className="visually-hidden">信息流</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="笔记" title="笔记" aria-current={section === 'notes' ? 'page' : undefined} onClick={() => goSection('notes')}><Icon name="note" size={20} /><span className="visually-hidden">笔记</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="画布" title="画布" aria-current={section === 'canvases' ? 'page' : undefined} onClick={() => goSection('canvases')}><Icon name="canvas" size={20} /><span className="visually-hidden">画布</span></button>
-      <button type="button" className="icon-button rail-section" aria-label="知识库" title="知识库" aria-current={section === 'knowledge' ? 'page' : undefined} onClick={() => goSection('knowledge')}><Icon name="book" size={20} /><span className="visually-hidden">知识库</span></button>
-      <button type="button" className="icon-button rail-settings" aria-label="设置" title="设置" aria-current={foregroundSection === 'settings' ? 'page' : undefined} onClick={() => goSection('settings')}><Icon name="settings" size={20} /></button>
+      <RailButton label="项目" icon="folder" current={foregroundSection === 'projects'} onClick={goProjects} />
+      <RailButton label="信息流" icon="article" current={foregroundSection === 'feed'} onClick={() => goSection('feed')} />
+      <RailButton label="笔记" icon="note" current={foregroundSection === 'notes'} onClick={() => goSection('notes')} />
+      <RailButton label="画布" icon="image" current={foregroundSection === 'canvases'} onClick={() => goSection('canvases')} />
+      <RailButton label="知识库" icon="book" current={foregroundSection === 'knowledge'} onClick={() => goSection('knowledge')} />
+      <RailButton label="设置" icon="sliders" current={foregroundSection === 'settings'} onClick={() => goSection('settings')} settings />
     </nav>
     <aside className="workspace-sidebar" data-section={section} inert={settingsOverProject}>
       {sidebarShown && <button ref={sidebarToggle} type="button" className="icon-button workspace-sidebar-toggle" aria-label={sidebarLabel}
         title={sidebarLabel} aria-controls="workspace-sidebar-content" aria-expanded={sidebarExpanded}
-        onClick={() => compactDrawer ? setCompactSidebarOpen(value => !value) : setSidebarCollapsed(value => !value)}><Icon name="panel" size={16} /></button>}
+        onClick={() => compactDrawer ? setCompactSidebarOpen(value => !value) : setSidebarCollapsed(value => !value)}>
+        <PixelIcon name="drawer" /><PixelIcon name="drawer-open" />
+      </button>}
       <nav id="workspace-sidebar-content" aria-label="当前模块" ref={setSidebar} inert={!sidebarExpanded}>
       {section === 'projects' && <>
         <ul id="sidebar-project-list" className="sidebar-project-list workspace-list" aria-label="项目列表">{snapshot?.projects.map(project => {
           const active = openProject && snapshot.selected?.project.id === project.id;
-          return <li key={project.id}><button type="button" className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} title={project.root} disabled={busy} onClick={() => void openProjectById(project.id)} onContextMenu={event => openProjectMenu(event, project.id)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openProjectMenu(event, project.id); }}><Icon name="nodes" size={14} /><span className="sidebar-project-name">{project.name}</span></button></li>;
+          return <li key={project.id}><button type="button" className={active ? 'active' : ''} aria-current={active ? 'page' : undefined} title={project.root} disabled={busy} onClick={() => void openProjectById(project.id)} onContextMenu={event => openProjectMenu(event, project.id)} onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') openProjectMenu(event, project.id); }}><PixelIcon name="folder-small" /><span className="sidebar-project-name" title={project.name}>{project.name}</span></button></li>;
         })}</ul>{snapshot && !snapshot.projects.length && <p className="sidebar-empty">暂无项目</p>}</>}
       {section === 'knowledge' && <p className="sidebar-empty">待定</p>}
 
@@ -507,7 +554,7 @@ export default function App() {
         {section === 'settings' && settingsPage}
         {section === 'knowledge' && <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main>}
         {section === 'projects' && (snapshot ? openProject && snapshot.selected
-          ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} settingsOverlayOpen={settingsOverProject} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} />
+          ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} settingsOverlayOpen={settingsOverProject} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} snapshotReplayEpoch={snapshotReplayEpoch} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} />
           : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} />
           : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>)}
       </div>

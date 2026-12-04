@@ -37,14 +37,14 @@ test('workspace modules use distinct font-independent SVG icons at the same size
   const html = renderToStaticMarkup(createElement(App));
   const rail = html.match(/<nav class="icon-rail"[^>]*>.*?<\/nav>/)?.[0] ?? '';
   const paths = new Set<string>();
-  for (const label of ['项目', '信息流', '笔记', '知识库']) {
+  for (const label of ['项目', '信息流', '笔记', '画布', '知识库', '设置']) {
     const button = rail.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>(.*?)</button>`))?.[1] ?? '';
-    assert.match(button, /<svg width="20" height="20" viewBox="0 0 24 24"/, `${label} uses the shared 20px SVG`);
+    assert.match(button, /<svg[^>]*width="24" height="24" viewBox="0 0 24 24"/, `${label} uses the shared 24px pixel grid`);
     assert.match(button, /aria-hidden="true"/);
     assert.doesNotMatch(button, /[▥▤◫]/);
     paths.add(button.match(/<path d="([^"]+)"/)?.[1] ?? '');
   }
-  assert.equal(paths.size, 4, 'each module has a distinct shape');
+  assert.equal(paths.size, 6, 'each module has a distinct shape');
 });
 test('selected idle node exposes run controls without a delete or login button in the drawer', () => {
   const html = workbench(project);
