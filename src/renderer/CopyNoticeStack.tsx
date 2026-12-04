@@ -5,17 +5,30 @@ import { PixelIcon } from './PixelIcon';
 const COPY_FEEDBACK_DURATION = 4000;
 const COPY_FEEDBACK_EXIT = 160;
 const COPY_CONFIRMATION_DURATION = 160;
-type CopyReceipt = { id: string; failed: boolean; trigger: HTMLButtonElement; animateConfirmation: boolean };
+const CONFIRMATION_ANIMATION = 'copy-notice-confirmation';
+const REORDER_ANIMATION = 'copy-notice-reorder';
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
+type CopyReceipt = { id: string; sequence: number; failed: boolean; trigger: HTMLButtonElement; animateConfirmation: boolean };
+
+function documentAllowsMotion() {
+  return document.hasFocus() && !document.hidden && !window.matchMedia(REDUCED_MOTION_QUERY).matches;
+}
+
+function hasVisibleTrigger(trigger: HTMLButtonElement) {
+  return trigger.isConnected && !trigger.closest('[hidden], [inert]') &&
+    trigger.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+}
 
 export interface CopyNoticeStackHandle {
   announce(id: string, failed: boolean, trigger: HTMLButtonElement): void;
 }
 
-export function CopyNoticeStack({ ref, reducedMotion = false }: {
-  ref: Ref<CopyNoticeStackHandle>; reducedMotion?: boolean;
+export function CopyNoticeStack({ ref, foreground = true, reducedMotion = false }: {
+  ref: Ref<CopyNoticeStackHandle>; foreground?: boolean; reducedMotion?: boolean;
 }) {
   const [receipts, setReceipts] = useState<CopyReceipt[]>([]);
   const stack = useRef<HTMLDivElement>(null);
+  const nextSequence = useRef(0);
   const previousPositions = useRef<Map<Element, DOMRect> | null>(null);
   const capturePositions = useCallback(() => {
     const rows = Array.from(stack.current?.children ?? []);
@@ -27,10 +40,11 @@ export function CopyNoticeStack({ ref, reducedMotion = false }: {
       const container = stack.current;
       if (container?.scrollLeft) container.scrollLeft = 0;
       capturePositions();
-      const animateConfirmation = !failed && !reducedMotion && trigger.isConnected && document.hasFocus() && !document.hidden;
-      setReceipts(current => [{ id, failed, trigger, animateConfirmation }, ...current.filter(receipt => receipt.id !== id)].slice(0, 3));
+      const animateConfirmation = !failed && foreground && !reducedMotion && documentAllowsMotion() && hasVisibleTrigger(trigger);
+      const next = { id, sequence: ++nextSequence.current, failed, trigger, animateConfirmation };
+      setReceipts(current => [next, ...current.filter(receipt => receipt.id !== id)].slice(0, 3));
     },
-  }), [capturePositions, reducedMotion]);
+  }), [capturePositions, foreground, reducedMotion]);
 
   const remove = useCallback((receipt: CopyReceipt) => {
     capturePositions();
@@ -38,20 +52,41 @@ export function CopyNoticeStack({ ref, reducedMotion = false }: {
   }, [capturePositions]);
 
   useLayoutEffect(() => {
+    const container = stack.current;
+    if (!container) return;
+    const motion = window.matchMedia(REDUCED_MOTION_QUERY);
+    const stop = () => {
+      for (const animation of container.getAnimations({ subtree: true })) {
+        if (animation.id === CONFIRMATION_ANIMATION || animation.id === REORDER_ANIMATION) animation.cancel();
+      }
+    };
+    if (!foreground || reducedMotion || !documentAllowsMotion()) stop();
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    window.addEventListener('blur', stop, options);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); }, options);
+    motion.addEventListener('change', () => { if (motion.matches) stop(); }, options);
+    return () => {
+      listeners.abort();
+      stop();
+    };
+  }, [foreground, reducedMotion]);
+
+  useLayoutEffect(() => {
     const positions = previousPositions.current;
     previousPositions.current = null;
-    if (!positions || reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!positions || !foreground || reducedMotion || !documentAllowsMotion()) return;
     for (const [row, previous] of positions) {
       if (!row.isConnected) continue;
-      row.getAnimations().find(animation => animation.id === 'copy-notice-reorder')?.cancel();
+      row.getAnimations().find(animation => animation.id === REORDER_ANIMATION)?.cancel();
       const current = row.getBoundingClientRect();
       const x = previous.left - current.left, y = previous.top - current.top;
       if (x || y) {
         const animation = row.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], { duration: 140, easing: 'ease-out' });
-        animation.id = 'copy-notice-reorder';
+        animation.id = REORDER_ANIMATION;
       }
     }
-  }, [receipts, reducedMotion]);
+  }, [receipts, foreground, reducedMotion]);
 
   return <div ref={stack} className="message-copy-notices" role="region" aria-label="复制通知" aria-live="polite" aria-relevant="additions text" data-reduced-motion={reducedMotion || undefined}
     style={{ '--copy-notice-fade': `${COPY_FEEDBACK_EXIT}ms` } as CSSProperties}>
@@ -60,10 +95,9 @@ export function CopyNoticeStack({ ref, reducedMotion = false }: {
 }
 
 function playCopyConfirmation(symbol: HTMLSpanElement) {
-  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const [check, paper] = symbol.querySelectorAll('svg');
   const frontPage = paper?.querySelector('path:last-child');
-  if (motion.matches || !frontPage) return;
+  if (!frontPage) return;
 
   const timing = { duration: COPY_CONFIRMATION_DURATION, fill: 'backwards' } as const;
   const confirmationStart = 100 / COPY_CONFIRMATION_DURATION;
@@ -75,22 +109,17 @@ function playCopyConfirmation(symbol: HTMLSpanElement) {
     ], timing),
     frontPage.animate([
       { transform: 'none', easing: 'step-end' },
-      { transform: 'translate(-1px, -1px)', offset: 60 / COPY_CONFIRMATION_DURATION },
-      { transform: 'translate(-1px, -1px)' },
+      { transform: 'translate(-2px, -2px)', offset: 60 / COPY_CONFIRMATION_DURATION },
+      { transform: 'translate(-2px, -2px)' },
     ], timing),
     check.animate([
       { clipPath: 'inset(0 100% 0 0)', easing: 'step-end' },
-      { clipPath: 'inset(0 6px 0 0)', offset: confirmationStart, easing: 'step-end' },
+      { clipPath: 'inset(0 8px 0 0)', offset: confirmationStart, easing: 'step-end' },
       { clipPath: 'inset(0)' },
     ], timing),
   ];
-  const stop = () => animations.forEach(animation => animation.cancel());
-  const stopIfReduced = () => { if (motion.matches) stop(); };
-  motion.addEventListener('change', stopIfReduced);
-  return () => {
-    motion.removeEventListener('change', stopIfReduced);
-    stop();
-  };
+  for (const animation of animations) animation.id = CONFIRMATION_ANIMATION;
+  return () => animations.forEach(animation => animation.cancel());
 }
 
 function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt; onRemove(receipt: CopyReceipt): void; reducedMotion: boolean }) {
@@ -103,7 +132,9 @@ function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt
   const symbol = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
-    if (receipt.animateConfirmation && symbol.current) return playCopyConfirmation(symbol.current);
+    if (receipt.animateConfirmation && symbol.current && hasVisibleTrigger(receipt.trigger) && documentAllowsMotion()) {
+      return playCopyConfirmation(symbol.current);
+    }
   }, [receipt]);
 
   useEffect(() => {
@@ -119,7 +150,7 @@ function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt
 
   useEffect(() => {
     if (!leaving) return;
-    const duration = reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : COPY_FEEDBACK_EXIT;
+    const duration = reducedMotion || window.matchMedia(REDUCED_MOTION_QUERY).matches ? 0 : COPY_FEEDBACK_EXIT;
     const timer = window.setTimeout(() => onRemove(receipt), duration);
     return () => window.clearTimeout(timer);
   }, [leaving, receipt, onRemove, reducedMotion]);
@@ -131,10 +162,10 @@ function CopyNotice({ receipt, onRemove, reducedMotion }: { receipt: CopyReceipt
         onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
         <span ref={symbol} className="message-copy-notice-symbol" aria-hidden="true">
-          <PixelIcon name={receipt.failed ? 'alert' : 'check'} />
-          {!receipt.failed && <PixelIcon name="copy" className="message-copy-notice-paper" />}
+          <PixelIcon name={receipt.failed ? 'alert-notice' : 'check-notice'} />
+          {!receipt.failed && <PixelIcon name="copy-notice" className="message-copy-notice-paper" />}
         </span>
-        <span>{receipt.failed ? '复制失败，请重试' : '已复制'}</span>
+        <span key={receipt.sequence}>{receipt.failed ? '复制失败，请重试' : '已复制'}</span>
         <button type="button" className="icon-button" aria-label="关闭通知" disabled={leaving} onClick={event => {
           if (document.activeElement === event.currentTarget) receipt.trigger.focus({ preventScroll: true });
           setLeavingReceipt(receipt);

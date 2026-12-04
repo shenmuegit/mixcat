@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { projectDirectory } from '../src/core/paths.ts';
 import { openFeedFixture } from './feed-electron-fixture.mjs';
@@ -44,6 +46,13 @@ test('the desktop workflow animates new foreground states without changing canva
     else recordTask(nodeId, id, 'completed');
     setStatus(nodeId, 'completed');
   }
+  function queueMessage(id) {
+    const input = [{ type: 'text', text: '等待当前轮次', text_elements: [] }];
+    recordTask('plan', id, 'queued', { input, nativeInput: input });
+    state.conversation.push({ id: `input:${id}`, seq: state.conversation.length + 1, nodeId: 'plan', taskId: id,
+      threadId: null, turnId: null, itemId: null, direction: 'input', source: { kind: 'user' }, text: input[0].text,
+      content: input, createdAt, status: 'queued' });
+  }
   function ask(nodeId, id) {
     const key = `question-${id}`;
     fixture.engine.requests.set(key, { key, id, projectId, nodeId, method: 'item/tool/requestUserInput',
@@ -83,7 +92,9 @@ test('the desktop workflow animates new foreground states without changing canva
     document.addEventListener('animationstart', event => {
       if (!event.animationName.startsWith('pixel-node-')) return;
       const style = getComputedStyle(event.target, event.pseudoElement || null);
-      window.pixelWorkflowMotions.push({id: event.target.closest('.react-flow__node')?.dataset.id, name: event.animationName, duration: style.animationDuration});
+      const animation = event.animationName === 'pixel-node-running' && event.target.getAnimations().find(item => item.animationName === event.animationName);
+      window.pixelWorkflowMotions.push({id: event.target.closest('.react-flow__node')?.dataset.id, name: event.animationName,
+        duration: style.animationDuration, clips: animation ? animation.effect.getKeyframes().map(frame => frame.clipPath) : undefined});
     });
   })()`);
   await click('.icon-rail [aria-label="项目"]');
@@ -120,7 +131,9 @@ test('the desktop workflow animates new foreground states without changing canva
   await status('implement', '排队中');
   assert.deepEqual(await glyph('plan'), ['running', '0 0 12 12', 'true']);
   assert.deepEqual(await glyph('implement'), ['clock', '0 0 12 12', 'true']);
-  assert.equal((await motion('plan', 'pixel-node-running', 1))[0].duration, '0.18s');
+  const [running] = await motion('plan', 'pixel-node-running', 1);
+  assert.equal(running.duration, '0.18s');
+  assert(running.clips?.length >= 3 && running.clips.every(clip => /\bview-box\b/.test(clip)), 'All light frames must clip against the 12 px SVG view box');
   assert.deepEqual(await geometry(), initialGeometry, 'Updating the status must preserve graph geometry during the feedback');
   await screenshot('workflow-running.png');
 
@@ -230,4 +243,116 @@ test('the desktop workflow animates new foreground states without changing canva
     handle.every((coordinate, axis) => Math.abs(coordinate - beforeZoom[index][handleIndex][axis]) < .002))),
   'Zooming and dragging must carry the existing handle positions with their cards');
   assert.deepEqual(await signatures(), beforeReducedMotion, 'Zooming and dragging a selected card must keep its static corners');
+
+  const beforeReplay = await signatures();
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await evaluate(`(() => {
+    window.workflowBroadcasts = [];
+    window.mixcat.subscribe(update => {
+      if (update.kind === 'delta') window.workflowBroadcasts.push(update.revision);
+    });
+    window.workflowQueueMotions = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function(...args) {
+      const result = animate.apply(this, args);
+      const row = this.closest('[data-queued-message]');
+      if (row) window.workflowQueueMotions.push([row.dataset.queuedMessage, result.effect.getTiming().duration]);
+      return result;
+    };
+  })()`);
+  const seenBroadcast = revision => poll(() => evaluate(`window.workflowBroadcasts.includes(${revision})`));
+  const resync = fixture.hold(command => command.type === 'snapshot' && command.background && command.projectId === projectId);
+  // The next delta names a baseline that was published by the engine but missed by the renderer.
+  fixture.engine.broadcast = fixture.engine.snapshot(projectId);
+  setStatus('plan', 'running');
+  queueMessage('baseline-queue');
+  ask('implement', 3);
+  publish();
+  const { snapshot: resyncBaseline } = await resync.arrived;
+  complete('fixture-0', 'queued-replay-completion');
+  queueMessage('delta-queue');
+  ask('fixture-0', 4);
+  publish();
+  const queuedRevision = await poll(() => {
+    const revision = fixture.engine.broadcast.revision;
+    return revision > resyncBaseline.revision ? revision : null;
+  });
+  await seenBroadcast(queuedRevision);
+  resync.release();
+  await status('plan', '运行中');
+  await status('fixture-0', '已完成');
+  await poll(() => evaluate(`!!document.querySelector(${JSON.stringify(marker('implement'))}) && !!document.querySelector(${JSON.stringify(marker('fixture-0'))})`));
+  await poll(() => evaluate(`!!document.querySelector('[data-queued-message="baseline-queue"]') && !!document.querySelector('[data-queued-message="delta-queue"]')`));
+  await settle();
+  assert.deepEqual(await signatures(), beforeReplay, 'The resync baseline and queued deltas must show static status and review icons');
+  assert.deepEqual(await evaluate('window.workflowQueueMotions'), [], 'Messages first seen in a resync keep the clock static');
+
+  queueMessage('live-queue');
+  publish();
+  await poll(() => evaluate(`!!document.querySelector('[data-queued-message="live-queue"]')`));
+  assert.deepEqual(await evaluate('window.workflowQueueMotions'), [['live-queue', 140]], 'A live queue receipt animates exactly once');
+
+  setStatus('fixture-1', 'running');
+  recordTask('fixture-1', 'live-turn-a', 'running', { threadId: 'pixel-thread', turnId: 'pixel-live-a' });
+  ask('fixture-1', 5);
+  publish();
+  await status('fixture-1', '运行中');
+  assert.equal((await motion('fixture-1', 'pixel-node-running', 1))[0].duration, '0.18s');
+  assert.equal((await motion('fixture-1', 'pixel-node-review', 1))[0].duration, '0.16s');
+
+  const previousTurn = state.tasks.find(task => task.id === 'live-turn-a');
+  Object.assign(previousTurn, { status: 'completed', finishedAt: '2026-12-04T00:00:01.000Z' });
+  recordTask('fixture-1', 'live-turn-b', 'running', { threadId: 'pixel-thread', turnId: 'pixel-live-b' });
+  publish();
+  assert.equal((await motion('fixture-1', 'pixel-node-running', 2))[1].duration, '0.18s', 'A new confirmed turn must animate even if the node remains running');
+
+  const beforeRepeat = await signatures();
+  const previousBroadcast = fixture.engine.broadcast.revision;
+  publish();
+  const repeatedRevision = await poll(() => fixture.engine.broadcast.revision > previousBroadcast ? fixture.engine.broadcast.revision : null);
+  await seenBroadcast(repeatedRevision);
+  await settle();
+  assert.deepEqual(await signatures(), beforeRepeat, 'Refreshing the running turn must preserve the existing frame');
+
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  recordTask('plan', 'visible-activity', 'running', { threadId: 'pixel-thread', turnId: 'pixel-activity' });
+  publish();
+  const liveGlyph = '.current-activity .pixel-node-status[data-motion="live"] svg';
+  const liveTiming = await poll(() => evaluate(`(async () => {
+    const glyph = document.querySelector(${JSON.stringify(liveGlyph)});
+    const animation = glyph?.getAnimations({ subtree: true }).find(item => item.animationName === 'pixel-node-live');
+    if (!animation) return null;
+    animation.pause();
+    await animation.ready;
+    return [animation.effect.getTiming().duration, animation.effect.getTiming().iterations === Infinity];
+  })()`));
+  assert.deepEqual(liveTiming, [900, true]);
+
+  for (const [brightBar, time] of [0, 310, 610].entries()) {
+    const { clip, points, color } = await evaluate(`(() => {
+      const glyph = document.querySelector(${JSON.stringify(liveGlyph)});
+      const animation = glyph.getAnimations({ subtree: true }).find(item => item.animationName === 'pixel-node-live');
+      animation.currentTime = ${time};
+      const box = glyph.getBoundingClientRect();
+      const x = Math.floor(box.left), y = Math.floor(box.top);
+      return { clip: { x, y, width: Math.ceil(box.right) - x, height: Math.ceil(box.bottom) - y, scale: 1 },
+        points: [3, 6, 9].map(column => [box.left - x + column * box.width / 12, box.top - y + 8 * box.height / 12]),
+        color: getComputedStyle(glyph).color };
+    })()`);
+    await settle();
+    const capture = await rpc('Page.captureScreenshot', { format: 'png', clip });
+    writeFileSync(join(fixture.fixture, `workflow-live-${time}ms.png`), Buffer.from(capture.data, 'base64'));
+    const bars = await evaluate(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(capture.data)}), character => character.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      return ${JSON.stringify(points)}.map(([x, y]) => Array.from(context.getImageData(
+        Math.floor(x * bitmap.width / ${clip.width}), Math.floor(y * bitmap.height / ${clip.height}), 1, 1).data).slice(0, 3));
+    })()`);
+    const foreground = color.match(/\d+/g).map(Number);
+    const bright = bars.map(rgb => rgb.every((channel, index) => Math.abs(channel - foreground[index]) <= 8));
+    assert.deepEqual(bright, [0, 1, 2].map(index => index === brightBar), `Unexpected rendered light colors at ${time} ms: ${JSON.stringify(bars)}`);
+  }
 });

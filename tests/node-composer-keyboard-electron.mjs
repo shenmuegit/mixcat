@@ -20,12 +20,12 @@ const image={type:'localImage',path:${JSON.stringify(path('attachment.png'))}};
 const file=(artifact_id,name)=>({type:'text',text:'附件：'+name,mixcatAttachment:{artifact_id,name,path:${JSON.stringify(path('artifacts'))}+'/'+name}});
 const fileA='内容校对参考资料与背景研究访谈纪要及原始引用清单（修订版）.md';
 const fileB='最终证据与来源索引和跨部门交接资料说明（供审阅）.txt';
-let attachmentChoices=0, fileMode, finishAttachment;
+let attachmentChoices=0, fileMode, finishAttachment, finishGuide;
 window.mixcat={panel:async()=>({panels:[],activePanelId:null}),subscribePanels:()=>()=>{},
 chooseAttachments:async()=>{
   if(fileMode==='fail')throw Error("Error invoking remote method 'mixcat:attachments': Error: 本地文件暂不可读取。");
   if(fileMode==='long-error')throw Error('无法读取文件：D:/mixcat/'+ 'source-material-library/'.repeat(42) + 'interviews.txt');
-  if(fileMode==='cancel')return [];
+  if(fileMode==='cancel')return new Promise(resolve=>{finishAttachment=()=>resolve([]);});
   if(fileMode==='files')return [file('document-a',fileA),file('document-b',fileB)];
   if(fileMode==='add')return [file('document-c','补充材料.txt')];
   if(fileMode==='media')return Array.from({length:7},(_,index)=>({...image,mixcatAttachment:{artifact_id:'media-'+index,name:'审阅图片 '+index+'.png',path:image.path}}));
@@ -46,6 +46,8 @@ window.fixture={messages:()=>commands.filter(c=>c.type==='send_message'),busy:se
 async function execute(command){
   commands.push(command);
   if(command.type==='steer_node_message'){
+    setSnapshot(s=>({...s,tasks:s.tasks.map(task=>task.id===command.taskId?{...task,steering:'sending'}:task)}));
+    await new Promise(resolve=>{finishGuide=resolve});
     setSnapshot(s=>({...s,tasks:s.tasks.map(task=>task.id===command.taskId?{...task,status:'completed',steering:'accepted',canSteer:undefined}:task)}));
   }
   if(command.type==='search_project_items'){
@@ -76,6 +78,7 @@ window.fixture.startReply=()=>setSnapshot(s=>({...s,nodes:s.nodes.map(node=>node
   {id:'active-reply',nodeId:'a',status:'running',threadId:'native-thread',turnId:'native-turn'},
 ]}));
 window.fixture.guides=()=>commands.filter(command=>command.type==='steer_node_message');
+window.fixture.releaseGuide=()=>finishGuide?.();
 window.fixture.editor=(id='task-instruction')=>EditorView.findFromDOM(document.getElementById(id));
 window.fixture.fileMode=value=>{fileMode=value};
 window.fixture.releaseAttachment=()=>finishAttachment?.();
@@ -336,9 +339,33 @@ try {
   await click('.react-flow__node[data-id=b] h3');
   assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(queue)})`), false);
   await click('.react-flow__node[data-id=a] h3');
-  await evaluate(`document.querySelector('[data-queued-message="queued-7"] button').focus()`);
+  await rpc('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await evaluate(`(() => {
+    const trigger = document.querySelector('[data-queued-message="queued-7"] button');
+    window.guideArrow = trigger.querySelector('[data-pixel-icon="arrow-right"]');
+    const animate = window.guideArrow.animate.bind(window.guideArrow);
+    window.guideArrow.animate = (...args) => window.guidePress = animate(...args);
+    trigger.focus();
+  })()`);
   await enter();
-  await poll(() => evaluate(`!document.querySelector('[data-queued-message="queued-7"]') && document.activeElement?.id==='task-instruction'`));
+  await poll(() => evaluate(`!!document.querySelector('[data-queued-message="queued-7"] .session-steer:disabled [data-pixel-icon="clock"]')`));
+  const guideFeedback = await evaluate(`(() => {
+    const waiting = document.querySelector('[data-queued-message="queued-7"] .session-steer [data-pixel-icon="clock"]');
+    return {focused: document.hasFocus(), hidden: document.hidden,
+      activity: document.querySelector('.current-activity .pixel-node-status')?.dataset.motion ?? null,
+      duration: window.guidePress?.effect.getTiming().duration ?? null, distinct: waiting !== window.guideArrow, motion: waiting.getAnimations().length};
+  })()`);
+  assert.deepEqual(guideFeedback, {focused: true, hidden: false, activity: 'live', duration: 120, distinct: true, motion: 0},
+    'PX-019 the pressed guide arrow gives way to a static waiting icon');
+  const focusDuringGuide = await evaluate("({tag:document.activeElement?.tagName, id:document.activeElement?.id, disabled:document.activeElement?.disabled ?? false})");
+  await evaluate('window.fixture.releaseGuide()');
+  await poll(() => evaluate(`!document.querySelector('[data-queued-message="queued-7"]')`));
+  try { await poll(() => evaluate("document.activeElement?.id==='task-instruction'")); }
+  catch (error) {
+    const focusAfter = await evaluate("({tag:document.activeElement?.tagName, id:document.activeElement?.id, disabled:document.activeElement?.disabled ?? false})");
+    throw new Error(`Guide focus did not return after acknowledgement: ${JSON.stringify({focusDuringGuide, focusAfter})}`, { cause: error });
+  }
   assert.deepEqual(await evaluate('window.fixture.guides()'), [{ type: 'steer_node_message', projectId: 'p', nodeId: 'a', taskId: 'queued-7', activeTaskId: 'active-reply', expectedTurnId: 'native-turn' }]);
   assert(await evaluate(`document.querySelector(${JSON.stringify(queue)}).innerText.includes('等回复完成再补充第二段')`));
 
@@ -410,9 +437,20 @@ try {
         return button.bottom <= Math.min(innerHeight, panel.getBoundingClientRect().bottom);
       });
   })()`), 'long import errors preserve both composer actions');
-  await evaluate("window.fixture.fileMode('cancel')");
-  await click('.session-attach');
+  await evaluate(`(() => {
+    window.fixture.fileMode('cancel');
+    const trigger = document.querySelector('.session-attach');
+    const icon = trigger.querySelector('[data-pixel-icon="plus"]');
+    const animate = icon.animate.bind(icon);
+    icon.animate = (...args) => window.attachmentPress = animate(...args);
+    trigger.focus();
+  })()`);
+  await enter();
+  await poll(() => evaluate("document.querySelector('.session-attach').disabled && document.activeElement === document.body"));
+  assert(await evaluate(`window.attachmentPress?.id === 'pixel-action-nudge' && window.attachmentPress.effect.getTiming().duration === 100`));
+  await evaluate('window.fixture.releaseAttachment()');
   await poll(() => evaluate("!document.querySelector('.node-composer [role=alert]') && !document.querySelector('.session-attach').disabled"));
+  await poll(() => evaluate("document.activeElement?.matches('.session-attach')"));
   assert.deepEqual(await fileIds(), ['document-a', 'document-b']);
   assert.equal(await evaluate('window.fixture.messages().length'), messagesBefore);
 

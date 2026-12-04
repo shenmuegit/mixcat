@@ -132,15 +132,36 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
 }
 
 function ProjectCard({ project, onOpen, onMenu, menuOpen, disabled }: { project: ProjectSummary; onOpen: () => void; onMenu: (event: ProjectMenuEvent) => void; menuOpen: boolean; disabled: boolean }) {
+  const [pressedControl, setPressedControl] = useState<'project' | 'menu' | null>(null);
+  useEffect(() => {
+    if (!pressedControl) return;
+    const release = () => setPressedControl(null);
+    const releaseKey = (event: KeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') release(); };
+    // Activation can move focus into the menu or disable the card while the project opens.
+    window.addEventListener('keyup', releaseKey, true);
+    window.addEventListener('blur', release);
+    return () => {
+      window.removeEventListener('keyup', releaseKey, true);
+      window.removeEventListener('blur', release);
+    };
+  }, [pressedControl]);
+  function press(event: ReactKeyboardEvent<HTMLButtonElement>, control: 'project' | 'menu') {
+    if (!event.nativeEvent.isComposing && !event.repeat && (event.key === 'Enter' || event.key === ' ')) setPressedControl(control);
+  }
+
   return <div className="project-card-entry">
     <button className="project-card" type="button" aria-keyshortcuts="Shift+F10" onClick={onOpen} onContextMenu={onMenu}
-      onKeyDown={event => { if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') onMenu(event); }} disabled={disabled}>
+      data-key-pressed={pressedControl === 'project' || undefined} onKeyDown={event => {
+        if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') onMenu(event);
+        else press(event, 'project');
+      }} disabled={disabled}>
       <div className="project-card-top"><span className="project-icon"><PixelIcon name="folder" /></span><Status status={project.status} /></div>
       <h2 title={project.name}>{project.name}</h2>{project.unavailable && <p className="inline-error" role="status">{project.unavailable}</p>}
       <div className="project-path" title={project.root}>{project.root}</div>
     </button>
     <button type="button" className="icon-button project-card-more" aria-label={`更多项目操作 · ${project.name}`} title="更多项目操作"
       aria-haspopup="menu" aria-expanded={menuOpen} aria-controls={menuOpen ? 'project-operations-menu' : undefined}
+      data-key-pressed={pressedControl === 'menu' || undefined} onKeyDown={event => press(event, 'menu')}
       disabled={disabled} onClick={onMenu} onContextMenu={onMenu}><Icon name="more" size={16} /></button>
   </div>;
 }
@@ -260,7 +281,7 @@ export default function App() {
   }
   async function executeFeed(command: FeedCommand): Promise<FeedCommandResult> { const reply = await window.mixcat.command({ id: crypto.randomUUID(), command }); if (!reply.feed) throw new Error('个人信息流未返回结果。'); acceptFeed(reply.feed.snapshot); return reply.feed; }
   useEffect(() => { if (!window.mixcat?.subscribeFeed) return; const unsubscribe = window.mixcat.subscribeFeed(next => { if (acceptFeed(next)) setFeedEventRevision(value => value + 1); }); void executeFeed({ type: 'feed_snapshot' }).catch(caught => reportError(messageOf(caught))); return unsubscribe; }, []);
-  const [snapshot, setSnapshot] = useState<AppSnapshot | null>(null);
+  const [{ snapshot, snapshotReplayEpoch }, publishSnapshot] = useState<{ snapshot: AppSnapshot | null; snapshotReplayEpoch: number }>({ snapshot: null, snapshotReplayEpoch: 0 });
   const [failure, setFailure] = useState<{ message: string; command?: AppCommand } | null>(null);
   const errorScope = useRef(0), renderedScope = errorScope.current, error = failure?.message ?? null;
   function clearError() { errorScope.current++; setFailure(null); }
@@ -323,7 +344,11 @@ export default function App() {
   useActionMenuPosition(projectMenuRef, projectMenu);
   const receiver = useRef<SnapshotReceiver | null>(null);
   const reviewActions = useRef(new Map<string, ReviewAction>());
-  receiver.current ??= new SnapshotReceiver(async id => (await window.mixcat.command({ id: crypto.randomUUID(), command: { type: 'snapshot', projectId: id, background: true } })).snapshot, setSnapshot, caught => reportError(messageOf(caught)));
+  receiver.current ??= new SnapshotReceiver(
+    async id => (await window.mixcat.command({ id: crypto.randomUUID(), command: { type: 'snapshot', projectId: id, background: true } })).snapshot,
+    (snapshot, snapshotReplayEpoch) => publishSnapshot({ snapshot, snapshotReplayEpoch }),
+    caught => reportError(messageOf(caught)),
+  );
   const busy = pending.some(request => request.type !== 'template_setup');
   const projectBusy = busy || pending.some(request => request.type === 'template_setup' && request.projectId === snapshot?.selected?.project.id);
   const pendingExecution = pending.some(request => request.projectId === snapshot?.selected?.project.id && ['start', 'send_message', 'retry_task', 'resume', 'resume_node'].includes(request.type));
@@ -529,7 +554,7 @@ export default function App() {
         {section === 'settings' && settingsPage}
         {section === 'knowledge' && <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main>}
         {section === 'projects' && (snapshot ? openProject && snapshot.selected
-          ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} settingsOverlayOpen={settingsOverProject} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} />
+          ? <ProjectWorkspace fitInitialLayout={createdProjectId === snapshot.selected.project.id} reviewActions={reviewActions.current} settingsOverlayOpen={settingsOverProject} obscured={projectObscured || createOpen || !!projectMenu || !!projectAction || !!activeSetup} key={snapshot.selected.project.id} snapshot={snapshot.selected} snapshotReplayEpoch={snapshotReplayEpoch} runtime={snapshot.runtime} execute={execute} busy={projectBusy} pendingExecution={pendingExecution} error={error} onError={message => reportError(message, renderedScope)} />
           : <Projects projects={snapshot.projects} busy={busy} menuProjectId={projectMenu?.projectId} onCreate={() => setCreateOpen(true)} onOpen={openProjectById} onMenu={openProjectMenu} />
           : <main className="loading-state"><span className="loading-mark" /><h1>{error ? '工作台暂不可用' : '正在打开工作空间'}</h1><p>{error ? '修复连接后，可以重新加载项目。' : '读取本地项目与会话状态…'}</p>{error && <button className="button secondary" disabled={busy || !window.mixcat} onClick={() => execute({ type: 'snapshot' })}>重新加载</button>}</main>)}
       </div>

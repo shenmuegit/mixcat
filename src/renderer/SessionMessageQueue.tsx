@@ -14,7 +14,7 @@ function messagePreview(task: TaskView) {
 
 function stopQueueMotion(list: HTMLElement | null) {
   for (const motion of list?.getAnimations({ subtree: true }) ?? []) {
-    if (motion.id === 'pixel-queue-arrive') motion.cancel();
+    if (motion.id === 'pixel-queue-arrive' || motion.id === 'pixel-action-nudge') motion.cancel();
   }
 }
 
@@ -31,6 +31,10 @@ export function SessionMessageQueue({ messages, active, paused, busy, scope, for
 }) {
   const list = useRef<HTMLUListElement>(null);
   const arrivals = useArrivingRecords(messages.map(message => message.id), scope, foreground);
+  useLayoutEffect(() => {
+    const queue = list.current;
+    return () => stopQueueMotion(queue);
+  }, [scope]);
   useLayoutEffect(() => {
     const queue = list.current;
     if (!foreground) { stopQueueMotion(queue); return; }
@@ -71,9 +75,9 @@ export function SessionMessageQueue({ messages, active, paused, busy, scope, for
         {(steering || task.canSteer && active?.turnId) && <button type="button" className="button secondary compact session-steer" disabled={steering || busy}
           title="交给当前轮次" aria-describedby={previewId} onClick={event => {
             const trigger = event.currentTarget;
-            nudgePixelIcon(trigger.querySelector('[data-pixel-icon]'), 'translateX(2px)', 120);
+            if (foreground) nudgePixelIcon(trigger.querySelector('[data-pixel-icon]'), 'translateX(2px)', 120);
             onSteer(task, trigger);
-          }}><PixelIcon name={steering ? 'clock' : 'arrow-right'} />{steering ? '引导中…' : '引导'}</button>}
+          }}><PixelIcon key={steering ? 'clock' : 'arrow-right'} name={steering ? 'clock' : 'arrow-right'} />{steering ? '引导中…' : '引导'}</button>}
         {uncertain && <div className="session-queue-actions">
           <button type="button" className="button secondary compact" disabled={busy} aria-describedby={previewId} onClick={event => onCheck(task, event.currentTarget)}>核对原生记录</button>
           {!active && <button type="button" className="text-button" disabled={busy} aria-describedby={previewId} onClick={() => onRetry(task)}>核对后重试</button>}

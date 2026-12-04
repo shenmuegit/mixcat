@@ -5,7 +5,7 @@ export interface MessageCopyFeedbackHandle {
   copy(id: string, text: string, trigger: HTMLButtonElement): Promise<void>;
 }
 
-export function MessageCopyFeedback({ ref }: { ref: Ref<MessageCopyFeedbackHandle> }) {
+export function MessageCopyFeedback({ ref, foreground = true }: { ref: Ref<MessageCopyFeedbackHandle>; foreground?: boolean }) {
   const notices = useRef<CopyNoticeStackHandle>(null);
   useImperativeHandle(ref, () => ({
     async copy(id, text, trigger) {
@@ -18,5 +18,5 @@ export function MessageCopyFeedback({ ref }: { ref: Ref<MessageCopyFeedbackHandl
       notices.current?.announce(id, failed, trigger);
     },
   }), []);
-  return <CopyNoticeStack ref={notices} />;
+  return <CopyNoticeStack ref={notices} foreground={foreground} />;
 }

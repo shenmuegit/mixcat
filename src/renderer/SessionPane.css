@@ -250,6 +250,8 @@
 .session-queue-actions { display: grid; flex: none; gap: 2px; }
 .session-queue-row .button { flex: none; min-height: 32px; padding: 0 8px; white-space: nowrap; }
 .session-queue-row .session-steer { display: inline-flex; align-items: center; gap: 4px; }
+.session-queue-row .session-steer:enabled > svg { color: var(--theme-accent); }
+.session-queue-row .session-steer:disabled > svg { color: var(--theme-muted); }
 .session-queue-row .text-button { min-height: 24px; }
 
 .session-pane .node-composer .session-attachments {

@@ -23,7 +23,9 @@ type WorkflowNode = Node<{
   model: string | null;
   foreground?: boolean;
   updatesAvailable?: boolean;
+  snapshotReplayEpoch?: number;
   completedTaskId?: string;
+  runningTurn?: string;
   reviewEvents?: readonly string[];
   onReview?: (trigger: HTMLButtonElement) => void;
 }, 'conversation'>;
@@ -53,13 +55,13 @@ function subscribeCanvasWindow(update: () => void) {
   };
 }
 
-type NodeMotion = { selection: boolean; review: boolean; status?: 'running' | 'completed' };
+type NodeMotion = { selection: boolean; review: boolean; status?: { value: 'running' | 'completed'; turn?: string } };
 const staticNodeMotion: NodeMotion = { selection: false, review: false };
 
 function useNodeMotion(data: WorkflowNode['data'], selected: boolean): NodeMotion {
-  const { foreground, updatesAvailable, completedTaskId, reviewEvents, node: { status } } = data;
+  const { foreground, updatesAvailable, snapshotReplayEpoch, completedTaskId, runningTurn, reviewEvents, node: { status } } = data;
   const hasReview = !!reviewEvents?.length;
-  const state = { foreground, updatesAvailable, completedTaskId, status, selected, hasReview };
+  const state = { foreground, updatesAvailable, snapshotReplayEpoch, completedTaskId, runningTurn, status, selected, hasReview };
   const previous = useRef<typeof state | null>(null);
   const seenReviews = useRef(new Set<string>());
   const [motion, setMotion] = useState(staticNodeMotion);
@@ -78,17 +80,19 @@ function useNodeMotion(data: WorkflowNode['data'], selected: boolean): NodeMotio
     }
     setMotion(current => {
       const selection = selected && (!before.selected || current.selection);
-      const acceptUpdates = updatesAvailable && before.updatesAvailable;
+      const acceptUpdates = updatesAvailable && before.updatesAvailable && before.snapshotReplayEpoch === snapshotReplayEpoch;
       const review = !!acceptUpdates && hasReview && (before.hasReview ? current.review : newReview);
       let statusMotion = acceptUpdates ? current.status : undefined;
-      if (acceptUpdates && before.status !== status) {
-        statusMotion = undefined;
-        if (status === 'running' || status === 'completed' && completedTaskId && completedTaskId !== before.completedTaskId) statusMotion = status;
+      const statusChanged = before.status !== status;
+      if (acceptUpdates && status === 'running' && (statusChanged || runningTurn && runningTurn !== before.runningTurn)) {
+        statusMotion = { value: 'running', turn: runningTurn };
+      } else if (acceptUpdates && statusChanged) {
+        statusMotion = status === 'completed' && completedTaskId && completedTaskId !== before.completedTaskId ? { value: 'completed' } : undefined;
       }
       if (selection === current.selection && review === current.review && statusMotion === current.status) return current;
       return { selection, review, status: statusMotion };
     });
-  }, [status, selected, foreground, updatesAvailable, completedTaskId, hasReview, reviewEvents]);
+  }, [status, selected, foreground, updatesAvailable, snapshotReplayEpoch, completedTaskId, runningTurn, hasReview, reviewEvents]);
   return foreground ? motion : staticNodeMotion;
 }
 
@@ -123,7 +127,7 @@ export function toWorkflowEdges(definitions: WorkflowEdge[], nodes: NodeView[], 
   }; });
 }
 function Status({ value, motion }: { value: NodeStatus; motion?: NodeMotion['status'] }) {
-  return <span className={`status status-${value}`} data-status={value}><PixelNodeStatus value={value} motion={motion} />{labels[value]}</span>;
+  return <span className={`status status-${value}`} data-status={value}><PixelNodeStatus key={motion?.turn} value={value} motion={motion?.value} />{labels[value]}</span>;
 }
 function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
   const node = data.node;
@@ -155,7 +159,7 @@ function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
 }
 const nodeTypes = { conversation: ConversationNode, workflowGroup: GroupNode };
 const edgeTypes = { condition: EditableEdge };
-export function Workbench({ snapshot, runtime, execute, busy, pendingExecution = false, error, onError, reviewActions, obscured = false, fitInitialLayout = false, workRequest, onDirty }: { snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; busy: boolean; pendingExecution?: boolean; error: string | null; onError: (error: string) => void; reviewActions?: Map<string, ReviewAction>; obscured?: boolean; fitInitialLayout?: boolean; workRequest?: WorkbenchRequest; onDirty?: (dirty: boolean) => void }) {
+export function Workbench({ snapshot, snapshotReplayEpoch = 0, runtime, execute, busy, pendingExecution = false, error, onError, reviewActions, obscured = false, fitInitialLayout = false, workRequest, onDirty }: { snapshot: ProjectSnapshot; snapshotReplayEpoch?: number; runtime: AppSnapshot['runtime']; execute: Execute; busy: boolean; pendingExecution?: boolean; error: string | null; onError: (error: string) => void; reviewActions?: Map<string, ReviewAction>; obscured?: boolean; fitInitialLayout?: boolean; workRequest?: WorkbenchRequest; onDirty?: (dirty: boolean) => void }) {
   const { project } = snapshot;
   const session = useRef<SessionPaneHandle>(null);
   const windowActive = useSyncExternalStore(subscribeCanvasWindow, canvasWindowActive, () => false);
@@ -266,13 +270,15 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
     return { reviewsByNode, otherRequests };
   }, [snapshot.humanReviews, snapshot.requests]);
   const hasUnassignedReview = [...reviewsByNode.keys()].some(id => !snapshot.nodes.some(node => node.id === id));
-  const completedTasksByNode = useMemo(() => {
-    const completed = new Map<string, string>();
+  const { completedTasksByNode, runningTurnsByNode } = useMemo(() => {
+    const completedTasksByNode = new Map<string, string>();
+    const runningTurnsByNode = new Map<string, string>();
     for (const task of snapshot.tasks) {
       // An accepted steer completes the queued message while the original turn continues.
-      if (task.status === 'completed' && task.steering !== 'accepted') completed.set(task.nodeId, task.id);
+      if (task.status === 'completed' && task.steering !== 'accepted') completedTasksByNode.set(task.nodeId, task.id);
+      else if (task.status === 'running' && task.turnId && !runningTurnsByNode.has(task.nodeId)) runningTurnsByNode.set(task.nodeId, `${task.id}:${task.turnId}`);
     }
-    return completed;
+    return { completedTasksByNode, runningTurnsByNode };
   }, [snapshot.tasks]);
   const statusByNode = useMemo(() => new Map(snapshot.nodes.map(node => [node.id, node.status])), [snapshot.nodes]);
   function openReviews(nodeId?: string, trigger?: HTMLButtonElement) {
@@ -460,7 +466,9 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
         node: status === node.data.node.status ? node.data.node : { ...node.data.node, status },
         foreground: canvasActive,
         updatesAvailable,
+        snapshotReplayEpoch,
         completedTaskId: completedTasksByNode.get(node.id),
+        runningTurn: runningTurnsByNode.get(node.id),
         reviewEvents,
         onReview: reviewEvents ? (trigger: HTMLButtonElement) => openReviews(node.id, trigger) : undefined,
       },
@@ -566,7 +574,7 @@ export function Workbench({ snapshot, runtime, execute, busy, pendingExecution =
       }} onPointerMove={event => { if (resizingDetails && detailsBody.current) resizeDetails(detailsBody.current.getBoundingClientRect().right - event.clientX); }} onPointerUp={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); setResizingDetails(false); }} onPointerCancel={() => setResizingDetails(false)} onLostPointerCapture={() => setResizingDetails(false)} onKeyDown={event => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeDetails((event.currentTarget.parentElement?.getBoundingClientRect().width ?? detailsWidth) + (event.key === 'ArrowLeft' ? 24 : -24)); }
       }} />
-      <SessionPane ref={session} snapshot={snapshot} runtime={runtime} execute={execute} nodeId={selected?.id ?? ''} busy={busy} error={error} onError={onError} reviewActions={reviewActions} obscured={modalOpen} visible={detailsOpen} resizingDetails={resizingDetails} onClose={closeDetails} onOpen={() => setDetailsOpen(true)} onSelect={setSelectedId} copyNoticeTarget={copyNoticeTarget} workRequest={workRequest} onDirty={onDirty} onObscured={setSessionOverlay} />
+      <SessionPane ref={session} snapshot={snapshot} snapshotReplayEpoch={snapshotReplayEpoch} runtime={runtime} execute={execute} nodeId={selected?.id ?? ''} busy={busy} error={error} onError={onError} reviewActions={reviewActions} obscured={modalOpen} visible={detailsOpen} resizingDetails={resizingDetails} onClose={closeDetails} onOpen={() => setDetailsOpen(true)} onSelect={setSelectedId} copyNoticeTarget={copyNoticeTarget} workRequest={workRequest} onDirty={onDirty} onObscured={setSessionOverlay} />
     </aside><div className="workflow-copy-notices" ref={setCopyNoticeTarget} /></div>
     {menu && <div className="canvas-context-menu action-menu" role="menu" aria-label="画布操作" ref={menuRef}>
       <button role="menuitem" onClick={() => create(menu.position, menu.nodeId)}><Icon name="plus" size={16} />{menu.nodeId ? '新增关联节点' : '新增节点'}</button>

@@ -110,8 +110,8 @@
 .feed-execution-day[aria-current=date] > .feed-execution-weekday::after { opacity: 1; }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  .feed-execution-day[aria-current=date] > .feed-execution-weekday::before { transition: opacity 60ms step-start; }
-  .feed-execution-day[aria-current=date] > .feed-execution-weekday::after { transition: opacity 60ms step-start 60ms; }
+  .feed-execution-day[data-user-selected] > .feed-execution-weekday::before { transition: opacity 60ms step-start; }
+  .feed-execution-day[data-user-selected] > .feed-execution-weekday::after { transition: opacity 60ms step-start 60ms; }
 }
 
 .feed-execution-pair {

@@ -134,6 +134,7 @@ function ExecutionChart({ comparison, selectedWeekday, selectWeekday }: {
     <div className="feed-execution-axis"><span>{timeZone}</span><span>次</span></div>
     <div className="feed-execution-plot" role="group" aria-label="采集执行次数，使用左右方向键选择日期" onMouseLeave={() => setHovered(null)}>
       {current.days.map((day, index) => <button type="button" key={index} className="feed-execution-day" data-previewed={hovered === index}
+        data-user-selected={selectedWeekday === index || undefined}
         ref={button => { buttons.current[index] = button; }} tabIndex={selected === index ? 0 : -1} aria-haspopup="dialog"
         aria-current={selected === index ? 'date' : undefined}
         aria-label={`周${weekdays[index]}，本周 ${dateText(day.date)} ${dayText(day)}，上周 ${dateText(previous.days[index].date)} ${dayText(previous.days[index])}`}

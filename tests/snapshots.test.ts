@@ -116,6 +116,23 @@ test('pending resync replays each incremental entry after an earlier baseline', 
   assert.deepEqual(receiver.snapshot?.selected?.conversation?.map(e => e.id), ['first', 'second']);
   assert.equal(receiver.snapshot?.revision, 4);
 });
+test('compensation advances the replay epoch for the full read and queued deltas', async () => {
+  let resolve!: (snapshot: AppSnapshot) => void;
+  const publications: [number | undefined, number][] = [];
+  const receiver = new SnapshotReceiver(() => new Promise(done => resolve = done),
+    (snapshot: AppSnapshot, replayEpoch: number) => publications.push([snapshot.revision, replayEpoch]));
+  const after = (revision: number, baseRevision: number) => ({ ...delta('A', revision) as Extract<AppUpdate, { kind: 'delta' }>, baseRevision });
+
+  receiver.accept({ kind: 'full', snapshot: full('A', 1) });
+  receiver.accept(after(3, 2));
+  receiver.accept(after(4, 3));
+  assert.deepEqual(publications.map(([revision]) => revision), [1]);
+
+  resolve(full('A', 2));
+  await new Promise(done => setImmediate(done));
+  receiver.accept(after(5, 4));
+  assert.deepEqual(publications, [[1, 0], [2, 1], [3, 2], [4, 3], [5, 3]]);
+});
 test('both creation consumers fence A broadcasts until the matching B command reply', () => {
   for (const consumer of ['renderer', 'panel host']) {
     const receiver = new SnapshotReceiver(async () => full('A', 1), () => {});

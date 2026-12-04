@@ -22,7 +22,10 @@ test('PX-001 uses six distinct 24 px navigation silhouettes', () => {
 });
 
 test('PX-001 small action and status icons use their own integer grids', () => {
-  for (const [name, size] of [['drawer', 16], ['folder-small', 14], ['copy', 14], ['flag', 12], ['check', 12]] as const) {
+  for (const [name, size] of [
+    ['drawer', 16], ['folder-small', 14], ['copy', 14], ['flag', 12], ['check', 12],
+    ['copy-notice', 16], ['check-notice', 16], ['alert-notice', 16],
+  ] as const) {
     const svg = render(name);
     assert(svg.includes(`width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"`), name);
     assert.doesNotMatch(svg, /\d+\.\d+(?=[^<]*"\/?>)/);

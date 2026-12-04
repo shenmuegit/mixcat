@@ -90,8 +90,8 @@
   .project-card-more > svg { transition: translate 100ms steps(2, end); }
 
   .icon-rail button:is(:active, [data-key-pressed]) > svg,
-  .project-card:enabled:active .project-icon > svg,
-  .project-card-more:enabled:active > svg { translate: 0 2px; transition: none; }
+  .project-card:is(:enabled:active, [data-key-pressed]) .project-icon > svg,
+  .project-card-more:is(:enabled:active, [data-key-pressed]) > svg { translate: 0 2px; transition: none; }
 
   .icon-rail button[aria-current=page]::before,
   .icon-rail button[aria-current=page]::after,

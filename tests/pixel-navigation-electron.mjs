@@ -10,11 +10,15 @@ const day = weekday => `${chart} .feed-execution-day:nth-child(${weekday})`;
 const details = 'dialog[aria-label="采集执行明细"]';
 const readings = `${chart} .feed-execution-readings time`;
 const projectCards = '.project-home .project-card';
+const projectMore = '.project-home .project-card-more';
 const projects = ['像素导航项目', '像素导航测试项目抽屉中截断时仍展示完整的项目名称'];
 
 test('the compiled workspace shows pixel navigation at its existing controls', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-11T12:00:00Z') });
-  const f = await openFeedFixture(t, { async prepare(engine, fixture) {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-10T23:59:59Z') });
+  const projectOpens = [];
+  const f = await openFeedFixture(t, { onCommand(command) {
+    if (command.type === 'snapshot' && command.projectId && !command.background) projectOpens.push(command.projectId);
+  }, async prepare(engine, fixture) {
     for (const [index, name] of projects.entries()) {
       await engine.command({ type: 'create_project', name, root: projectDirectory(fixture, `project-${index}`) });
     }
@@ -87,6 +91,36 @@ test('the compiled workspace shows pixel navigation at its existing controls', a
   await f.poll(() => f.evaluate("document.querySelector('#project-operations-menu')?.contains(document.activeElement)"));
   await f.pressKey('Escape', 'Escape', 27);
   assert.equal(await focused(projectCards), true);
+
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+  const enterDown = () => f.rpc('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r' });
+  const enterUp = () => f.rpc('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' });
+  const projectPress = (selector, icon) => f.evaluate(`(() => {
+    const button = document.querySelector(${JSON.stringify(selector)});
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return [x, y, width, height, getComputedStyle(button.querySelector(${JSON.stringify(icon)})).translate];
+  })()`);
+  await focus(projectMore);
+  const moreRest = await projectPress(projectMore, 'svg');
+  await enterDown();
+  await f.poll(() => f.evaluate("document.querySelector('#project-operations-menu')?.contains(document.activeElement)"));
+  assert.deepEqual(await projectPress(projectMore, 'svg'), [...moreRest.slice(0, 4), '0px 2px']);
+  await enterUp();
+  await f.poll(async () => (await projectPress(projectMore, 'svg'))[4] === moreRest[4]);
+  await f.pressKey('Escape', 'Escape', 27);
+  assert.equal(await focused(projectMore), true);
+
+  await focus(projectCards);
+  const cardRest = await projectPress(projectCards, '.project-icon svg');
+  const pendingOpen = f.hold(command => command.type === 'snapshot' && command.projectId && !command.background, { before: true });
+  await enterDown();
+  const { projectId } = await pendingOpen.arrived;
+  assert.deepEqual(await projectPress(projectCards, '.project-icon svg'), [...cardRest.slice(0, 4), '0px 2px']);
+  await enterUp();
+  pendingOpen.release();
+  await f.poll(() => f.evaluate("!!document.querySelector('.session-workbench')"));
+  assert.deepEqual(projectOpens, [projectId]);
+
   for (const name of projects) {
     await f.click('#sidebar-project-list button', name);
     await f.poll(() => f.evaluate(`!!document.querySelector('.session-workbench')
@@ -115,10 +149,34 @@ test('the compiled workspace shows pixel navigation at its existing controls', a
   await measureDrawer(220);
 
   await f.click(rail('信息流'));
-  await f.poll(() => f.evaluate(`document.querySelector('${day(3)}')?.matches('[aria-current=date]')`));
+  await f.poll(() => f.evaluate(`document.querySelector('${day(2)}')?.matches('[aria-current=date]')`));
+  await resize(1280, 800, 1);
+  await measureDrawer(220);
+  assert.deepEqual(await railIcons(), expectedRail);
+  await f.screenshot('pixel-navigation-1280.png');
   await resize(1150, 800, 1.25);
   await measureDrawer(180);
   assert.deepEqual(await railIcons(), expectedRail);
+
+  const midnight = Date.parse('2026-03-11T00:00:00Z');
+  t.mock.timers.setTime(midnight);
+  await f.evaluate(`(() => {
+    window.feedCornerTransitions = [];
+    document.querySelector('${chart}').addEventListener('transitionrun', event => {
+      if (event.propertyName === 'opacity' && event.target.matches('.feed-execution-weekday')) {
+        window.feedCornerTransitions.push(event.pseudoElement);
+      }
+    });
+    window.Date = class extends Date {
+      constructor(...args) { super(...(args.length ? args : [${midnight}])); }
+      static now() { return ${midnight}; }
+    };
+    window.dispatchEvent(new Event('focus'));
+  })()`);
+  await f.poll(() => f.evaluate(`document.querySelector('${day(3)}')?.matches('[aria-current=date]')`));
+  await waitFrames();
+  assert.deepEqual(await f.evaluate('window.feedCornerTransitions'), [], 'the new current date settles directly at midnight');
+
   const monday = await f.evaluate(`(() => {
     const { x, y, width, height } = document.querySelector('${day(1)}').getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
@@ -135,6 +193,8 @@ test('the compiled workspace shows pixel navigation at its existing controls', a
   await f.pressKey('ArrowLeft', 'ArrowLeft', 37);
   assert.equal(await focused(`${day(2)}[aria-current=date]:focus-visible`), true);
   assert.deepEqual(await dates(readings), ['2026-03-10', '2026-03-03']);
+  await f.poll(() => f.evaluate('window.feedCornerTransitions.length >= 2'));
+  assert.deepEqual(await f.evaluate('window.feedCornerTransitions.sort()'), ['::after', '::before']);
   await f.screenshot('pixel-navigation-feed-180-125.png');
   await f.pressKey('Enter', 'Enter', 13);
   await f.poll(() => f.evaluate(`document.querySelector('${details}')?.open`));

@@ -13,7 +13,7 @@
 .pixel-node-status[data-status=completed] { color: var(--theme-success); }
 
 .pixel-node-status-unlit { opacity: .4; }
-.pixel-node-status:is([data-status=starting], [data-status=resuming]) .pixel-node-status-lights { clip-path: inset(0 8px 0 0); }
+.pixel-node-status:is([data-status=starting], [data-status=resuming]) .pixel-node-status-lights { clip-path: inset(0 8px 0 0) view-box; }
 
 @media (prefers-reduced-motion: no-preference) {
   .pixel-node-status[data-status=running][data-motion=running] .pixel-node-status-lights {
@@ -30,15 +30,15 @@
 }
 
 @keyframes pixel-node-running {
-  from { clip-path: inset(0 8px 0 0); }
-  33.333333% { clip-path: inset(0 5px 0 0); }
-  66.666667%, to { clip-path: inset(0); }
+  from { clip-path: inset(0 8px 0 0) view-box; }
+  33.333333% { clip-path: inset(0 5px 0 0) view-box; }
+  66.666667%, to { clip-path: inset(0) view-box; }
 }
 
 @keyframes pixel-node-live {
-  from { clip-path: inset(0 8px 0 0); }
-  33.333333% { clip-path: inset(0 5px 0 5px); }
-  66.666667%, to { clip-path: inset(0 2px 0 8px); }
+  from { clip-path: inset(0 8px 0 0) view-box; }
+  33.333333% { clip-path: inset(0 5px 0 5px) view-box; }
+  66.666667%, to { clip-path: inset(0 2px 0 8px) view-box; }
 }
 
 @keyframes pixel-node-completed {

@@ -81,7 +81,7 @@ type NativeAnswer = { answers: Record<string, string>; feedback?: NativeQuestion
 type DepartingAttachment = { nodeId: string; item: NativeInput; index: number };
 export interface SessionPaneProps {
   snapshot: ProjectSnapshot; runtime: AppSnapshot['runtime']; execute: Execute; nodeId: string; busy: boolean; error: string | null; onError(error: string): void;
-  obscured?: boolean; visible?: boolean; resizingDetails?: boolean; onClose(): void; onSelect?(nodeId: string): void; onOpen?(): void;
+  snapshotReplayEpoch?: number; obscured?: boolean; visible?: boolean; resizingDetails?: boolean; onClose(): void; onSelect?(nodeId: string): void; onOpen?(): void;
   copyNoticeTarget: HTMLDivElement | null;
   workRequest?: WorkbenchRequest; reviewActions?: Map<string, ReviewAction>; onDirty?(dirty: boolean): void; onObscured?(obscured: boolean): void;
   ref?: Ref<SessionPaneHandle>;
@@ -203,7 +203,7 @@ function focusChoice(event: KeyboardEvent<HTMLButtonElement>, index: number, cou
   return target;
 }
 
-export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, copyNoticeTarget, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
+export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execute, nodeId, busy, error, onError, obscured = false, visible = true, resizingDetails = false, onClose, onSelect, onOpen, copyNoticeTarget, workRequest, reviewActions, onDirty, onObscured, ref }: SessionPaneProps) {
   const { project } = snapshot, mode = project.mode, selected = snapshot.nodes.find(node => node.id === nodeId);
   const detailsOpen = visible, closeDetails = onClose;
   const referenceNavigation = useContext(ReferenceNavigation);
@@ -219,11 +219,13 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   const removalTimers = useRef(new Set<number>());
   const composer = useRef<HTMLFormElement>(null);
   const composerContext = useRef<HTMLDivElement>(null);
+  const composerNudge = useRef<Animation | undefined>(undefined);
   const attachmentMotionScope = useRef(0);
   const attachmentReceipt = useRef<string[]>([]);
   useLayoutEffect(() => {
     attachmentMotionScope.current++;
     attachmentReceipt.current = [];
+    return () => composerNudge.current?.cancel();
   }, [project.id, selected?.id, tab, visible, obscured]);
   const attachmentReveal = useRef<{ nodeId: string; selector: string } | null>(null);
   const historyDestination = useRef<string | null>(null);
@@ -636,12 +638,17 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }
   const sending = useRef(false);
   const [sendingMessage, setSendingMessage] = useState(false);
+  function nudgeComposer(selector: string, transform: string) {
+    if (!foregroundConversation) return;
+    composerNudge.current?.cancel();
+    composerNudge.current = nudgePixelIcon(composer.current?.querySelector(selector), transform, 100);
+  }
   async function send(event: FormEvent) {
     event.preventDefault();
     if (busy || sending.current || !selected || (!draft.text.trim() && !draft.attachments.length)) return;
     const nodeId = selected.id; const input: NativeInput[] = [...(draft.text ? [{ type: 'text', text: draft.text, text_elements: [] }] : []), ...draft.attachments];
     const work_context = draft.context || references.length ? { primary_issue_id: draft.context?.primary_issue_id ?? draft.context?.primary_todo_id ?? null, references } : undefined;
-    nudgePixelIcon(composer.current?.querySelector('.session-send [data-pixel-icon]'), 'translateY(-2px)', 100);
+    nudgeComposer('.session-send [data-pixel-icon]', 'translateY(-2px)');
     sending.current = true;
     setSendingMessage(true);
     try {
@@ -684,11 +691,21 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
     if (!selected || attaching) return;
     const nodeId = selected.id, request = sessionRequest.current;
     const motionScope = attachmentMotionScope.current;
+    const trigger = replace?.trigger ?? composer.current?.querySelector<HTMLButtonElement>('.session-attach');
+    const restoreFocus = trigger && document.activeElement === trigger;
+    if (!replace) nudgeComposer('.session-attach [data-pixel-icon]', 'translateY(2px)');
     setAttachmentErrors(current => current[nodeId] ? { ...current, [nodeId]: undefined } : current);
     setAttaching(true);
     try {
       const input = await window.mixcat.chooseAttachments(project.id, nodeId);
-      if (request !== sessionRequest.current || !input.length) return;
+      if (request !== sessionRequest.current) return;
+      if (!input.length) {
+        if (restoreFocus) requestAnimationFrame(() => {
+          if (motionScope === attachmentMotionScope.current && trigger.isConnected && !trigger.disabled
+            && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+        });
+        return;
+      }
       if (motionScope === attachmentMotionScope.current) {
         attachmentReceipt.current = input.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []);
       }
@@ -746,6 +763,9 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
   }
   const modalOpen = obscured || historyOpen || reviewsOpen || !!retry || attaching || !!activeAttachmentPreview;
   const foregroundConversation = windowFocused && visible && tab === 'conversation' && !modalOpen;
+  useLayoutEffect(() => {
+    if (!foregroundConversation && !attaching) composerNudge.current?.cancel();
+  }, [foregroundConversation, attaching]);
   useLayoutEffect(() => {
     const previous = previousConversationNode.current;
     previousConversationNode.current = selected?.id;
@@ -971,7 +991,8 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
               {(snapshot.requests ?? []).filter(request => !request.nodeId || request.nodeId === selected.id).map(renderNativeRequest)}
             </div>
           </div>
-          {copyNoticeTarget && visible && tab === 'conversation' && createPortal(<MessageCopyFeedback key={selected.id} ref={copyFeedback} />, copyNoticeTarget)}
+          {copyNoticeTarget && visible && tab === 'conversation' && createPortal(<MessageCopyFeedback key={selected.id} ref={copyFeedback}
+            foreground={foregroundConversation} />, copyNoticeTarget)}
         </div>
         <div id="node-config-panel" role="tabpanel" aria-labelledby="tab-config" className="detail-scroll session-config" hidden={tab !== 'config'}>
           <NodeConfig comfy={project.template === 'comfyui'} key={selected.id} project={project} node={selected} draft={configDrafts[selected.id]} onDraftChange={draft => updateConfigDraft(selected.id, draft)}
@@ -996,7 +1017,7 @@ export function SessionPane({ snapshot, runtime, execute, nodeId, busy, error, o
             {deliveryNotice && <p className="session-delivery-note" role="status"><Icon name="bolt" size={14} />{deliveryNotice}</p>}
             {nodeControlFeedback}
             <SessionMessageQueue messages={queuedMessages} active={runningTask} paused={['paused', 'pausing', 'resuming'].includes(selected.status)} busy={busy}
-              scope={`${project.id}:${selected.id}`} foreground={foregroundConversation}
+              scope={`${project.id}:${selected.id}:${snapshotReplayEpoch}`} foreground={foregroundConversation}
               onSteer={(task, trigger) => {
                 if (runningTask?.turnId) queueAction({ type: 'steer_node_message', projectId: project.id, nodeId: selected.id,
                   taskId: task.id, activeTaskId: runningTask.id, expectedTurnId: runningTask.turnId }, trigger);

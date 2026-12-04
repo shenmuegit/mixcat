@@ -299,6 +299,19 @@ Mixcat 已有像素猫标。早期项目页以方形文件夹和选中折角区�
 - **适配要求**　记录每个采用图形的原文件、修订 SHA、原许可及本地适配位置。小字号图形按自身网格描画，保留来源关系。正式应用从本地构建资源加载。
 - **工程验收**　在离线构建内核对采用清单与 MIT 完整通知，测试打包产物中的图形和主题色。 [固定快照][pixelarts] · [许可][pixel-license]
 
+下列源文件均来自 Pixelarticons `c9ecc2da61afde85dbe539025e3d931c6152ad75`，使用 MIT 许可。本地图形定义在 [`PixelIcon.tsx`](../../src/renderer/PixelIcon.tsx)，完整许可随构建分发。 [MIT 通知](../../public/licenses/Pixelarticons.txt)
+
+| 原文件 | 本地名称和适配 |
+| --- | --- |
+| [`folder.svg`][folder] | `folder` 为原 24 px 路径，`folder-small` 重绘为 14 px |
+| [`article.svg`][article]、[`note.svg`][note]、[`book-open.svg`][book]、[`sliders.svg`][sliders] | `article`、`note`、`book`、`sliders` 保留原 24 px 路径 |
+| [`image.svg`][image] | `image` 保留 24 px 边框，重绘内部图形并留出 2 px 间距 |
+| [`copy.svg`][copy] | `copy` 和 `copy-notice` 分别在 14 px、16 px 网格重绘，纸片各有路径 |
+| [`check.svg`][check]、[`flag.svg`][flag]、[`clock.svg`][clock]、[`pause.svg`][pause] | `check`、`flag`、`clock`、`pause` 在 12 px 网格重绘，`check-notice` 使用 16 px 网格 |
+| [`arrow-up.svg`][arrow-up]、[`arrow-down.svg`][arrow-down]、[`plus.svg`][plus] | `arrow-up`、`arrow-down`、`plus` 分别在 16 px、14 px、16 px 网格重绘 |
+
+`drawer`、`drawer-open`、`idle`、`alert`、`alert-notice`、`arrow-right` 及 [`PixelNodeStatus.tsx`](../../src/renderer/PixelNodeStatus.tsx) 的三格灯是本地绘制的图形。其他社区链接供视觉和交互参考。
+
 #### PX-T02 真实事件与一次性动效去重
 
 - **用途**　把动效限定在真实导航状态、项目或节点状态切换以及现有原生回执。
