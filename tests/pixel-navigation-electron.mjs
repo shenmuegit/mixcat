@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { projectDirectory } from '../src/core/paths.ts';
 import { createCollection, openFeedFixture, reloadFeed } from './feed-electron-fixture.mjs';
+import { openCanvasFixture } from './canvas-electron-fixture.mjs';
 
 const rail = label => `.icon-rail button[aria-label="${label}"]`;
 const drawer = 'button[aria-controls=workspace-sidebar-content]';
@@ -12,6 +13,124 @@ const readings = `${chart} .feed-execution-readings time`;
 const projectCards = '.project-home .project-card';
 const projectMore = '.project-home .project-card-more';
 const projects = ['像素导航项目', '像素导航测试项目抽屉中截断时仍展示完整的项目名称'];
+
+test('the four left-drawer lists share current-item appearance', async t => {
+  const f = await openCanvasFixture(t);
+  t.after(() => console.log(JSON.stringify({ test: t.name, fixture: f.fixture })));
+  await f.engine.command({ type: 'create_project', name: '抽屉项目', root: projectDirectory(f.fixture, 'drawer-project') });
+  await createCollection(f, '抽屉采集');
+  await createCollection(f, '另一个采集');
+  const { notes } = await f.engine.command({ type: 'get_notes' });
+  await f.engine.command({ type: 'update_note', input: { operation: 'create', title: '抽屉笔记', body: '笔记正文',
+    request_id: 'drawer-note', expected_revision: notes.revision } });
+  f.store.command({ operation: 'create', name: '抽屉画布', requestId: 'drawer-canvas' });
+  await reloadFeed(f);
+  await f.rpc('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1460, height: 960, deviceScaleFactor: 1, mobile: false });
+  const media = (motion, colors = 'none') => f.rpc('Emulation.setEmulatedMedia', {
+    features: [{ name: 'forced-colors', value: colors }, { name: 'prefers-reduced-motion', value: motion }],
+  });
+  await media('no-preference');
+
+  const rows = [
+    ['项目', 'project', '.sidebar-project-list button', '抽屉项目', '.project-view-nav'],
+    ['信息流', 'feed', '.sidebar-feed-item', '抽屉采集', '.feed-collection h2'],
+    ['笔记', 'notes', '.sidebar-note-list button', '抽屉笔记', '.note-topic'],
+    ['画布', 'canvas', '.canvas-item-open', '抽屉画布', '.excalidraw .App-toolbar'],
+  ];
+  const chooseTheme = async theme => {
+    await f.click(rail('设置'));
+    await f.click(`.theme-choice:has(input[value=${theme}])`);
+    await f.poll(() => f.evaluate(`document.documentElement.dataset.theme === '${theme}'`));
+  };
+  async function sample([module, name, selector, title, content], photo) {
+    await f.click(rail(module));
+    const expanded = () => f.evaluate(`document.querySelector('${drawer}')?.getAttribute('aria-expanded') === 'true'`);
+    if (!await expanded()) await f.click(drawer);
+    const row = JSON.stringify(selector);
+    const expectedTitle = JSON.stringify(title);
+    await f.poll(() => f.evaluate(`(() => {
+      const item = [...document.querySelectorAll(${row})].find(button => !button.disabled && button.textContent.includes(${expectedTitle}));
+      if (!item) return false;
+      item.focus({ preventScroll: true });
+      return document.activeElement === item;
+    })()`));
+    await f.pressKey('Enter', 'Enter', 13);
+    const selected = JSON.stringify(`${selector}[aria-current=page]:not(:disabled)`);
+    await f.poll(() => f.evaluate(`!!document.querySelector(${selected}) && !!document.querySelector(${JSON.stringify(content)})`));
+    await f.evaluate(`document.querySelector(${selected}).focus({ preventScroll: true })`);
+    await f.pressKey('Tab', 'Tab', 9, 8);
+    await f.pressKey('Tab', 'Tab', 9);
+    await f.poll(() => f.evaluate(`document.activeElement === document.querySelector(${selected}) && document.activeElement.matches(':focus-visible')`));
+    const appearance = await f.evaluate(`(async () => {
+      const item = document.querySelector(${selected});
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      await Promise.allSettled(item.getAnimations({ subtree: true }).map(animation => animation.finished));
+      const style = getComputedStyle(item), corner = getComputedStyle(item, '::before');
+      return { background: style.backgroundColor, color: style.color, image: style.backgroundImage, shadow: style.boxShadow,
+        visible: corner.visibility, clip: corner.clipPath, motion: corner.transitionDuration, rowMotion: style.transitionDuration,
+        start: corner.insetInlineStart,
+        focus: item.matches(':focus-visible') && style.outlineStyle === 'solid' ? style.outlineWidth : '' };
+    })()`);
+    if (photo) await f.screenshot(`drawer-selected-${name}.png`);
+    return appearance;
+  }
+  for (const theme of ['violet', 'dark', 'light']) {
+    await chooseTheme(theme);
+    const appearances = [];
+    for (const row of rows) appearances.push(await sample(row, theme === 'violet'));
+    const [project] = appearances;
+    for (const [index, appearance] of appearances.entries()) assert.deepEqual(appearance, project, `${theme} ${rows[index][0]}`);
+    assert.equal(project.visible, 'visible');
+    assert.equal(project.start, '3px');
+    assert.equal(project.focus, '2px');
+    assert.equal(project.image, 'none');
+    assert.equal(project.shadow, 'none');
+  }
+
+  await f.rpc('Emulation.setDeviceMetricsOverride', { width: 1100, height: 720, deviceScaleFactor: 1.25, mobile: false });
+  await f.poll(() => f.evaluate(`innerWidth === 1100 && devicePixelRatio === 1.25 && !!document.querySelector('.app-shell-compact')`));
+  await media('reduce');
+  const reduced = await sample(rows[0]);
+  assert.deepEqual([reduced.rowMotion, reduced.motion], ['0s', '0s']);
+  await media('no-preference', 'active');
+  const appearances = [];
+  for (const row of rows) appearances.push(await sample(row));
+  const [project] = appearances;
+  assert.equal(project.motion, '0s');
+  assert.equal(project.focus, '2px');
+  for (const [index, appearance] of appearances.entries()) assert.deepEqual(appearance, project, `forced colors ${rows[index][0]}`);
+  await f.pressKey('Tab', 'Tab', 9);
+  await f.poll(() => f.evaluate(`document.activeElement.matches('.canvas-item-menu:focus-visible')`));
+  const menu = await f.evaluate(`(() => {
+    const sample = document.createElement('button');
+    sample.style.cssText = 'background: ButtonFace; color: ButtonText;';
+    document.body.append(sample);
+    const system = getComputedStyle(sample), action = getComputedStyle(document.activeElement);
+    const colors = { actual: [action.backgroundColor, action.color, action.outlineColor],
+      expected: [system.backgroundColor, system.color, system.color] };
+    sample.remove();
+    return colors;
+  })()`);
+  assert.deepEqual(menu.actual, menu.expected, 'the overlaid action uses a legible system palette and focus ring');
+  await f.pressKey('Enter', 'Enter', 13);
+  await f.poll(() => f.evaluate(`!!document.querySelector('.canvas-actions [role=menuitem]')`));
+  await f.pressKey('Escape', 'Escape', 27);
+
+  await media('no-preference');
+  await sample(rows[1]);
+  const other = '.sidebar-feed-item[aria-label="另一个采集"]';
+  await f.evaluate(`(() => {
+    window.drawerSelectionMotion = null;
+    document.querySelector(${JSON.stringify(other)}).addEventListener('transitionrun', event => {
+      if (event.pseudoElement === '::before' && event.propertyName === 'clip-path') {
+        window.drawerSelectionMotion = getComputedStyle(event.target, '::before').transitionDuration;
+      }
+    });
+  })()`);
+  await f.click(other);
+  await f.poll(() => f.evaluate(`document.querySelector(${JSON.stringify(other)})?.ariaCurrent === 'page' && window.drawerSelectionMotion === '0.12s'`));
+});
 
 test('the compiled workspace shows pixel navigation at its existing controls', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-10T23:59:59Z') });
