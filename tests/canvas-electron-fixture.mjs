@@ -44,7 +44,7 @@ export async function openCanvasFixture(t, directory, { setTheme } = {}) {
   }
   t.after(close);
   browser = await openRendererFixture(root, fixture);
-  return { ...browser, fixture, store, close, dirty: () => dirty,
+  return { ...browser, fixture, engine, store, close, dirty: () => dirty,
     rejectCommittedSave() { rejectSave = true; },
     holdSave() { let entered, release; const arrived = new Promise(done => entered = done), wait = new Promise(done => release = done); hold = { entered, wait, release }; return { arrived, release }; },
   };
