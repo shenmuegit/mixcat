@@ -53,37 +53,7 @@ fn material_matches(item: Option<&Value>, material: &Value) -> bool {
         && issue_type(item) == issue_type(material)
 }
 
-pub(crate) fn check_path(path: &Path) -> Result<(), String> {
-    for ancestor in path.ancestors() {
-        if let Ok(meta) = fs::symlink_metadata(ancestor) {
-            #[cfg(windows)]
-            let linked = {
-                use std::os::windows::fs::MetadataExt;
-                meta.file_attributes() & 0x400 != 0
-            };
-            #[cfg(not(windows))]
-            let linked = meta.is_symlink();
-            if linked {
-                return Err(format!(
-                    "Directory links are not supported: {}",
-                    ancestor.display()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn check_root(root: &Path) -> Result<(), String> {
-    let text = root.to_string_lossy();
-    if !root.is_absolute()
-        || text.to_ascii_lowercase().starts_with("c:")
-        || text.starts_with("\\\\")
-    {
-        return Err("请选择非 C 盘的本地项目绝对路径。".into());
-    }
-    check_path(root)
-}
+use crate::paths::{check_path, check_root};
 
 pub fn load_projects(root: &Path) -> Result<Catalog, String> {
     check_root(root)?;
@@ -140,82 +110,9 @@ impl Project {
         if !file.exists() {
             return Err("项目状态缺失，请核对目录后重试。".into());
         }
-        for suffix in ["-wal", "-shm", "-journal"] {
-            check_path(&PathBuf::from(format!("{}{suffix}", file.display())))?;
-        }
+        crate::files::database_paths(&file, true)?;
         let (schema, body) = crate::storage::read_project(&file, root)?;
-        if !(1..=4).contains(&schema) {
-            return Err("项目数据版本不受当前应用支持。".into());
-        }
-        let mut state: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-        let summary = state
-            .get("project")
-            .and_then(Value::as_object)
-            .ok_or("项目摘要格式不正确，无法读取或保存。")?;
-        for field in ["id", "name", "root", "status", "mode", "updatedAt"] {
-            if !summary.get(field).is_some_and(Value::is_string) {
-                return Err("项目摘要格式不正确，无法读取或保存。".into());
-            }
-        }
-        if ![
-            "idle",
-            "running",
-            "pausing",
-            "paused",
-            "blocked",
-            "completed",
-        ]
-        .contains(&state["project"]["status"].as_str().unwrap())
-            || !["codex", "demo"].contains(&state["project"]["mode"].as_str().unwrap())
-            || state["project"].get("template").is_some_and(|value| {
-                ![
-                    "research-analysis",
-                    "content-creation",
-                    "bug-fix",
-                    "web-product",
-                    "comfyui",
-                ]
-                .contains(&value.as_str().unwrap_or(""))
-            })
-        {
-            return Err("项目摘要格式不正确，无法读取或保存。".into());
-        }
-        let stored_root = Path::new(state["project"]["root"].as_str().unwrap());
-        if stored_root.canonicalize().map_err(|e| e.to_string())?
-            != root.canonicalize().map_err(|e| e.to_string())?
-        {
-            return Err("该项目数据记录了不同的原始目录。MVP 暂不支持复制或搬迁会话数据，请使用原目录或全新的项目目录。".into());
-        }
-        if schema < 4 {
-            if state["reviewPolicy"].is_null() {
-                state["reviewPolicy"] = json!({"revision":0,"checkpoints":[]});
-            }
-            if state["humanReviews"].is_null() {
-                state["humanReviews"] = json!([]);
-            }
-        }
-        crate::history::migrate(&mut state)?;
-        for field in [
-            "nodes",
-            "tasks",
-            "handoffs",
-            "activities",
-            "conversation",
-            "messages",
-            "humanReviews",
-        ] {
-            if !state.get(field).is_some_and(Value::is_array) {
-                return Err(format!("Invalid project array: {field}"));
-            }
-        }
-        if !state["reviewPolicy"].is_object()
-            || !state["reviewPolicy"]["revision"]
-                .as_u64()
-                .is_some_and(|revision| revision <= 9_007_199_254_740_991)
-            || !state["reviewPolicy"]["checkpoints"].is_array()
-        {
-            return Err("项目核对数据缺失或格式不正确，无法读取或保存。".into());
-        }
+        let state = crate::state::decode(root, schema, &body)?;
         Ok(Self { state })
     }
 

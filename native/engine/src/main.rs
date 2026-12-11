@@ -1,7 +1,10 @@
 mod commands;
 mod connection;
+mod files;
 mod history;
+mod paths;
 mod project;
+mod state;
 mod storage;
 
 use std::{env, path::PathBuf};
