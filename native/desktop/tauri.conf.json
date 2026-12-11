@@ -1,0 +1,22 @@
+{
+  "productName": "Mixcat",
+  "version": "0.1.0",
+  "identifier": "app.mixcat.rust-candidate",
+  "build": {
+    "frontendDist": "../../.runtime/migration-task1/frontend-dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: https://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}
