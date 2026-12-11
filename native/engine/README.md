@@ -1,0 +1,19 @@
+# Rust 项目快照入口
+
+以 `mixcat-engine --workbench <已有工作台目录>` 启动。工作台和登记项目沿用现有本地绝对目录及非 C 盘限制。程序从 `.runtime/client/projects.json` 读取项目登记，校验项目数据库和旁文件均为无链接的普通文件。重复读取主文件与 WAL 确认数据稳定后，将它们复制到所属项目的 `.mixcat/read-snapshots/` 临时目录，再用 SQLite 读取副本。SQLite 自行创建的 WAL/SHM 也位于副本目录，读取结束后清理。源文件变化导致两次内容不一致时重试，持续变化的项目列为待重试的不可用项目。schema 1–4 的历史缺省字段在内存中转换。
+
+当前公开命令为 `snapshot`，命令回执通过 `inspectId` 查询。请求和结果沿用 `src/shared/types.ts` 中的 `CommandEnvelope`、`AppReply`、`CommandReceipt`。一次成功的快照请求会递增 revision，相同命令编号重试返回已受理的原结果。回执沿用原分派器的 120 秒、32 条已完成记录窗口。
+
+启动方通过专属 stdout 管道接收一条 `ready` JSON，其中包含临时 loopback 地址和随机 256 位 token。启动方持有 token，在每次连接的请求中传入。服务验证 token 后才处理命令或返回项目内容。该步骤建立启动方到引擎的私有凭据交接，桌面重开时如何发现已有引擎由后续连接任务接入。
+
+一条连接可连续发送多条换行分隔的 JSON 请求。断开连接后引擎和它的命令回执继续存在。当前入口最多保留 16 条活跃连接，读等待为 120 秒，写等待为 10 秒。请求的 `id` 用于关联响应，`envelope.id` 用于识别已受理的命令。
+
+```json
+{"token":"<ready 中的 token>","id":"request-1","envelope":{"id":"read-project","command":{"type":"snapshot","projectId":"<已有项目编号>"}}}
+```
+
+```json
+{"token":"<ready 中的 token>","id":"request-2","inspectId":"read-project"}
+```
+
+`tests/project_snapshot.rs` 启动真实引擎进程，并用原 TypeScript `ProjectStore` 和 `WorkflowEngine` 生成期望结果。测试核对完整 AppReply、schema 1–3 的历史转换、不可用项目、历史消息、核对记录、断开重连和拒绝错误 token。fixture 和 Cargo 产物放入项目内的 `.runtime/`。

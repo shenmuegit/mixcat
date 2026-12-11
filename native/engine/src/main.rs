@@ -1,0 +1,29 @@
+mod commands;
+mod connection;
+mod history;
+mod project;
+mod storage;
+
+use std::{env, path::PathBuf};
+
+fn run() -> Result<(), String> {
+    let mut args = env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--workbench")) {
+        return Err("Usage: mixcat-engine --workbench <existing-workbench-root>".into());
+    }
+    let root = args
+        .next()
+        .map(PathBuf::from)
+        .ok_or("Workbench root is required")?;
+    if args.next().is_some() {
+        return Err("Unexpected engine argument".into());
+    }
+    connection::serve(commands::Dispatcher::open(&root)?)
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
