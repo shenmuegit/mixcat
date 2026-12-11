@@ -5,7 +5,7 @@ use std::{
     net::TcpStream,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 struct Engine {
@@ -68,14 +68,12 @@ fn fixture(variant: &str) -> PathBuf {
         .unwrap()
         .parent()
         .unwrap();
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let folder = root
-        .join(".runtime/engine-tests")
-        .join(format!("snapshot-{}-{suffix}", std::process::id()));
-    fs::create_dir_all(&folder).unwrap();
+    let parent = root.join(".runtime/engine-tests");
+    fs::create_dir_all(&parent).unwrap();
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).unwrap();
+    let folder = parent.join(format!("snapshot-{:032x}", u128::from_ne_bytes(bytes)));
+    fs::create_dir(&folder).unwrap();
     let outcome = Command::new("node")
         .args(["--import", "tsx", "native/engine/tests/generate-project.ts"])
         .arg(&folder)
