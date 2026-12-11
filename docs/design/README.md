@@ -1,6 +1,6 @@
 # Mixcat 设计文档
 
-2026-12-11 · [Mixcat Rust 迁移规格](2026-12-11-mixcat-rust-migration-spec.md) 记录桌面客户端和独立引擎的职责、后台运行行为，以及双平台统一使用 Chromium 的选型方向。
+2026-12-11 · [Mixcat Rust 迁移规格](2026-12-11-mixcat-rust-migration-spec.md) 记录桌面客户端和独立引擎的职责、后台运行行为，以及双平台统一使用 Chromium 的选型方向。[实施计划](../plans/2026-12-11-mixcat-rust-migration-implementation.md)
 
 2026-12-04 · [Mixcat 像素图标与动效规格](2026-12-04-mixcat-pixel-icons-motion.md) 逐项定义全局导航、工作流状态、节点会话和信息流的图标与动效，包含社区素材来源及正式窗口验收。
 
