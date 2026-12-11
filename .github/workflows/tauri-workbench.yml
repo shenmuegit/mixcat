@@ -149,6 +149,8 @@ jobs:
         run: |
           cargo build --release --locked --manifest-path native/Cargo.toml -p mixcat-engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop engine_connection
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/verify-engine-workbench.mjs
           $code = $LASTEXITCODE
           $summary = Get-ChildItem -LiteralPath .runtime/migration-task1/engine-workbench -Filter summary.json -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
