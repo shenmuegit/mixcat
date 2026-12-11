@@ -1,0 +1,281 @@
+name: Tauri workbench candidate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/tauri-workbench.yml
+      - native/**
+      - scripts/verify-rust-desktop.mjs
+      - scripts/verify-engine-workbench.mjs
+      - tests/engine-workbench-bridge.test.ts
+      - scripts/tauri-cef-runtime.ts
+      - tests/rust-workbench-bridge.test.ts
+      - tests/cef-runtime-staging.test.ts
+      - tests/fixtures/tauri-*
+      - src/renderer/**
+      - src/shared/**
+      - index.html
+      - vite.config.ts
+      - tsconfig.json
+      - package.json
+      - package-lock.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-workbench-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Install locked frontend dependencies
+        run: npm ci
+
+      - name: Set up stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = rustc --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($version -notmatch '^rustc (\d+\.\d+\.\d+)') { throw "Unexpected Rust version: $version" }
+          if ([version]$Matches[1] -lt [version]'1.95.0') { throw "Rust 1.95 or newer is required: $version" }
+          $version
+
+      - name: Install CMake and Ninja
+        run: |
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          $tools = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/build-tools'
+          $cache = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/cache/pip'
+          & $python -m pip install --disable-pip-version-check --only-binary=:all: --cache-dir $cache --target $tools cmake==4.5.1 ninja==1.13.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = $tools
+          $cmakeBin = & $python -c 'import cmake; print(cmake.CMAKE_BIN_DIR)'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ninjaBin = Join-Path $tools 'bin'
+          $cmakeBin | Out-File -LiteralPath $env:GITHUB_PATH -Encoding utf8 -Append
+          $ninjaBin | Out-File -LiteralPath $env:GITHUB_PATH -Encoding utf8 -Append
+          "PYTHONPATH=$tools" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $cmakeBin $(if ($IsWindows) { 'cmake.exe' } else { 'cmake' })) --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & (Join-Path $ninjaBin $(if ($IsWindows) { 'ninja.exe' } else { 'ninja' })) --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build Release candidate
+        id: build
+        run: node scripts/verify-rust-desktop.mjs build
+
+      - name: Record Windows native dependencies
+        if: runner.os == 'Windows' && steps.build.outcome == 'success'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/target/release'
+          $evidence = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = if (Test-Path -LiteralPath $vswhere) { & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC/Tools/MSVC/**/bin/Hostx64/x64/dumpbin.exe' | Select-Object -First 1 }
+          $global:LASTEXITCODE = 0
+          if (-not $dumpbin) { Write-Output 'dumpbin is unavailable; recording the runtime file inventory.' }
+          $modules = @('mixcat-desktop.exe','libcef.dll','chrome_elf.dll')
+          $inventory = foreach ($name in $modules) {
+            $binary = Join-Path $release $name
+            if (-not (Test-Path -LiteralPath $binary)) {
+              [ordered]@{ name = $name; exists = $false }
+              continue
+            }
+            $output = ''
+            $dumpbinError = $null
+            if ($dumpbin) {
+              $output = (& $dumpbin /DEPENDENTS $binary) -join "`n"
+              if ($LASTEXITCODE) { $dumpbinError = "dumpbin exited with $LASTEXITCODE"; $global:LASTEXITCODE = 0 }
+            }
+            $imports = foreach ($dll in @([regex]::Matches($output, '(?im)^\s+([a-z0-9_.-]+\.(?:dll|drv|cpl))\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)) {
+              $locations = @((Join-Path $release $dll), (Join-Path $env:SystemRoot "System32/$dll"))
+              $locations += @($env:PATH -split ';' | Where-Object { $_ } | ForEach-Object { Join-Path $_ $dll })
+              $resolved = @($locations | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -Unique)
+              [ordered]@{ name = $dll; paths = $resolved; apiSetContract = $dll -match '^(api|ext)-ms-' }
+            }
+            [ordered]@{ name = $name; exists = $true; version = (Get-Item -LiteralPath $binary).VersionInfo.FileVersion; imports = @($imports); dumpbinError = $dumpbinError }
+          }
+          [ordered]@{
+            os = (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,OSArchitecture)
+            importInspectorAvailable = [bool]$dumpbin
+            modules = @($inventory)
+            files = @(Get-ChildItem -LiteralPath $release -File | Where-Object { $_.Extension -in @('.exe','.dll') } | Select-Object Name,Length)
+          } | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 -LiteralPath (Join-Path $evidence 'windows-native-dependencies.json')
+          if (@($inventory | Where-Object { -not $_.exists }).Count) { Write-Output 'CEF runtime files are missing; see windows-native-dependencies.json.' }
+          $inventory | ForEach-Object { $_.imports | Where-Object { -not $_.apiSetContract -and -not $_.paths.Count } } | Format-Table
+
+      - name: Verify one real workbench
+        id: frontend
+        run: node scripts/verify-rust-desktop.mjs frontend
+
+      - name: Open a stored project through the independent engine
+        env:
+          CARGO_HOME: ${{ github.workspace }}/.runtime/migration-task1/cache/cargo
+          CARGO_TARGET_DIR: ${{ github.workspace }}/.runtime/migration-task1/target
+        run: |
+          cargo build --release --locked --manifest-path native/Cargo.toml -p mixcat-engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/verify-engine-workbench.mjs
+          $code = $LASTEXITCODE
+          $summary = Get-ChildItem -LiteralPath .runtime/migration-task1/engine-workbench -Filter summary.json -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($summary) { Copy-Item -LiteralPath $summary.FullName -Destination .runtime/migration-task1/evidence/engine-workbench.json }
+          exit $code
+
+      - name: Summarize macOS application crash
+        if: failure() && runner.os == 'macOS' && steps.frontend.outcome == 'failure'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = @'
+          import json, os, time
+          from datetime import datetime
+          from pathlib import Path
+          workspace = Path(os.environ["GITHUB_WORKSPACE"])
+          evidence = workspace / ".runtime/migration-task1/evidence"
+          evidence.mkdir(parents=True, exist_ok=True)
+          receipt = evidence / "frontend.json"
+          run = json.loads(receipt.read_text(encoding="utf-8")) if receipt.exists() else {}
+          started = datetime.fromisoformat(run["startedAt"].replace("Z", "+00:00")).timestamp() - 2 if run.get("startedAt") else time.time() - 3600
+          roots = [Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")]
+          deadline = time.monotonic() + 12
+          reports = []
+          while True:
+              reports = [p for root in roots if root.exists() for p in root.iterdir()
+                         if p.is_file() and p.name.startswith(("mixcat-desktop", "Mixcat"))
+                         and p.suffix in (".ips", ".crash") and p.stat().st_mtime >= started]
+              if reports or time.monotonic() >= deadline:
+                  break
+              time.sleep(0.5)
+          summary = []
+          for report in sorted(reports, key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+              text = report.read_text(encoding="utf-8", errors="replace")
+              entry = {}
+              try:
+                  _, end = json.JSONDecoder().raw_decode(text)
+                  detail = json.loads(text[end:]) if text[end:].strip() else json.loads(text)
+                  thread = detail.get("faultingThread")
+                  exception = detail.get("exception") or {}
+                  termination = detail.get("termination") or {}
+                  bundle = detail.get("bundleInfo") or {}
+                  entry.update({"process": detail.get("procName"), "version": bundle.get("CFBundleShortVersionString"),
+                                "exceptionType": exception.get("type"), "signal": exception.get("signal"),
+                                "terminationReason": {key: termination.get(key) for key in ("namespace", "indicator")}})
+                  if isinstance(thread, int) and thread < len(detail.get("threads", [])):
+                      images = detail.get("usedImages", [])
+                      frames = []
+                      for frame in detail["threads"][thread].get("frames", [])[:24]:
+                          symbol = frame.get("symbol")
+                          image = frame.get("imageIndex")
+                          module = images[image].get("name") if isinstance(image, int) and image < len(images) else None
+                          if symbol and "0x" not in symbol:
+                              frames.append({"module": module, "function": symbol})
+                      entry["symbolicFrames"] = frames
+              except (ValueError, TypeError):
+                  entry["summaryError"] = "Unrecognized diagnostic report format"
+              summary.append(entry)
+          result = {"verificationStartedAt": run.get("startedAt"), "reports": summary}
+          (evidence / "macos-crash-summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+          print(json.dumps(result, indent=2))
+          '@
+          $script | python3 -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Record candidate outcome
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          FRONTEND_OUTCOME: ${{ steps.frontend.outcome }}
+        run: |
+          $evidence = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          [ordered]@{
+            platform = '${{ matrix.platform }}'
+            runner = $env:RUNNER_OS
+            architecture = $env:RUNNER_ARCH
+            commit = '${{ github.sha }}'
+            build = $env:BUILD_OUTCOME
+            frontend = $env:FRONTEND_OUTCOME
+          } | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $evidence 'ci.json')
+
+      - name: Preserve platform evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tauri-workbench-${{ matrix.platform }}
+          path: |
+            .runtime/migration-task1/evidence/
+            .runtime/migration-task1/logs/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  chromium:
+    name: Compare actual Chromium versions
+    needs: frontend
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download both platform receipts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: tauri-workbench-*
+          path: .runtime/migration-task1/comparison
+
+      - name: Require matching full Chromium versions
+        env:
+          FRONTEND_JOBS_RESULT: ${{ needs.frontend.result }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const root = '.runtime/migration-task1/comparison';
+          const receipts = [];
+          for (const platform of ['windows', 'macos']) {
+            const artifact = join(root, `tauri-workbench-${platform}`);
+            const ci = JSON.parse(await readFile(join(artifact, 'evidence/ci.json'), 'utf8'));
+            const receipt = JSON.parse(await readFile(join(artifact, 'evidence/frontend.json'), 'utf8'));
+            assert.equal(ci.platform, platform);
+            assert.equal(ci.build, 'success', `${platform} Release build failed`);
+            assert.equal(ci.frontend, 'success', `${platform} frontend verification failed`);
+            assert.match(receipt.chromiumVersion, /^\d+\.\d+\.\d+\.\d+$/, `${platform} receipt must contain a full Chromium version`);
+            receipts.push(receipt.chromiumVersion);
+            console.log(`${platform} loaded Chromium ${receipt.chromiumVersion}`);
+          }
+          assert.equal(process.env.FRONTEND_JOBS_RESULT, 'success');
+          assert.equal(receipts[0], receipts[1], 'Windows and macOS loaded different Chromium versions');
+          NODE

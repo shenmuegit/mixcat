@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createWorkbenchFixtureApi } from '../native/desktop/frontend/workbench-fixture.js';
+
+test('candidate workbench opens one project with an idle conversation and a separate feed reply', async () => {
+  const api = createWorkbenchFixtureApi();
+  const first = await api.command({ id: 'open', command: { type: 'snapshot' } });
+  assert.equal(first.snapshot.projects.length, 1);
+  const projectId = first.snapshot.projects[0].id;
+  const opened = await api.command({ id: 'select', command: { type: 'snapshot', projectId } });
+  assert.equal(opened.snapshot.selected?.project.id, projectId);
+  assert.equal(opened.snapshot.selected?.nodes.length, 1);
+  assert.equal(opened.snapshot.selected?.nodes[0].status, 'idle');
+  assert.equal(opened.snapshot.selected?.nodes[0].threadId, null);
+
+  const feed = await api.command({ id: 'feed', command: { type: 'feed_snapshot' } });
+  assert.equal(feed.snapshot.projects[0].id, projectId);
+  assert.deepEqual(feed.feed?.snapshot, {
+    generation: 1, revision: 0, unreadCount: 0, collections: [], runsNeedingAttention: [], storageError: null,
+  });
+});
+
+test('candidate workbench returns detached state and rejects unsupported operations', async () => {
+  const api = createWorkbenchFixtureApi();
+  const first = await api.command({ id: 'first', command: { type: 'snapshot' } });
+  first.snapshot.projects[0].name = 'changed by renderer';
+  const second = await api.command({ id: 'second', command: { type: 'snapshot' } });
+  assert.equal(second.snapshot.projects[0].name, 'Rust 工作台验证');
+  await assert.rejects(
+    api.command({ id: 'unsupported', command: { type: 'login' } }),
+    /验证工作台尚未接入该操作/,
+  );
+});
+
+test('candidate workbench exposes an empty panel scope and command outcomes', async () => {
+  const api = createWorkbenchFixtureApi();
+  const first = await api.command({ id: 'request-1', command: { type: 'snapshot' } });
+  assert.deepEqual(await api.inspect('request-1'), {
+    id: 'request-1', status: 'succeeded', result: first,
+  });
+  assert.deepEqual(await api.inspect('unknown'), { id: 'unknown', status: 'unknown' });
+  assert.deepEqual(await api.panel({ type: 'bind', projectId: 'rust-workbench', nodeId: 'conversation' }), {
+    projectId: 'rust-workbench', nodeId: 'conversation', revision: 0, generation: 1, panels: [], activePanelId: null,
+  });
+});
