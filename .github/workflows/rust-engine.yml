@@ -1,0 +1,42 @@
+name: Rust engine
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - native/engine/**
+      - native/Cargo.toml
+      - native/Cargo.lock
+      - src/core/**
+      - src/shared/**
+      - .github/workflows/rust-engine.yml
+permissions:
+  contents: read
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.runtime/cargo
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.runtime/engine-target
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      TSX_DISABLE_CACHE: '1'
+      NODE_DISABLE_COMPILE_CACHE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Set project test paths
+        shell: pwsh
+        run: |
+          $tmp = [IO.Directory]::CreateDirectory((Join-Path $env:GITHUB_WORKSPACE '.runtime/tmp')).FullName
+          foreach ($name in 'TMPDIR','TMP','TEMP') { "$name=$tmp" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append }
+          "npm_config_cache=$env:GITHUB_WORKSPACE/.runtime/npm-cache" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+      - run: npm ci
+      - run: cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine

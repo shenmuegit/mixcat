@@ -19,15 +19,20 @@ async function waitFor<T>(read: () => T | null | false, description: string): Pr
 }
 
 /** Called explicitly by the candidate host after its page has loaded. */
-export async function verifyWorkbench(): Promise<WorkbenchVerification> {
+export async function verifyWorkbench(expected = {
+  projectName: 'Rust 工作台验证', nodeId: 'conversation', nodeName: '验证会话',
+}): Promise<WorkbenchVerification> {
   const card = await waitFor(
     () => [...document.querySelectorAll<HTMLButtonElement>('.project-card')]
-      .find(element => element.textContent?.includes('Rust 工作台验证')) ?? null,
+      .find(element => element.textContent?.includes(expected.projectName)) ?? null,
     '项目卡片',
   );
   card.click();
   await waitFor(
-    () => document.querySelector<HTMLElement>('.session-workbench .react-flow__node[data-id="conversation"]'),
+    () => {
+      const node = document.querySelector<HTMLElement>(`.session-workbench .react-flow__node[data-id="${CSS.escape(expected.nodeId)}"]`);
+      return node?.textContent?.includes(expected.nodeName) ? node : null;
+    },
     '工作流会话节点',
   );
   const element = await waitFor(

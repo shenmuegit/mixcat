@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod verification;
+mod engine_connection;
 
 use std::{
     env, fs,
@@ -100,6 +101,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
     let verification = Verification::new(report);
+    let engine = engine_connection::EngineConnection::from_environment()?;
     let mut context = tauri::generate_context!();
     context.config_mut().app.app_directories_override =
         Some(AppDirectoriesOverride::Root(app_data));
@@ -111,9 +113,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .log_file(profile.join("cef.log")),
         )
         .manage(verification)
+        .manage(engine)
         .invoke_handler(tauri::generate_handler![
             verification::verification_enabled,
-            verification::complete_verification
+            verification::complete_verification,
+            engine_connection::engine_connected,
+            engine_connection::engine_command,
+            engine_connection::engine_inspect,
         ])
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
