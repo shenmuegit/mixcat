@@ -1,5 +1,20 @@
 # Rust 项目快照入口
 
+## 项目写入库
+
+`mixcat_engine::store::ProjectStore` 为后续工作流执行器提供项目状态提交。`open(root)` 先取得与旧 TypeScript 实现共用的 `writer.sqlite` 排他事务，再读取已有项目状态。项目及祖先目录的删除围栏在打开、取得所有权和提交时检查。
+
+调用 `current()` 读取可信状态，调用 `candidate()` 得到独立候选副本。`commit(candidate)` 先校验候选，然后在 SQLite 事务中用上次读到的原始 body 做条件更新。COMMIT 成功后才替换可信状态，数据库失败或 body 过期时保留原状态。`StoreError::Busy` 表示其他所有者仍持有项目，`StoreError::Stale` 表示磁盘版本已经变化。丢弃 store 会释放所有权。schema 1–3 的既有数据在持有所有权后迁入兼容的 schema 4。
+
+macOS 的数据库路径检查通过文件元数据核对普通文件及链接数，避免额外打开并关闭已有 SQLite 连接正在使用的数据库和 SHM 文件，从而保留进程持有的 POSIX 锁。Windows 继续使用文件句柄核对链接数。[SQLite 的 POSIX 锁说明](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)
+
+```rust,ignore
+let mut store = mixcat_engine::store::ProjectStore::open(project_root)?;
+let mut candidate = store.candidate();
+candidate["project"]["name"] = serde_json::json!("更新后的项目");
+store.commit(candidate)?;
+```
+
 以 `mixcat-engine --workbench <已有工作台目录>` 启动。工作台和登记项目沿用现有本地绝对目录及非 C 盘限制。程序从 `.runtime/client/projects.json` 读取项目登记，校验项目数据库和旁文件均为无链接的普通文件。重复读取主文件与 WAL 确认数据稳定后，将它们复制到所属项目的 `.mixcat/read-snapshots/` 临时目录，再用 SQLite 读取副本。SQLite 自行创建的 WAL/SHM 也位于副本目录，读取结束后清理。源文件变化导致两次内容不一致时重试，持续变化的项目列为待重试的不可用项目。schema 1–4 的历史缺省字段在内存中转换。
 
 当前公开命令为 `snapshot`，命令回执通过 `inspectId` 查询。请求和结果沿用 `src/shared/types.ts` 中的 `CommandEnvelope`、`AppReply`、`CommandReceipt`。一次成功的快照请求会递增 revision，相同命令编号重试返回已受理的原结果。回执沿用原分派器的 120 秒、32 条已完成记录窗口。

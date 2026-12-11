@@ -1,48 +1,15 @@
-use crate::project::check_path;
+use crate::paths::check_path;
 use rusqlite::{Connection, OpenFlags};
 use std::{
-    fs::{self, File},
+    fs,
     io::Read,
     path::{Path, PathBuf},
 };
 
-const INVALID_FILE: &str = "项目数据库及旁文件必须是项目内无链接的普通文件。";
-
-fn one_link(file: &File) -> Result<bool, String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        Ok(file.metadata().map_err(|e| e.to_string())?.nlink() == 1)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{
-            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
-        };
-        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
-        // The File owns this handle and it remains open for the entire metadata query.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        Ok(unsafe { info.assume_init() }.nNumberOfLinks == 1)
-    }
-}
-
 fn read_file(path: &Path, required: bool) -> Result<Option<Vec<u8>>, String> {
-    check_path(path)?;
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !required => return Ok(None),
-        Err(error) => return Err(error.to_string()),
+    let Some(mut file) = crate::files::checked_file(path, required)? else {
+        return Ok(None);
     };
-    if !meta.is_file() {
-        return Err(INVALID_FILE.into());
-    }
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() || !one_link(&file)? {
-        return Err(INVALID_FILE.into());
-    }
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     Ok(Some(bytes))
