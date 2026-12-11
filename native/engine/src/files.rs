@@ -51,9 +51,31 @@ pub(crate) fn checked_file(path: &Path, required: bool) -> Result<Option<File>, 
 }
 
 pub(crate) fn database_paths(path: &Path, required: bool) -> Result<(), String> {
-    checked_file(path, required)?;
+    database_file_metadata(path, required)?;
     for suffix in ["-wal", "-shm", "-journal"] {
-        checked_file(&PathBuf::from(format!("{}{suffix}", path.display())), false)?;
+        database_file_metadata(&PathBuf::from(format!("{}{suffix}", path.display())), false)?;
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn database_file_metadata(path: &Path, required: bool) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    check_path(path)?;
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if !required && error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    // Closing any extra descriptor for SQLite's DB/SHM inode drops this process's
+    // POSIX locks, so an owning connection must be checked without opening it again.
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(INVALID_FILE.into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn database_file_metadata(path: &Path, required: bool) -> Result<(), String> {
+    checked_file(path, required).map(|_| ())
 }

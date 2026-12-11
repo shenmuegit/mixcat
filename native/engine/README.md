@@ -6,6 +6,8 @@
 
 调用 `current()` 读取可信状态，调用 `candidate()` 得到独立候选副本。`commit(candidate)` 先校验候选，然后在 SQLite 事务中用上次读到的原始 body 做条件更新。COMMIT 成功后才替换可信状态，数据库失败或 body 过期时保留原状态。`StoreError::Busy` 表示其他所有者仍持有项目，`StoreError::Stale` 表示磁盘版本已经变化。丢弃 store 会释放所有权。schema 1–3 的既有数据在持有所有权后迁入兼容的 schema 4。
 
+macOS 的数据库路径检查通过文件元数据核对普通文件及链接数，避免额外打开并关闭已有 SQLite 连接正在使用的数据库和 SHM 文件，从而保留进程持有的 POSIX 锁。Windows 继续使用文件句柄核对链接数。[SQLite 的 POSIX 锁说明](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)
+
 ```rust,ignore
 let mut store = mixcat_engine::store::ProjectStore::open(project_root)?;
 let mut candidate = store.candidate();

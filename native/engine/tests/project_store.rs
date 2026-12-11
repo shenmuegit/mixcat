@@ -207,6 +207,31 @@ fn stale_body_fails_without_overwriting_the_newer_persisted_state() {
 }
 
 #[test]
+fn a_failed_commit_keeps_the_existing_sqlite_writer_lock_and_later_publication_visible() {
+    let root = fixture();
+    let mut store = ProjectStore::open(&root).unwrap();
+    let blocker = rusqlite::Connection::open(root.join(".mixcat/state/workflow.sqlite")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let before = store.current().clone();
+    let mut candidate = store.candidate();
+    candidate["project"]["name"] = json!("锁释放后的提交");
+    assert!(
+        matches!(store.commit(candidate.clone()),Err(StoreError::Database(error)) if error.sqlite_error_code()==Some(rusqlite::ErrorCode::DatabaseBusy))
+    );
+    assert_eq!(store.current(), &before);
+    let blocked = legacy(&root, "save", Some("仍应被阻止的写入"));
+    assert!(
+        !blocked.status.success(),
+        "commit validation must leave the held SQLite write lock in force"
+    );
+    blocker.execute_batch("ROLLBACK").unwrap();
+    store.commit(candidate).unwrap();
+    let visible = old_read(&root);
+    assert_eq!(visible["project"], store.current()["project"]);
+    assert_eq!(visible["project"]["name"], "锁释放后的提交");
+}
+
+#[test]
 fn older_project_versions_upgrade_with_the_existing_state_and_history_intact() {
     for schema in [1, 2, 3] {
         let root = fixture_variant(&format!("legacy-{schema}"));
