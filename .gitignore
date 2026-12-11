@@ -1,4 +1,6 @@
 node_modules/
+/native/target/
+/native/desktop/gen/schemas/
 dist/
 .runtime/
 .mixcat/

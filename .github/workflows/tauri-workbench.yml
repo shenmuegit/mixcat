@@ -1,0 +1,165 @@
+name: Tauri workbench candidate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/tauri-workbench.yml
+      - native/**
+      - scripts/verify-rust-desktop.mjs
+      - tests/rust-workbench-bridge.test.ts
+      - tests/fixtures/tauri-*
+      - src/renderer/**
+      - src/shared/**
+      - index.html
+      - vite.config.ts
+      - tsconfig.json
+      - package.json
+      - package-lock.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tauri-workbench-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Install locked frontend dependencies
+        run: npm ci
+
+      - name: Set up stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set stable
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = rustc --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($version -notmatch '^rustc (\d+\.\d+\.\d+)') { throw "Unexpected Rust version: $version" }
+          if ([version]$Matches[1] -lt [version]'1.95.0') { throw "Rust 1.95 or newer is required: $version" }
+          $version
+
+      - name: Install CMake and Ninja
+        run: |
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          $tools = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/build-tools'
+          $cache = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/cache/pip'
+          & $python -m pip install --disable-pip-version-check --only-binary=:all: --cache-dir $cache --target $tools cmake==4.5.1 ninja==1.13.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = $tools
+          $cmakeBin = & $python -c 'import cmake; print(cmake.CMAKE_BIN_DIR)'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $ninjaBin = Join-Path $tools 'bin'
+          $cmakeBin | Out-File -LiteralPath $env:GITHUB_PATH -Encoding utf8 -Append
+          $ninjaBin | Out-File -LiteralPath $env:GITHUB_PATH -Encoding utf8 -Append
+          "PYTHONPATH=$tools" | Out-File -LiteralPath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $cmakeBin $(if ($IsWindows) { 'cmake.exe' } else { 'cmake' })) --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & (Join-Path $ninjaBin $(if ($IsWindows) { 'ninja.exe' } else { 'ninja' })) --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build Release candidate
+        id: build
+        run: node scripts/verify-rust-desktop.mjs build
+
+      - name: Verify one real workbench
+        id: frontend
+        run: node scripts/verify-rust-desktop.mjs frontend
+
+      - name: Record candidate outcome
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          FRONTEND_OUTCOME: ${{ steps.frontend.outcome }}
+        run: |
+          $evidence = Join-Path $env:GITHUB_WORKSPACE '.runtime/migration-task1/evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          [ordered]@{
+            platform = '${{ matrix.platform }}'
+            runner = $env:RUNNER_OS
+            architecture = $env:RUNNER_ARCH
+            commit = '${{ github.sha }}'
+            build = $env:BUILD_OUTCOME
+            frontend = $env:FRONTEND_OUTCOME
+          } | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $evidence 'ci.json')
+
+      - name: Preserve platform evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tauri-workbench-${{ matrix.platform }}
+          path: |
+            .runtime/migration-task1/evidence/
+            .runtime/migration-task1/logs/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  chromium:
+    name: Compare actual Chromium versions
+    needs: frontend
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download both platform receipts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: tauri-workbench-*
+          path: .runtime/migration-task1/comparison
+
+      - name: Require matching full Chromium versions
+        env:
+          FRONTEND_JOBS_RESULT: ${{ needs.frontend.result }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const root = '.runtime/migration-task1/comparison';
+          const receipts = [];
+          for (const platform of ['windows', 'macos']) {
+            const artifact = join(root, `tauri-workbench-${platform}`);
+            const ci = JSON.parse(await readFile(join(artifact, 'evidence/ci.json'), 'utf8'));
+            const receipt = JSON.parse(await readFile(join(artifact, 'evidence/frontend.json'), 'utf8'));
+            assert.equal(ci.platform, platform);
+            assert.equal(ci.build, 'success', `${platform} Release build failed`);
+            assert.equal(ci.frontend, 'success', `${platform} frontend verification failed`);
+            assert.match(receipt.chromiumVersion, /^\d+\.\d+\.\d+\.\d+$/, `${platform} receipt must contain a full Chromium version`);
+            receipts.push(receipt.chromiumVersion);
+            console.log(`${platform} loaded Chromium ${receipt.chromiumVersion}`);
+          }
+          assert.equal(process.env.FRONTEND_JOBS_RESULT, 'success');
+          assert.equal(receipts[0], receipts[1], 'Windows and macOS loaded different Chromium versions');
+          NODE
