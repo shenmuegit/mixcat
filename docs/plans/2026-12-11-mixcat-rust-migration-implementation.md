@@ -31,17 +31,25 @@
 | 客户端重连时错过了后台更新 | 任务 6 核对界面显示的任务编号和最新进度 |
 | 用户开启或关闭登录自启动 | 任务 7 核对系统登记，任务 8 在下一次系统登录后验证安装版的实际行为 |
 
+## 实施进度
+
+截至 2026-12-11，`main` 已完成任务 1 和 2。双平台工作台验证通过后，后续宿主采用 Tauri 3 + CEF。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
+
+任务 2 的迁移清单已按公开入口逐项列出当前实现、测试及 Rust 去向。[77 项业务命令](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617933377) · [18 项桌面接口与 21 个 IPC 名称](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617934434)
+
+任务 3 已合入 Codex 子进程通信和项目事务写入。下一步从引擎的命令入口发起任务，验证客户端断开期间同一次执行继续推进，并在重连后读回结果。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495)
+
 ## 1　验证候选桌面宿主
 
-- [ ] 在 `native/desktop/` 建立候选宿主及其 `tauri.conf.json`。用已有 Vite 配置构建 `src/renderer/main.tsx`，从同一份源码和依赖锁文件构建两个平台的 Release 宿主。用受控的初始快照和 `DesktopApi` 适配器打开现有工作台。先记录缺少桌面桥接时失败的界面断言，再接通适配器。
-- [ ] 新增 `scripts/verify-rust-desktop.mjs` 的 `frontend` 场景。在 Windows 和 macOS 上分别执行 `node scripts/verify-rust-desktop.mjs frontend`，检查工作流画布出现、现有编辑器能输入和回读正文、正常关闭后能重新打开。比对两个实际加载的 CEF 运行库的完整 Chromium 版本。macOS 用构建出的 `.app` 启动，以包含 CEF helper 的真实形态验证。[Tauri 的 CEF 构建说明](https://v3.tauri.app/develop/cef/)
-- [ ] 记录两端构建标识、运行库版本、交互结果和宿主退出结果，再作出选型决定。已有 Windows Release 原型验证过前端组件的渲染和编辑，仍需补齐正式前端入口和 macOS 实跑。若候选宿主存在影响工作台使用的问题，记录具体操作和影响，保留现有正式启动入口，独立引擎任务可以继续。
+- [x] 在 `native/desktop/` 建立候选宿主及其 `tauri.conf.json`。用已有 Vite 配置构建 `src/renderer/main.tsx`，从同一份源码和依赖锁文件构建两个平台的 Release 宿主。用受控的初始快照和 `DesktopApi` 适配器打开现有工作台。先记录缺少桌面桥接时失败的界面断言，再接通适配器。
+- [x] 新增 `scripts/verify-rust-desktop.mjs` 的 `frontend` 场景。在 Windows 和 macOS 上分别执行 `node scripts/verify-rust-desktop.mjs frontend`，检查工作流画布出现、现有编辑器能输入和回读正文、正常关闭后能重新打开。比对两个实际加载的 CEF 运行库的完整 Chromium 版本。macOS 用构建出的 `.app` 启动，以包含 CEF helper 的真实形态验证。[Tauri 的 CEF 构建说明](https://v3.tauri.app/develop/cef/)
+- [x] 记录两端构建标识、运行库版本、交互结果和宿主退出结果，再作出选型决定。验证前的 Windows Release 原型已覆盖前端组件的渲染和编辑，本项补齐正式前端入口和 macOS 实跑。若候选宿主存在影响工作台使用的问题，记录具体操作和影响，保留现有正式启动入口，独立引擎任务可以继续。
 
 ## 2　让独立 Rust 引擎打开既有项目
 
-- [ ] 先在实施 Issue 中列出 `AppCommand`、`DesktopApi` 和桌面主进程注册的实际入口，标出每项现有实现、回归用例及 Rust 接手的位置。用当前实现生成包含一个项目、一条任务和一条历史记录的副本，取得原版 `snapshot` 结果。以 `src/core/store.ts`、`src/core/commands.ts`、`src/shared/types.ts` 为准写 `native/engine/tests/project_snapshot.rs`，先证实新引擎还不能返回该项目。
-- [ ] 在 `native/engine/src/main.rs` 建立可独立启动的引擎，在 `native/engine/src/project.rs` 和 `commands.rs` 接入现有项目登记、存储格式和命令处理。在 `native/engine/src/connection.rs` 提供当前本机用户可重连的入口，先打通 `command(CommandEnvelope) → AppReply` 和 `inspect(id) → CommandReceipt`。断开连接只释放该连接的资源。
-- [ ] 运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test project_snapshot`。对比项目、任务、历史的标识和正文，用真实引擎进程完成一次断开和重新读取。新旧实现分时访问测试副本，沿用已有写入所有权。宿主选型通过后，先把候选宿主的项目快照接到这个入口，在现有 React 页面打开该项目。
+- [x] 先在实施 Issue 中列出 `AppCommand`、`DesktopApi` 和桌面主进程注册的实际入口，标出每项现有实现、回归用例及 Rust 接手的位置。用当前实现生成包含一个项目、一条任务和一条历史记录的副本，取得原版 `snapshot` 结果。以 `src/core/store.ts`、`src/core/commands.ts`、`src/shared/types.ts` 为准写 `native/engine/tests/project_snapshot.rs`，先证实新引擎还不能返回该项目。
+- [x] 在 `native/engine/src/main.rs` 建立可独立启动的引擎，在 `native/engine/src/project.rs` 和 `commands.rs` 接入现有项目登记、存储格式和命令处理。在 `native/engine/src/connection.rs` 提供当前本机用户可重连的入口，先打通 `command(CommandEnvelope) → AppReply` 和 `inspect(id) → CommandReceipt`。断开连接只释放该连接的资源。
+- [x] 运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test project_snapshot`。对比项目、任务、历史的标识和正文，用真实引擎进程完成一次断开和重新读取。新旧实现分时访问测试副本，沿用已有写入所有权。宿主选型通过后，先把候选宿主的项目快照接到这个入口，在现有 React 页面打开该项目。
 
 ## 3　迁移工作流、Codex 会话与节点协作
 
