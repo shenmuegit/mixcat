@@ -7,7 +7,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use tauri::{
-    utils::config::AppDirectoriesOverride, webview::PageLoadEvent, Manager, RunEvent, WebviewUrl,
+    utils::config::AppDirectoriesOverride, webview::PageLoadEvent, RunEvent, WebviewUrl,
     WebviewWindowBuilder,
 };
 use tauri_runtime_cef::Cef;
@@ -105,9 +105,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some(AppDirectoriesOverride::Root(app_data));
 
     tauri::Builder::default()
-        .runtime(Cef::default().root_cache_path(&profile).log_file(profile.join("cef.log")))
+        .runtime(
+            Cef::default()
+                .root_cache_path(&profile)
+                .log_file(profile.join("cef.log")),
+        )
         .manage(verification)
-        .invoke_handler(tauri::generate_handler![verification::verification_enabled, verification::complete_verification])
+        .invoke_handler(tauri::generate_handler![
+            verification::verification_enabled,
+            verification::complete_verification
+        ])
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Mixcat")
@@ -118,15 +125,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .on_navigation(|url| {
                     url.scheme() == "https" && url.host_str() == Some("tauri.localhost")
                 })
-                .on_page_load(move |window, page| {
-                    if page.event() == PageLoadEvent::Finished && page.url().host_str() == Some("tauri.localhost") {
+                .on_page_load(move |_, page| {
+                    if page.event() == PageLoadEvent::Finished
+                        && page.url().host_str() == Some("tauri.localhost")
+                    {
                         println!("workbench page loaded");
-                        if window.state::<Verification>().enabled() {
-                            let _ = window.eval_with_callback(
-                                "({title:document.title, ready:document.readyState, bridge:typeof window.mixcat, ipc:typeof window.__TAURI_INTERNALS__?.invoke, card:!!document.querySelector('.project-card')})",
-                                |state| println!("workbench initialization: {state}"),
-                            );
-                        }
                     }
                 })
                 .build()?;

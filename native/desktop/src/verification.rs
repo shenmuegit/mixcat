@@ -46,7 +46,11 @@ pub fn finish_pending(app: &AppHandle) {
 
 #[tauri::command]
 pub fn verification_enabled(state: State<'_, Verification>) -> bool {
-    state.enabled()
+    let enabled = state.enabled();
+    if enabled {
+        println!("workbench verification started");
+    }
+    enabled
 }
 
 fn full_chromium_version(app: &AppHandle) -> Result<String, String> {
@@ -81,6 +85,7 @@ pub fn complete_verification(
     if state.completed.swap(true, Ordering::SeqCst) {
         return Err("Workbench verification already completed".into());
     }
+    println!("workbench verification result received");
     let chromium = full_chromium_version(&app);
     let ui_ok = report.get("ok") == Some(&Value::Bool(true))
         && report.get("canvas") == Some(&Value::Bool(true))
@@ -106,6 +111,7 @@ pub fn complete_verification(
         state.request_exit(1);
         return Err(error.to_string());
     }
+    println!("workbench verification receipt saved");
     state.request_exit(0);
     Ok(())
 }

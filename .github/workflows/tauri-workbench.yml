@@ -7,7 +7,9 @@ on:
       - .github/workflows/tauri-workbench.yml
       - native/**
       - scripts/verify-rust-desktop.mjs
+      - scripts/tauri-cef-runtime.ts
       - tests/rust-workbench-bridge.test.ts
+      - tests/cef-runtime-staging.test.ts
       - tests/fixtures/tauri-*
       - src/renderer/**
       - src/shared/**
@@ -89,20 +91,6 @@ jobs:
           & (Join-Path $ninjaBin $(if ($IsWindows) { 'ninja.exe' } else { 'ninja' })) --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Ensure CEF media libraries on Windows Server
-        if: runner.os == 'Windows'
-        run: |
-          $dlls = @('MFPlat.dll','MF.dll','MFReadWrite.dll')
-          $missing = @($dlls | Where-Object { -not (Test-Path (Join-Path $env:SystemRoot "System32/$_")) })
-          if ($missing.Count) {
-            Write-Output "Installing the Windows Server Media Foundation feature for CEF imports: $missing"
-            powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; Install-WindowsFeature Server-Media-Foundation | Format-List'
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-          foreach ($dll in $dlls) {
-            if (-not (Test-Path (Join-Path $env:SystemRoot "System32/$dll"))) { throw "Missing CEF runtime dependency: $dll" }
-          }
-
       - name: Build Release candidate
         id: build
         run: node scripts/verify-rust-desktop.mjs build
@@ -153,7 +141,7 @@ jobs:
         run: node scripts/verify-rust-desktop.mjs frontend
 
       - name: Summarize macOS application crash
-        if: runner.os == 'macOS' && steps.frontend.outcome == 'failure'
+        if: failure() && runner.os == 'macOS' && steps.frontend.outcome == 'failure'
         run: |
           $ErrorActionPreference = 'Stop'
           $script = @'

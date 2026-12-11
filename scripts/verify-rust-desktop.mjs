@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'no
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { stageWindowsCefRuntime } from './tauri-cef-runtime.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = projectDirectory(root, '.runtime', 'migration-task1');
@@ -50,6 +51,10 @@ async function buildCandidate() {
     await run(process.execPath, [join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'build', '--bundles', 'app', '--', '--locked'], desktop, env);
   } else {
     await run('cargo', ['build', '--release', '--locked', '--manifest-path', join(desktop, 'Cargo.toml')], root, env);
+    const runtime = await stageWindowsCefRuntime({
+      root, cefPath: env.CEF_PATH, targetDir: join(target, 'release'), lockFile: join(root, 'native', 'Cargo.lock'),
+    });
+    writeFileSync(join(dir('evidence'), 'windows-cef-runtime.json'), JSON.stringify(runtime, null, 2) + '\n');
   }
 }
 
