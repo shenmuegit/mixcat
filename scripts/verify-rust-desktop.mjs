@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
 
@@ -18,14 +18,19 @@ const env = {
 
 function run(command, args, cwd, environment, timeout) {
   return new Promise((done, fail) => {
+    const startedAt = new Date().toISOString();
     const child = spawn(command, args, { cwd, env: environment, stdio: 'inherit', windowsHide: true });
     let expired = false;
     const timer = timeout && setTimeout(() => { expired = true; child.kill(); }, timeout);
     child.once('error', error => { clearTimeout(timer); fail(error); });
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
-      if (expired || code !== 0) fail(Object.assign(Error(`${command} exited with ${expired ? 'timeout' : code ?? signal}`), { exitCode: code, signal, timedOut: expired }));
-      else done();
+      const processResult = {
+        pid: child.pid, startedAt, finishedAt: new Date().toISOString(),
+        exitCode: code, signal, timedOut: expired,
+      };
+      if (expired || code !== 0) fail(Object.assign(Error(`${command} exited with ${expired ? 'timeout' : code ?? signal}`), processResult));
+      else done(processResult);
     });
   });
 }
@@ -57,22 +62,43 @@ function executable() {
 
 async function verifyFrontend() {
   const evidence = dir('evidence');
-  const record = { ok: false, platform: process.platform, launches: [] };
+  const record = { ok: false, platform: process.platform, startedAt: new Date().toISOString(), launches: [] };
   const summary = insideProject(scratch, join(evidence, 'frontend.json'));
   const session = mkdtempSync(join(dir('runs'), 'frontend-'));
+  record.session = relative(scratch, session);
   let phase;
   try {
     const binary = executable();
     if (!existsSync(binary)) throw Error('Build the candidate desktop before verification.');
     for (phase of ['open', 'reopen']) {
       const report = join(session, phase + '.json');
-      await run(binary, [], root, {
-        ...env, MIXCAT_VERIFY_REPORT: report, MIXCAT_CEF_PROFILE: projectDirectory(session, 'profile'),
-      }, 90000);
-      const result = JSON.parse(readFileSync(report, 'utf8'));
+      let processResult, processError;
+      try {
+        processResult = await run(binary, [], root, {
+          ...env, MIXCAT_VERIFY_REPORT: report, MIXCAT_CEF_PROFILE: projectDirectory(session, 'profile'),
+        }, 90000);
+      } catch (error) {
+        processError = error;
+        processResult = {
+          pid: error.pid, startedAt: error.startedAt, finishedAt: error.finishedAt,
+          exitCode: error.exitCode, signal: error.signal, timedOut: error.timedOut,
+        };
+      }
+      let result, receiptError;
+      const nativeReceipt = join(evidence, basename(session) + '-' + phase + '.native.json');
+      try {
+        if (existsSync(report)) cpSync(report, nativeReceipt);
+        result = JSON.parse(readFileSync(report, 'utf8'));
+      } catch (error) { receiptError = String(error); }
+      record.launches.push({
+        ...result, phase, ...processResult, receiptError,
+        nativeReceipt: existsSync(nativeReceipt) ? relative(evidence, nativeReceipt) : undefined,
+      });
+      writeFileSync(summary, JSON.stringify(record, null, 2) + '\n');
+      if (processError) throw processError;
+      if (receiptError) throw Error(receiptError);
       if (result.ok !== true || !/^\d+\.\d+\.\d+\.\d+$/.test(result.chromiumVersion))
         throw Error('Candidate did not confirm frontend checks and the full Chromium version.');
-      record.launches.push({ phase, exitCode: 0, ...result });
     }
     if (record.launches[0].chromiumVersion !== record.launches[1].chromiumVersion)
       throw Error('Loaded Chromium version changed between launches.');

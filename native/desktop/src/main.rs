@@ -2,11 +2,13 @@
 
 mod verification;
 
-use std::{env, fs, path::{Component, Path, PathBuf}};
+use std::{
+    env, fs,
+    path::{Component, Path, PathBuf},
+};
 use tauri::{
-    utils::config::AppDirectoriesOverride,
-    webview::PageLoadEvent,
-    Manager, WebviewUrl, WebviewWindowBuilder,
+    utils::config::AppDirectoriesOverride, webview::PageLoadEvent, Manager, RunEvent, WebviewUrl,
+    WebviewWindowBuilder,
 };
 use tauri_runtime_cef::Cef;
 use verification::Verification;
@@ -55,8 +57,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .canonicalize()?;
     #[cfg(windows)]
-    if workspace.to_string_lossy().to_ascii_lowercase().starts_with(r"\\?\c:\")
-        || workspace.to_string_lossy().to_ascii_lowercase().starts_with(r"c:\")
+    if workspace
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .starts_with(r"\\?\c:\")
+        || workspace
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .starts_with(r"c:\")
     {
         return Err("Mixcat workspace must be on a non-C drive".into());
     }
@@ -78,15 +86,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if fs::symlink_metadata(&path).is_ok_and(|entry| is_link(&entry)) {
                 return Err("Verification report cannot use a file link".into());
             }
-            let parent = path.parent().ok_or("Verification report has no parent directory")?;
+            let parent = path
+                .parent()
+                .ok_or("Verification report has no parent directory")?;
             let parent = project_directory(&workspace, parent)?;
-            Some(parent.join(path.file_name().ok_or("Verification report has no file name")?))
+            Some(
+                parent.join(
+                    path.file_name()
+                        .ok_or("Verification report has no file name")?,
+                ),
+            )
         }
         None => None,
     };
     let verification = Verification::new(report);
     let mut context = tauri::generate_context!();
-    context.config_mut().app.app_directories_override = Some(AppDirectoriesOverride::Root(app_data));
+    context.config_mut().app.app_directories_override =
+        Some(AppDirectoriesOverride::Root(app_data));
 
     tauri::Builder::default()
         .runtime(Cef::default().root_cache_path(&profile).log_file(profile.join("cef.log")))
@@ -117,7 +133,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("desktop ready");
             Ok(())
         })
-        .run(context)?;
+        .build(context)?
+        .run(|app, event| {
+            if matches!(event, RunEvent::MainEventsCleared) {
+                verification::finish_pending(app);
+            }
+        });
     Ok(())
 }
 
