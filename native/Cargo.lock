@@ -188,6 +188,7 @@ name = "mixcat-engine"
 version = "0.1.0"
 dependencies = [
  "getrandom",
+ "libc",
  "rusqlite",
  "serde_json",
  "sha2",
