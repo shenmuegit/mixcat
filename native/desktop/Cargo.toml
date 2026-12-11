@@ -1,0 +1,14 @@
+[package]
+name = "mixcat-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+publish = false
+
+[build-dependencies]
+tauri-build = "=3.0.0-alpha.4"
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "=3.0.0-alpha.6", default-features = false, features = ["custom-protocol"] }
+tauri-runtime-cef = "=3.0.0-alpha.7"
