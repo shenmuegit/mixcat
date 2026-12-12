@@ -8,6 +8,7 @@ import type { AppSnapshot, NativeInput } from '../shared/types.js';
 import type { NodePanel, PanelBounds, PanelCommand, PanelSnapshot } from '../shared/panels.js';
 import { panelBounds, panelUrl, panelGeneration } from './policy.js';
 import { importAttachment, panelFilePath, previewType, readAttachmentPreview, safeDownloadName } from './panel-files.js';
+import { mediaFileResponse } from './panel-media.js';
 
 interface PanelEntry { panel: NodePanel; view: WebContentsView; root: string; }
 const previewCsp = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'";
@@ -106,6 +107,7 @@ export class PanelHost {
           url.searchParams.set('media', '1');
           return new Response(`<!doctype html><meta charset="utf-8"><title>${escapeHtml(basename(resource))}</title><style>html,body{margin:0;height:100%;background:#151515}video{width:100%;height:100%;object-fit:contain}</style><video controls preload="metadata" src="${escapeHtml(url.href)}"></video>`, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': previewCsp } });
         }
+        if (type?.startsWith('video/')) return await mediaFileResponse(request, resource, type, previewCsp);
         const data = await readFile(resource);
         if (type) return new Response(data, { headers: { 'Content-Type': type, 'Content-Security-Policy': previewCsp, 'X-Content-Type-Options': 'nosniff' } });
         const html = `<!doctype html><meta charset="utf-8"><title>${escapeHtml(basename(resource))}</title><style>body{margin:24px;color:#252923;background:#fafaf8}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 monospace}</style><pre>${escapeHtml(data.toString('utf8'))}</pre>`;

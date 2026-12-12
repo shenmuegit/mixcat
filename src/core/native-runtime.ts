@@ -24,6 +24,7 @@ export interface NativeRuntimeHandle {
 export function createNativeRuntime(options: NativeRuntimeHostOptions): NativeRuntimeHandle {
   const status: RuntimeStatus = { connected: false, authenticated: false, accountLabel: null, error: null, mode: options.mode };
   let valid = true, accountFingerprint: string | undefined, closing: Promise<void> | undefined;
+  let accessTokenFingerprint: string | undefined, accountId: string | undefined;
   let closeFailed = false;
   const current = () => valid && options.isCurrent();
   const connected = () => current() && status.connected;
@@ -46,11 +47,17 @@ export function createNativeRuntime(options: NativeRuntimeHostOptions): NativeRu
       if (request.method === 'currentTime/read') { client.respond?.(request.id, { currentTimeAt: Math.floor(Date.now() / 1000) }); return; }
       if (request.method === 'account/chatgptAuthTokens/refresh') {
         pendingRefreshes.add(request.id);
-        void options.account.credentials(true).then(tokens => {
+        const sameAccount = !request.params?.previousAccountId || request.params.previousAccountId === accountId;
+        const rejectedFingerprint = request.params?.reason === 'unauthorized' && sameAccount ? accessTokenFingerprint : undefined;
+        void options.account.credentials(true, rejectedFingerprint).then(tokens => {
           if (!current() || !pendingRefreshes.has(request.id)) return;
           if (!tokens || (request.params?.previousAccountId && request.params.previousAccountId !== tokens.chatgptAccountId)) throw new Error('账号已失效或发生变化，请停止并核对当前任务。');
           pendingRefreshes.delete(request.id);
-          try { client.respond?.(request.id, tokens); } catch { /* The native request may already have expired. */ }
+          try {
+            client.respond?.(request.id, tokens);
+            accessTokenFingerprint = createHash('sha256').update(tokens.accessToken).digest('hex');
+            accountId = tokens.chatgptAccountId;
+          } catch { /* The native request may already have expired. */ }
         }).catch(() => {
           if (current() && pendingRefreshes.delete(request.id)) {
             try { client.reject?.(request.id, { code: -32000, message: '共享账号刷新失败，请在设置中核对登录状态。' }); } catch { /* The native request may already have expired. */ }
@@ -91,6 +98,8 @@ export function createNativeRuntime(options: NativeRuntimeHostOptions): NativeRu
           }
           if (!connected()) return;
           accountFingerprint = fingerprint;
+          accessTokenFingerprint = createHash('sha256').update(tokens.accessToken).digest('hex');
+          accountId = tokens.chatgptAccountId;
         }
       }
       for (let attempt = 0; attempt < 2; attempt++) {

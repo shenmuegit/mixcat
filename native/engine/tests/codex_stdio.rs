@@ -73,6 +73,7 @@ impl Drop for Fixture {
 
 const FIXTURE: &str = r#"
 import { createInterface } from 'node:readline';
+import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 const write = value => process.stdout.write(JSON.stringify(value) + '\n');
@@ -120,7 +121,8 @@ input.on('line', line => {
     write({id:message.id,result:{}}); return;
   }
   if (message.method === 'probe/environment') {
-    write({id:message.id,result:{cwd:process.cwd(),argv:process.argv.slice(2),home:process.env.CODEX_HOME,temp:process.env.TEMP,tmp:process.env.TMP,cache:process.env.XDG_CACHE_HOME,profile:process.env.USERPROFILE,appdata:process.env.APPDATA,npmReady:!!lstatSync(process.env.APPDATA+'/npm',{throwIfNoEntry:false})?.isDirectory(),apiKeyPresent:!!process.env.OPENAI_API_KEY}}); return;
+    write({id:message.id,result:{cwd:process.cwd(),argv:process.argv.slice(2),home:process.env.CODEX_HOME,temp:process.env.TEMP,tmp:process.env.TMP,
+      tmpdir:process.env.TMPDIR,systemTmp:tmpdir(),cache:process.env.XDG_CACHE_HOME,profile:process.env.USERPROFILE,appdata:process.env.APPDATA,npmReady:!!lstatSync(process.env.APPDATA+'/npm',{throwIfNoEntry:false})?.isDirectory(),apiKeyPresent:!!process.env.OPENAI_API_KEY}}); return;
   }
   write({id:message.id,result:{method:message.method,params:message.params}});
 });
@@ -169,6 +171,8 @@ fn real_stdio_initializes_routes_notifications_and_isolates_project_environment(
             "{field}"
         );
     }
+    assert_eq!(runtime["tmpdir"], runtime["tmp"]);
+    assert_eq!(runtime["systemTmp"], runtime["tmp"]);
     assert_eq!(runtime["apiKeyPresent"], false);
     assert_eq!(runtime["npmReady"], cfg!(windows));
 }

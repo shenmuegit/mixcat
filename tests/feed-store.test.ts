@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { FeedStore } from '../src/core/feed-store.js';
 import { FeedService } from '../src/core/feed.js';
+import { FeedCollections } from '../src/core/feed-collections.js';
 import { insideProject, projectDirectory } from '../src/core/paths.js';
 
 function fixture(t: TestContext) {
@@ -102,6 +103,40 @@ test('the storage upgrade leaves legacy text and draft rows in place while old d
   assert.deepEqual(upgraded.query({}).items, []);
   assert.match(String(reopened.db.prepare('SELECT body FROM feed_entries WHERE id=?').get(receipt.entryId)!.body), /旧版已隐藏的文字/);
   assert.equal(reopened.db.prepare('SELECT body FROM feed_drafts').get()!.body, '旧版未完成的输入');
+});
+
+test('new and upgraded personal stores index historical run counts without changing their results', t => {
+  for (const upgrade of [false, true]) {
+    const f = fixture(t), initial = f.open(), collections = new FeedCollections(initial);
+    const first = collections.create({ type: 'create_feed_collection', requestId: 'count-first', name: 'Daily', instruction: 'Collect', input: { text: 'Start' } });
+    const second = collections.enqueue(first.collectionId, { text: 'Later' }, 'message', 'count-second');
+    const run = collections.run(first.runId);
+    collections.saveRun({ ...run, status: 'completed' });
+    const insertReceipt = initial.db.prepare('INSERT INTO feed_receipts VALUES(?,?,?)');
+    for (const [index, outcome] of ['new', 'new', 'duplicate', 'suppressed_deleted'].entries()) {
+      insertReceipt.run(`legacy-result-${index}`, JSON.stringify({ actor: { kind: 'agent', runId: first.runId } }), JSON.stringify({ outcome }));
+    }
+    insertReceipt.run('other-run', JSON.stringify({ actor: { kind: 'agent', runId: second.runId } }), JSON.stringify({ outcome: 'new' }));
+    insertReceipt.run('manual-result', JSON.stringify({ actor: { kind: 'user' } }), JSON.stringify({ outcome: 'new' }));
+    const insertFailure = initial.db.prepare('INSERT INTO feed_source_failures(run_id,body) VALUES(?,?)');
+    insertFailure.run(first.runId, JSON.stringify({ reason: 'First source unavailable' }));
+    insertFailure.run(first.runId, JSON.stringify({ reason: 'Second source unavailable' }));
+    insertFailure.run(second.runId, JSON.stringify({ reason: 'Other run' }));
+    const before = collections.runs();
+    assert.deepEqual(before[0].counts, { new: 2, duplicate: 1, suppressed: 1, failed: 2 });
+    assert.equal(before[0].outcome, 'partial');
+    assert.deepEqual(before[1].counts, { new: 1, duplicate: 0, suppressed: 0, failed: 1 });
+    if (upgrade) {
+      initial.db.exec('DROP INDEX IF EXISTS feed_receipts_run; DROP INDEX IF EXISTS feed_source_failures_run; PRAGMA user_version=3');
+      initial.close();
+    }
+    const reopened = upgrade ? f.open() : initial;
+    assert.deepEqual(new FeedCollections(reopened).runs(), before);
+    const receipts = reopened.db.prepare("EXPLAIN QUERY PLAN SELECT json_extract(response,'$.outcome') AS outcome,count(*) AS count FROM feed_receipts WHERE json_extract(input,'$.actor.runId')=? GROUP BY outcome").all(first.runId);
+    const failures = reopened.db.prepare('EXPLAIN QUERY PLAN SELECT count(*) FROM feed_source_failures WHERE run_id=?').all(first.runId);
+    assert(receipts.some(row => /SEARCH feed_receipts USING INDEX/.test(String(row.detail))), `receipt lookup scans the table after ${upgrade ? 'upgrade' : 'creation'}`);
+    assert(failures.some(row => /SEARCH feed_source_failures USING (?:COVERING )?INDEX/.test(String(row.detail))), `failure lookup scans the table after ${upgrade ? 'upgrade' : 'creation'}`);
+  }
 });
 
 test('personal storage rejects C drive and directory-link ancestors', t => {

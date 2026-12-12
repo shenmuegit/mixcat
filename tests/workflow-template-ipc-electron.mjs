@@ -34,6 +34,13 @@ try {
   assert.equal(restored.snapshot.selected.nodes[0].name, 'User coordinator');
   assert.deepEqual(restored.snapshot.selected.nodes[0].skills, []);
   assert.deepEqual(restored.snapshot.selected.tasks, []);
+  const projectId = restored.snapshot.selected.project.id;
+  const runCommand = command => browser.evaluate(`window.mixcat.command({id:crypto.randomUUID(),command:${JSON.stringify(command)}})`);
+  await assert.rejects(runCommand({ type: 'snapshot', projectId: 'missing-project' }), /找不到项目/);
+  const additional = { ...restored.snapshot.selected.nodes[0], id: 'after-failure', name: 'After failure', revision: 0 };
+  await runCommand({ type: 'save_node', projectId, node: additional });
+  const panel = await browser.evaluate(`window.mixcat.panel(${JSON.stringify({ type: 'list', projectId, nodeId: additional.id })})`);
+  assert.equal(panel.nodeId, additional.id, 'after failed navigation the desktop must see new nodes in the original project');
   const report = { passed: true, fixture, commandCreationFlag: true, receiptCreationFlag: true, knownProjectFlag: false, coldRestorationFlag: false, userEditsPersist: true, productionMainPreloadWorker: true };
   writeFileSync(join(fixture, 'result.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report));
 } catch (error) { await browser?.cleanupFailure(error); throw error; }
