@@ -21,6 +21,7 @@ test('a rejected library save can be corrected without replaying the oversized i
   assert.match(queue.error!, /8 MiB/);
   assert.equal(queue.dirty, true);
   queue.change([item]);
+  assert.equal(queue.error, null, 'the previous rejection must not block autosave of corrected items');
   assert.equal(await queue.flush(), true);
   assert.equal(queue.dirty, false);
   assert.deepEqual(store.command({ operation: 'get_library' }).library, { revision: 1, items: [item] });
@@ -40,10 +41,28 @@ test('correcting an invalid scene saves the edited version at the original revis
   assert.match(queue.error!, /图片格式/);
   const corrected = { ...canvas.scene, elements: [{ id: 'rect', type: 'rectangle' }] };
   queue.change(corrected);
+  assert.equal(queue.error, null);
   assert.equal(await queue.flush(), true);
   const saved = store.command({ operation: 'read', id: canvas.id }).canvas!;
   assert.deepEqual(saved.scene, corrected);
   assert.equal(saved.revision, 2);
+});
+
+test('a correction arriving during validation supersedes the rejected payload', async () => {
+  let rejectPayload!: (result: { rejected: string }) => void;
+  const calls: string[] = [];
+  const queue = new CanvasSaveQueue(1, 'initial', async request => {
+    calls.push(request.value);
+    if (calls.length === 1) return new Promise<{ rejected: string }>(resolve => { rejectPayload = resolve; });
+    return 2;
+  }, () => {});
+  queue.change('invalid');
+  const saving = queue.flush();
+  queue.change('corrected');
+  rejectPayload({ rejected: 'invalid input' });
+  assert.equal(await saving, true);
+  assert.deepEqual(calls, ['invalid', 'corrected']);
+  assert.equal(queue.dirty, false);
 });
 
 test('canvas saves drain later edits before becoming clean', async () => {

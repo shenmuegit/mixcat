@@ -14,6 +14,7 @@ export class CanvasSaveQueue<T> {
   change(value: T) {
     const signature = JSON.stringify(value);
     if (signature === this.signature) return;
+    if (!this.pending) this.error = null;
     this.signature = signature; this.changed();
   }
   flush(): Promise<boolean> {
@@ -27,7 +28,9 @@ export class CanvasSaveQueue<T> {
       this.pending ??= { requestId: crypto.randomUUID(), expectedRevision: this.revision, value: JSON.parse(this.signature) };
       const result = await this.save(this.pending);
       if (typeof result !== 'number') {
+        const superseded = this.signature !== JSON.stringify(this.pending.value);
         this.pending = undefined;
+        if (superseded) continue;
         this.error = result.rejected;
         return false;
       }

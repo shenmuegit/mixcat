@@ -73,21 +73,21 @@ export default function Canvases({ sidebar, active }: { sidebar: HTMLElement | n
     render(value => value + 1);
     void window.mixcat.setUnsaved?.('canvases', scenePending.current || !!sceneQueue.current?.dirty || !!libraryQueue.current?.dirty).catch(caught => setError(String(caught)));
   }
-  async function flush() {
+  async function flush(automatic = false) {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     if (api.current && !api.current.isDestroyed) {
       const state = api.current.getAppState();
       if (!state.isLoading) { scenePending.current = false; sceneQueue.current?.change(sceneForStorage(api.current.getSceneElementsIncludingDeleted(), state, api.current.getFiles())); }
     }
-    const scene = await sceneQueue.current?.flush() ?? true;
-    const library = await libraryQueue.current?.flush() ?? true;
+    const scene = automatic && sceneQueue.current?.error ? false : await sceneQueue.current?.flush() ?? true;
+    const library = automatic && libraryQueue.current?.error ? false : await libraryQueue.current?.flush() ?? true;
     return scene && library;
   }
   function schedule() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
-      if (!navigating.current && !sceneQueue.current?.error && !libraryQueue.current?.error) void flush();
+      if (!navigating.current) void flush(true);
     }, 600);
   }
   function sceneChanged(elements: readonly ExcalidrawElement[], state: AppState, files: BinaryFiles) {
