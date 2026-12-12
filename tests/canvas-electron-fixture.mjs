@@ -23,7 +23,7 @@ export async function openCanvasFixture(t, directory, { setTheme } = {}) {
     request.on('end', () => { void (async () => {
       try {
         const input = JSON.parse(body);
-        const reply = request.url === '/canvases' ? store.command(input) : request.url === '/dirty' ? (dirty = input, {})
+        const reply = request.url === '/canvases' ? store.desktopCommand(input) : request.url === '/dirty' ? (dirty = input, {})
           : request.url === '/theme' && setTheme ? (await setTheme(input), {})
           : await dispatcher.dispatch(input);
         if (request.url === '/canvases' && input.operation === 'save') {

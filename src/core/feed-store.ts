@@ -62,6 +62,10 @@ export class FeedStore {
         CREATE TABLE feed_collection_cleanup (collection_id TEXT PRIMARY KEY, directory TEXT, device TEXT NOT NULL, inode TEXT NOT NULL);
         PRAGMA user_version=3;
       `));
+      this.transaction(() => this.db.exec(`
+        CREATE INDEX IF NOT EXISTS feed_receipts_run ON feed_receipts(json_extract(input,'$.actor.runId'));
+        CREATE INDEX IF NOT EXISTS feed_source_failures_run ON feed_source_failures(run_id);
+      `));
     } catch (error) { database?.close(); this.ownership.close(); throw error; }
   }
   get revision(): number { return Number(this.db.prepare('SELECT revision FROM feed_meta WHERE id=1').get()!.revision); }

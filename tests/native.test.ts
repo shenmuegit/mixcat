@@ -17,6 +17,7 @@ function fixture(t: TestContext, onRequest?: NativeClientOptions['onRequest']) {
   const root = mkdtempSync(path.join(fixtureBase, 'case-'));
   writeFileSync(path.join(root, 'app-server'), `
 import { createInterface } from 'node:readline';
+import { tmpdir } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 const npmPrefixReadyAtStartup = !!lstatSync(process.env.APPDATA + '/npm', { throwIfNoEntry: false })?.isDirectory();
@@ -55,7 +56,8 @@ createInterface({input:process.stdin}).on('line', line => {
     write({id:message.id,result:{}}); return;
   }
   if (message.method === 'probe/environment') {
-    write({id:message.id,result:{cwd:process.cwd(),argv:process.argv.slice(2),home:process.env.CODEX_HOME,temp:process.env.TEMP,tmp:process.env.TMP,cache:process.env.XDG_CACHE_HOME,profile:process.env.USERPROFILE,appdata:process.env.APPDATA,npmPrefixReadyAtStartup,apiKeyPresent:!!process.env.OPENAI_API_KEY}}); return;
+    write({id:message.id,result:{cwd:process.cwd(),argv:process.argv.slice(2),home:process.env.CODEX_HOME,temp:process.env.TEMP,tmp:process.env.TMP,
+      tmpdir:process.env.TMPDIR,systemTmp:tmpdir(),cache:process.env.XDG_CACHE_HOME,profile:process.env.USERPROFILE,appdata:process.env.APPDATA,npmPrefixReadyAtStartup,apiKeyPresent:!!process.env.OPENAI_API_KEY}}); return;
   }
   if (message.method === 'probe/git-checkout') {
     const result=spawnSync('git',['clone','--no-hardlinks',message.params.source,process.env.CODEX_HOME+'/long-checkout'],{env:process.env,windowsHide:true,encoding:'utf8'});
@@ -109,6 +111,8 @@ test('native process initializes, keeps runtime paths inside its project and pas
   const runtime = await client.rpc('probe/environment', {});
   assert.deepEqual(runtime.argv, ['--listen', 'stdio://', '-c', 'cli_auth_credentials_store="file"']);
   assert.equal(runtime.cwd, root);
+  assert.equal(runtime.tmpdir, path.join(root, 'native-home', 'tmp'));
+  assert.equal(runtime.systemTmp, runtime.tmpdir);
   for (const field of ['home', 'temp', 'tmp', 'cache', 'profile']) assert(runtime[field].startsWith(root + path.sep));
   assert.equal(runtime.apiKeyPresent, false);
   assert.deepEqual(await client.rpc('account/read', { refreshToken: false }), { method: 'account/read', params: { refreshToken: false } });

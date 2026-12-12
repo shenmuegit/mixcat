@@ -82,7 +82,6 @@ function authorize(event: IpcMainInvokeEvent) {
 }
 function showWindow() { if (window && !window.isDestroyed()) { window.show(); window.focus(); } }
 const snapshots = new SnapshotReceiver(async id => (await request({ envelope: { id: randomUUID(), command: { type: 'snapshot', projectId: id, background: true } } })).snapshot, snapshot => { if (lastSnapshot?.selected?.project.id !== snapshot.selected?.project.id) providerEpoch++; lastSnapshot = snapshot; panels?.observe(snapshot); comfy?.observe(snapshot); }, error => log('snapshot resync: ' + String(error)));
-function observe(snapshot: AppSnapshot, creationToken?: number) { snapshots.accept({ kind: 'full', snapshot }, creationToken); }
 
 app.on('second-instance', showWindow);
 app.on('window-all-closed', () => {});
@@ -156,17 +155,22 @@ app.whenReady().then(async () => {
     const navigating = envelope.command.type === 'create_project' || envelope.command.type === 'delete_project' || envelope.command.type === 'snapshot' && !envelope.command.background;
     if (navigating) { providerEpoch++; providerNavigations++; }
     try {
-    if (envelope.command.type === 'snapshot' && envelope.command.projectId && !envelope.command.background) snapshots.navigate(envelope.command.projectId);
-    const creationToken = envelope.command.type === 'create_project' || envelope.command.type === 'delete_project' && snapshots.snapshot?.selected?.project.id === envelope.command.projectId ? snapshots.navigate(null) : undefined;
+    const command = envelope.command;
+    let navigationToken: number | undefined;
+    if (command.type === 'snapshot' && command.projectId && !command.background) {
+      navigationToken = snapshots.navigate(command.projectId);
+    } else if (command.type === 'create_project' || command.type === 'delete_project' && snapshots.snapshot?.selected?.project.id === command.projectId) {
+      navigationToken = snapshots.navigate(null);
+    }
     let result: AppReply;
     try { result = await request({ envelope }, envelope.command.type === 'template_setup' && envelope.command.phase === 'install' ? 15 * 60 * 1000 : 90000); }
     catch (error) {
-      if ((error as any).code !== 'COMMAND_TIMEOUT') { if (creationToken !== undefined) snapshots.cancelNavigation(creationToken); throw error; }
+      if ((error as any).code !== 'COMMAND_TIMEOUT') { if (navigationToken !== undefined) snapshots.cancelNavigation(navigationToken); throw error; }
       const receipt: CommandReceipt = await request({ inspectId: envelope.id }, 3000).catch(() => ({ id: envelope.id, status: 'unknown' }));
-      if (receipt.status !== 'succeeded' || !receipt.result) { if (creationToken !== undefined) snapshots.cancelNavigation(creationToken); throw new Error(`命令 ${envelope.id} 的回执为 ${receipt.status}。${receipt.error ?? '请核对任务与原生会话，未自动重发。'}`); }
+      if (receipt.status !== 'succeeded' || !receipt.result) { if (navigationToken !== undefined) snapshots.cancelNavigation(navigationToken); throw new Error(`命令 ${envelope.id} 的回执为 ${receipt.status}。${receipt.error ?? '请核对任务与原生会话，未自动重发。'}`); }
       result = receipt.result;
     }
-    observe(result.snapshot, creationToken);
+    snapshots.accept({ kind: 'full', snapshot: result.snapshot }, navigationToken);
     if (result.authUrl) {
       const requestId = result.snapshot.account?.login?.requestId;
       await openAccountLoginUrl(result.authUrl, url => shell.openExternal(url), async () => {
@@ -188,7 +192,7 @@ app.whenReady().then(async () => {
   registerProviderSettingsIpc(providerSettings, authorize, ready);
   registerComfyWorkspaceIpc(() => comfy, authorize, () => ({ owner: !startupError ? worker : undefined, epoch: providerEpoch, snapshot: lastSnapshot, settingsReady: !quitting && !coreShutdown }));
   ipcMain.handle('mixcat:document-media', (event, command: DocumentMediaCommand) => { authorize(event); return documentMedia.command(command); });
-  ipcMain.handle('mixcat:canvases', (event, command: CanvasCommand) => { authorize(event); return (canvasStore ??= new CanvasStore(root)).command(command); });
+  ipcMain.handle('mixcat:canvases', (event, command: CanvasCommand) => { authorize(event); return (canvasStore ??= new CanvasStore(root)).desktopCommand(command); });
   ipcMain.handle('mixcat:choose-panel-file', async (event, projectId: string, nodeId: string, generation: number) => { authorize(event); await ready; return panels!.chooseFile(projectId, nodeId, generation); });
   ipcMain.handle('mixcat:attachments', async (event, projectId: string, nodeId: string) => { authorize(event); await ready; return panels!.attachments(projectId, nodeId); });
   ipcMain.handle('mixcat:attachment-preview', async (event, projectId: string, nodeId: string, artifactId: unknown, thumbnail: unknown) => {

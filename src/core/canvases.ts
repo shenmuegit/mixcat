@@ -63,7 +63,17 @@ export class CanvasStore {
     return canvas;
   }
   command(input: CanvasCommand): CanvasReply {
-    const serialized = validate(input);
+    return this.execute(input, validate(input));
+  }
+  desktopCommand(input: CanvasCommand): CanvasReply {
+    if (input?.operation !== 'save' && input?.operation !== 'save_library') return this.command(input);
+    // Only pre-transaction input errors prove that this payload was never submitted.
+    let serialized: string;
+    try { serialized = validate(input); }
+    catch (error) { return { rejected: error instanceof Error ? error.message : String(error) }; }
+    return this.execute(input, serialized);
+  }
+  private execute(input: CanvasCommand, serialized: string): CanvasReply {
     this.checkFiles();
     if (input.operation === 'list') return { canvases: this.db.prepare('SELECT id,name,revision,createdAt,updatedAt FROM canvases ORDER BY updatedAt DESC,id').all() as unknown as CanvasSummary[] };
     if (input.operation === 'read') return { canvas: this.read(input.id) };

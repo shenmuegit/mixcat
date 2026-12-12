@@ -12,6 +12,6 @@ export type CanvasCommand =
   | ({ operation: 'delete'; id: string; expectedRevision: number } & Mutation)
   | { operation: 'get_library' }
   | ({ operation: 'save_library'; expectedRevision: number; items: readonly unknown[] } & Mutation);
-export interface CanvasReply { canvases?: CanvasSummary[]; canvas?: CanvasDocument; saved?: CanvasSummary; deletedId?: string; library?: CanvasLibrary; libraryRevision?: number; }
+export interface CanvasReply { canvases?: CanvasSummary[]; canvas?: CanvasDocument; saved?: CanvasSummary; deletedId?: string; library?: CanvasLibrary; libraryRevision?: number; rejected?: string; }
 export const CANVAS_SCENE_LIMIT = 64 * 1024 * 1024;
 export const CANVAS_LIBRARY_LIMIT = 8 * 1024 * 1024;

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { CodexPort, NativeClientOptions, RuntimeStatus } from '../shared/types.js';
 import { createCodexClient } from './codex.js';
 import { insideProject, projectDirectory } from './paths.js';
@@ -21,7 +22,8 @@ export class SharedAccount {
   readonly status: RuntimeStatus = { connected: false, authenticated: false, accountLabel: null, error: null, mode: 'codex' };
   private connection: Connection | undefined;
   private connecting: Promise<Connection> | undefined;
-  private reading: { force: boolean; promise: Promise<AccountTokens | null> } | undefined;
+  private reading: { force: boolean; rejectedFingerprint?: string; promise: Promise<AccountTokens | null> } | undefined;
+  private rejectedHostFingerprint: string | undefined;
   private loginAttempt: LoginAttempt | undefined;
   private authRevision = 0;
   private owned = new Set<Connection>();
@@ -92,15 +94,21 @@ export class SharedAccount {
     void pending.finally(() => { if (this.connecting === pending) this.connecting = undefined; }).catch(() => {});
     return pending;
   }
-  credentials(force = false): Promise<AccountTokens | null> {
+  credentials(force = false, rejectedFingerprint?: string): Promise<AccountTokens | null> {
     if (this.closed) return Promise.reject(new Error('客户端账号连接已关闭。'));
-    if (this.reading) return force && !this.reading.force ? this.reading.promise.then(() => this.credentials(true)) : this.reading.promise;
-    const operation = { force, promise: this.readCredentials(force) };
+    if (this.reading) {
+      if (force && !this.reading.force || rejectedFingerprint && rejectedFingerprint !== this.reading.rejectedFingerprint) {
+        const reread = () => this.credentials(force, rejectedFingerprint);
+        return this.reading.promise.then(reread, reread);
+      }
+      return this.reading.promise;
+    }
+    const operation = { force, rejectedFingerprint, promise: this.readCredentials(force, rejectedFingerprint) };
     this.reading = operation;
     void operation.promise.finally(() => { if (this.reading === operation) this.reading = undefined; }).catch(() => {});
     return operation.promise;
   }
-  private async readCredentials(force: boolean): Promise<AccountTokens | null> {
+  private async readCredentials(force: boolean, rejectedFingerprint?: string): Promise<AccountTokens | null> {
     const connection = await this.client();
     if (!this.current(connection)) throw new Error('客户端账号连接已关闭或更换。');
     const revision = this.authRevision;
@@ -118,18 +126,25 @@ export class SharedAccount {
         }
       }
       if (!this.current(connection)) throw new Error('客户端账号连接已关闭或更换。');
-      if (revision !== this.authRevision) return this.readCredentials(force);
+      if (revision !== this.authRevision) return this.readCredentials(force, rejectedFingerprint);
       if (!hostAuth && !result.account) { Object.assign(this.status, { authenticated: false, accountLabel: null, error: null }); this.changed(); return null; }
       let auth: any;
       try { auth = JSON.parse(readFileSync(authFile, 'utf8')); }
       catch { throw new Error('无法读取客户端 Codex 登录凭据，请在设置中重新登录。'); }
       const accessToken = auth?.tokens?.access_token, chatgptAccountId = auth?.tokens?.account_id;
       if (typeof accessToken !== 'string' || !accessToken || typeof chatgptAccountId !== 'string' || !chatgptAccountId) throw new Error('客户端 Codex 登录凭据不完整，请在设置中重新登录。');
+      if (hostAuth) {
+        const fingerprint = createHash('sha256').update(accessToken).digest('hex');
+        if (fingerprint === rejectedFingerprint || fingerprint === this.rejectedHostFingerprint) {
+          this.rejectedHostFingerprint = fingerprint;
+          throw new Error('Codex 登录凭据已失效，请在设置中重新登录。');
+        }
+      }
       Object.assign(this.status, { authenticated: true, accountLabel: result?.account?.email ?? 'Codex 已登录', error: null });
       this.changed();
       return { accessToken, chatgptAccountId, chatgptPlanType: result?.account?.planType ?? null };
     } catch (error) {
-      if (this.current(connection) && revision !== this.authRevision) return this.readCredentials(force);
+      if (this.current(connection) && revision !== this.authRevision) return this.readCredentials(force, rejectedFingerprint);
       if (this.current(connection)) { this.status.authenticated = false; this.status.error = '读取 Codex 账号失败，请重试连接或重新登录。'; this.changed(); }
       throw error;
     }

@@ -32,6 +32,25 @@ app.whenReady().then(async()=>{
   let media:any;
   for(let n=0;n<60;n++){media=await view.webContents.executeJavaScript(`(()=>{const v=document.querySelector('video');return v&&{ready:v.readyState,width:v.videoWidth,height:v.videoHeight,error:v.error?.code};})()`);if(media?.ready>=1)break;await delay(50);}
   assert.equal(media?.width,32);assert.equal(media?.height,32);
+  const mediaUrl=await view.webContents.executeJavaScript('document.querySelector("video").src');
+  const videoBytes = readFileSync(join(root, 'preview.mp4'));
+  const ranges = [];
+  for (const [value, start, end] of [['bytes=0-15', 0, 15], ['bytes=16-', 16, videoBytes.length - 1], ['bytes=-16', videoBytes.length - 16, videoBytes.length - 1]] as const) {
+    const range = await view.webContents.session.fetch(mediaUrl, { headers: { Range: value } });
+    assert.equal(range.status, 206, 'video requests return the requested byte range');
+    assert.equal(range.headers.get('content-range'), `bytes ${start}-${end}/${videoBytes.length}`);
+    assert.equal(range.headers.get('content-length'), String(end - start + 1));
+    assert.deepEqual(Buffer.from(await range.arrayBuffer()), videoBytes.subarray(start, end + 1));
+    ranges.push({ range: value, status: range.status, contentRange: range.headers.get('content-range') });
+  }
+  const unsatisfied = await view.webContents.session.fetch(mediaUrl, { headers: { Range: `bytes=${videoBytes.length}-` } });
+  assert.equal(unsatisfied.status, 416);
+  assert.equal(unsatisfied.headers.get('content-range'), `bytes */${videoBytes.length}`);
+  assert.equal((await unsatisfied.arrayBuffer()).byteLength, 0);
+  const complete = await view.webContents.session.fetch(mediaUrl);
+  assert.equal(complete.status, 200);
+  assert.deepEqual(Buffer.from(await complete.arrayBuffer()), videoBytes);
+  writeFileSync(join(root, 'ranges.json'), JSON.stringify({ ranges, unsatisfied: unsatisfied.status, complete: complete.status }, null, 2));
   await view.webContents.executeJavaScript(`(()=>{window.mediaEvents=[];const v=document.querySelector('video');for(const type of ['play','playing','pause','suspend','waiting','stalled','timeupdate','loadstart','emptied'])v.addEventListener(type,()=>mediaEvents.push({type,at:Date.now(),time:v.currentTime,paused:v.paused,hidden:document.hidden}));document.addEventListener('visibilitychange',()=>mediaEvents.push({type:'visibility',at:Date.now(),hidden:document.hidden}));return true;})()`);
   await host.command({type:'layout',projectId:'p',nodeId:'n',generation:bound.generation!,bounds:null});
   await host.command({type:'layout',projectId:'p',nodeId:'n',generation:bound.generation!,bounds:{x:0,y:0,width:900,height:650}});
@@ -40,6 +59,7 @@ app.whenReady().then(async()=>{
   await view.webContents.executeJavaScript(`(()=>{const v=document.querySelector('video');v.muted=true;return v.play().then(()=>true);})()`,true);await delay(300);
   const playback=await view.webContents.executeJavaScript(`(()=>{const v=document.querySelector('video');return {time:v.currentTime,duration:v.duration,paused:v.paused,ended:v.ended,ready:v.readyState,error:v.error?.code,hidden:document.hidden}})()`);
   writeFileSync(join(root,'playback.json'),JSON.stringify({...playback,nativeVisible:view.getVisible(),events,mediaEvents:await view.webContents.executeJavaScript('mediaEvents')},null,2));const time=playback.time;
+  writeFileSync(join(root, 'video-range-playback.png'), (await view.webContents.capturePage()).toPNG());
   const markup=(await response.text()).replace(/src="[^"]+"/,'src="/clip.mp4"'), clip=readFileSync(join(root,'preview.mp4')), csp=response.headers.get('content-security-policy')!;
   const server=createServer((req,res)=>{res.writeHead(200,{'Content-Type':req.url==='/clip.mp4'?'video/mp4':'text/html; charset=utf-8','Content-Security-Policy':csp,'X-Content-Type-Options':'nosniff'});res.end(req.url==='/clip.mp4'?clip:markup);});await new Promise<void>(done=>server.listen(0,'127.0.0.1',done));
   await host.command({type:'layout',projectId:'p',nodeId:'n',generation:bound.generation!,bounds:null});

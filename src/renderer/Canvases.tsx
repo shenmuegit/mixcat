@@ -73,21 +73,21 @@ export default function Canvases({ sidebar, active }: { sidebar: HTMLElement | n
     render(value => value + 1);
     void window.mixcat.setUnsaved?.('canvases', scenePending.current || !!sceneQueue.current?.dirty || !!libraryQueue.current?.dirty).catch(caught => setError(String(caught)));
   }
-  async function flush() {
+  async function flush(automatic = false) {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     if (api.current && !api.current.isDestroyed) {
       const state = api.current.getAppState();
       if (!state.isLoading) { scenePending.current = false; sceneQueue.current?.change(sceneForStorage(api.current.getSceneElementsIncludingDeleted(), state, api.current.getFiles())); }
     }
-    const scene = await sceneQueue.current?.flush() ?? true;
-    const library = await libraryQueue.current?.flush() ?? true;
+    const scene = automatic && sceneQueue.current?.error ? false : await sceneQueue.current?.flush() ?? true;
+    const library = automatic && libraryQueue.current?.error ? false : await libraryQueue.current?.flush() ?? true;
     return scene && library;
   }
   function schedule() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
-      if (!sceneQueue.current?.error && !libraryQueue.current?.error) void flush();
+      if (!navigating.current) void flush(true);
     }, 600);
   }
   function sceneChanged(elements: readonly ExcalidrawElement[], state: AppState, files: BinaryFiles) {
@@ -102,7 +102,9 @@ export default function Canvases({ sidebar, active }: { sidebar: HTMLElement | n
   function select(canvas: CanvasDocument) {
     selectedId.current = canvas.id; api.current = null; scenePending.current = false; observed.current = null;
     sceneQueue.current = new CanvasSaveQueue(canvas.revision, canvas.scene, async request => {
-      const saved = (await command({ operation: 'save', id: canvas.id, requestId: request.requestId, expectedRevision: request.expectedRevision, scene: request.value })).saved!;
+      const reply = await command({ operation: 'save', id: canvas.id, requestId: request.requestId, expectedRevision: request.expectedRevision, scene: request.value });
+      if (reply.rejected) return { rejected: reply.rejected };
+      const saved = reply.saved!;
       setCanvases(current => current.map(item => item.id === saved.id ? saved : item));
       if (selectedId.current === canvas.id && api.current && !api.current.isDestroyed) {
         let updated = false;
@@ -122,12 +124,20 @@ export default function Canvases({ sidebar, active }: { sidebar: HTMLElement | n
     navigating.current = true; setBusy(true); setError(null); setMenu(null);
     try { if (await flush()) await work(); }
     catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
-    finally { navigating.current = false; setBusy(false); }
+    finally {
+      navigating.current = false;
+      setBusy(false);
+      // A rename may have advanced the revision while the editor emitted another change.
+      if (scenePending.current || libraryQueue.current?.dirty) schedule();
+    }
   }
   async function load() {
       const library = (await command({ operation: 'get_library' })).library!;
       libraryItems.current = library.items as LibraryItems;
-      libraryQueue.current = new CanvasSaveQueue(library.revision, libraryItems.current, async request => (await command({ operation: 'save_library', requestId: request.requestId, expectedRevision: request.expectedRevision, items: request.value })).libraryRevision!, changed);
+      libraryQueue.current = new CanvasSaveQueue(library.revision, libraryItems.current, async request => {
+        const reply = await command({ operation: 'save_library', requestId: request.requestId, expectedRevision: request.expectedRevision, items: request.value });
+        return reply.rejected ? { rejected: reply.rejected } : reply.libraryRevision!;
+      }, changed);
       const list = (await command({ operation: 'list' })).canvases!; setCanvases(list);
       const id = list.find(item => item.id === localStorage.getItem('mixcat.canvas.selected'))?.id ?? list[0]?.id;
       if (id) select((await command({ operation: 'read', id })).canvas!);
@@ -137,7 +147,7 @@ export default function Canvases({ sidebar, active }: { sidebar: HTMLElement | n
     if (!active || loaded || navigating.current) return;
     void perform(load);
   }, [active, loaded]);
-  useEffect(() => { if (!active) void flush(); }, [active]);
+  useEffect(() => { if (!active && !navigating.current) void flush(); }, [active]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   useEffect(() => {
     if (!menu) return;
@@ -194,7 +204,7 @@ export default function Canvases({ sidebar, active }: { sidebar: HTMLElement | n
       <MainMenu><MainMenu.DefaultItems.LoadScene /><MainMenu.DefaultItems.SaveToActiveFile /><MainMenu.DefaultItems.Export /><MainMenu.DefaultItems.SaveAsImage /><MainMenu.DefaultItems.CommandPalette /><MainMenu.DefaultItems.SearchMenu /><MainMenu.DefaultItems.Help /><MainMenu.DefaultItems.ClearCanvas /><MainMenu.Separator /><MainMenu.DefaultItems.Preferences /><MainMenu.ItemCustom><select className="dropdown-select dropdown-select__language" aria-label="选择语言" style={{ width: '100%' }} value={language} onChange={event => { setLanguage(event.target.value); localStorage.setItem('mixcat.canvas.language', event.target.value); }}>{languages.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}</select></MainMenu.ItemCustom></MainMenu>
       <WelcomeScreen><WelcomeScreen.Hints.MenuHint>导出、首选项、语言……</WelcomeScreen.Hints.MenuHint><WelcomeScreen.Hints.ToolbarHint /><WelcomeScreen.Hints.HelpHint /><WelcomeScreen.Center><WelcomeScreen.Center.Logo /><WelcomeScreen.Center.Heading>您的绘图已自动保存在本地。<br />每张画布的内容与视图会独立保存。<br />您也可以将工作保存到一个文件。</WelcomeScreen.Center.Heading><WelcomeScreen.Center.Menu><WelcomeScreen.Center.MenuItemLoadScene /><WelcomeScreen.Center.MenuItemHelp /></WelcomeScreen.Center.Menu></WelcomeScreen.Center></WelcomeScreen>
     </Excalidraw> : <div className="canvas-empty"><Icon name="canvas" size={36} /><span>{loaded ? '创建一张画布，开始绘图' : '正在读取画布…'}</span><button className="button secondary" disabled={busy || !loaded} onClick={create}>新建画布</button></div>}
-    {(error || saveError) && <div className="canvas-notice" role="alert"><span>{error ?? saveError}</span><button className="button secondary compact" onClick={() => { setError(null); if (!loaded) { void perform(load); } else void flush(); }}>重试</button></div>}
+    {(error || saveError) && <div className="canvas-notice" role="alert"><span>{error ?? saveError}</span><button className="button secondary compact" disabled={busy} onClick={() => { setError(null); if (!loaded) { void perform(load); } else void flush(); }}>重试</button></div>}
     {menu && createPortal(<div className="canvas-actions" ref={menuRef} role="menu" style={{ left: menu.x, top: menu.y }}>{(['rename', 'delete'] as const).map(operation => <button key={operation} role="menuitem" onClick={() => { setAction({ operation, canvas: menu.canvas }); setName(menu.canvas.name); setMenu(null); }}>{operation === 'rename' ? '重命名' : '删除'}</button>)}</div>, window.document.body)}
     {action && <Dialog title={action.operation === 'rename' ? '重命名画布' : '删除画布'} onClose={() => { if (!busy) setAction(null); }}>{action.operation === 'rename' ? <form className="form-stack" onSubmit={event => { event.preventDefault(); void submitAction(); }}><label>画布名称<input autoFocus required maxLength={200} value={name} onChange={event => setName(event.target.value)} /></label><div className="modal-actions"><button className="button primary" disabled={busy || !name.trim()}>保存</button></div></form> : <><p>确定删除“{action.canvas.name}”？画布内容将永久删除。</p><div className="modal-actions"><button className="button secondary" disabled={busy} onClick={() => setAction(null)}>取消</button><button className="button primary danger-button" disabled={busy} onClick={() => void submitAction()}>删除画布</button></div></>}</Dialog>}
   </div>;

@@ -52,7 +52,7 @@ export function runtimeEnvironment(cwd: string, home: string): NodeJS.ProcessEnv
     if (stat?.isDirectory()) directories.push(...readdirSync(directory).map(entry => path.join(directory, entry)));
   }
   const dirs = {
-    CODEX_HOME: target, TEMP: path.join(target, 'tmp'), TMP: path.join(target, 'tmp'),
+    CODEX_HOME: target, TEMP: path.join(target, 'tmp'), TMP: path.join(target, 'tmp'), TMPDIR: path.join(target, 'tmp'),
     XDG_CACHE_HOME: path.join(target, 'cache'), XDG_CONFIG_HOME: path.join(target, 'config'),
     XDG_DATA_HOME: path.join(target, 'data'), HOME: path.join(target, 'profile'),
     USERPROFILE: path.join(target, 'profile'), APPDATA: path.join(target, 'appdata'),
