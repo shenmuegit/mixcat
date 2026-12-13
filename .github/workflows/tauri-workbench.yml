@@ -171,7 +171,7 @@ jobs:
           exit $code
 
       - name: Summarize macOS application crash
-        if: failure() && runner.os == 'macOS' && steps.frontend.outcome == 'failure'
+        if: failure() && runner.os == 'macOS' && steps.frontend.outcome != 'skipped'
         run: |
           $ErrorActionPreference = 'Stop'
           $script = @'
@@ -211,12 +211,13 @@ jobs:
                   if isinstance(thread, int) and thread < len(detail.get("threads", [])):
                       images = detail.get("usedImages", [])
                       frames = []
-                      for frame in detail["threads"][thread].get("frames", [])[:24]:
-                          symbol = frame.get("symbol")
+                      fault = detail["threads"][thread]
+                      entry["thread"] = fault.get("name") or fault.get("queue") or thread
+                      for frame in fault.get("frames", [])[:40]:
                           image = frame.get("imageIndex")
                           module = images[image].get("name") if isinstance(image, int) and image < len(images) else None
-                          if symbol and "0x" not in symbol:
-                              frames.append({"module": module, "function": symbol})
+                          frames.append({"module": module, "function": frame.get("symbol"),
+                                         "imageOffset": frame.get("imageOffset")})
                       entry["symbolicFrames"] = frames
               except (ValueError, TypeError):
                   entry["summaryError"] = "Unrecognized diagnostic report format"

@@ -53,6 +53,15 @@ function run(command, args, env, label, timeout = 90_000) {
       finished = true;
       clearTimeout(timer);
       closeSync(output); closeSync(errors);
+      if (error && env.MIXCAT_VERIFY_REPORT) {
+        const milestones = readFileSync(join(session, label + '.stdout.log'), 'utf8').split(/\r?\n/)
+          .filter(line => /^(desktop ready|workbench page loaded|workbench verification (started|result received|receipt saved))$/.test(line));
+        const folder = join(session, '.mixcat', 'canvases', 'exports');
+        summary.failedLaunch = {
+          label, milestones, panelPages, receiptSaved: existsSync(env.MIXCAT_VERIFY_REPORT),
+          canvasExports: existsSync(folder) ? readdirSync(folder).filter(name => /\.(excalidraw|svg|png)$/.test(name)).length : 0,
+        };
+      }
       error ? fail(error) : done();
     };
     child.once('error', finish);
@@ -210,6 +219,7 @@ async function verifyLifecycle(ready, expected, scheduled) {
 }
 
 const summary = { ok: false, platform: process.platform, source: 'rust-engine', launches: [] };
+const panelPages = [];
 let engine;
 let panels;
 try {
@@ -219,6 +229,7 @@ try {
   const projectRoot = insideProject(workbench, expected.project.root);
   if (!lifecycle) {
     panels = createServer((request,response) => {
+      if (request.url === '/one' || request.url === '/two') panelPages.push(request.url);
       response.writeHead(200, { 'Content-Type': 'text/html' });
       response.end('<title>Mixcat ' + (request.url === '/one' ? 'One' : 'Two') + '</title><p>panel</p>');
     });
