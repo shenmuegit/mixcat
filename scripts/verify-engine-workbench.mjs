@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { openSync, closeSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { openSync, closeSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
@@ -15,6 +16,7 @@ const environment = {
   TSX_DISABLE_CACHE: '1', NODE_DISABLE_COMPILE_CACHE: '1',
 };
 delete environment.MIXCAT_ENGINE_READY;
+delete environment.MIXCAT_VERIFY_ENGINE_PHASE;
 const target = insideProject(root, resolve(process.env.CARGO_TARGET_DIR ?? join(scratch, 'target')));
 const engineBinary = insideProject(root, resolve(process.env.MIXCAT_ENGINE_BINARY
   ?? join(target, 'release', process.platform === 'win32' ? 'mixcat-engine.exe' : 'mixcat-engine')));
@@ -55,10 +57,10 @@ function run(command, args, env, label, timeout = 90_000) {
   });
 }
 
-function startEngine(workbench) {
+function startEngine(workbench, env = environment) {
   const errors = openSync(join(session, 'engine.stderr.log'), 'w');
   const child = spawn(engineBinary, ['--workbench', workbench], {
-    cwd: root, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', errors],
+    cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', errors],
   });
   closeSync(errors);
   const ready = new Promise((done, fail) => {
@@ -90,13 +92,95 @@ function startEngine(workbench) {
   return { child, ready };
 }
 
+function readProject(ready, projectId) {
+  return new Promise((done, fail) => {
+    const [host, port] = ready.address.split(':');
+    const socket = createConnection({ host, port: Number(port) });
+    const id = 'verify-background-' + crypto.randomUUID();
+    let buffer = '', finished = false;
+    function finish(error, value) {
+      if (finished) return;
+      finished = true; socket.destroy();
+      error ? fail(error) : done(value);
+    }
+    socket.setTimeout(10_000, () => finish(Error('The background snapshot exceeded its deadline.')));
+    socket.once('error', () => finish(Error('Could not read the continuing engine.')));
+    socket.once('connect', () => socket.write(JSON.stringify({ token: ready.token, id,
+      envelope: { id, command: { type: 'snapshot', projectId, background: true } },
+    }) + '\n'));
+    socket.on('data', chunk => {
+      buffer += chunk.toString('utf8');
+      const newline = buffer.indexOf('\n');
+      if (newline < 0) return;
+      try {
+        const reply = JSON.parse(buffer.slice(0, newline));
+        if (reply.id !== id || reply.error || !reply.result?.snapshot?.selected) throw Error('Invalid background snapshot.');
+        finish(null, reply.result.snapshot.selected);
+      } catch { finish(Error('The continuing engine did not return the project.')); }
+    });
+    socket.once('end', () => finish(Error('The background snapshot ended without a reply.')));
+  });
+}
+
+async function verifyLifecycle(ready, expected) {
+  const launches = [];
+  for (const phase of ['running', 'completed']) {
+    const reportPath = join(session, 'workflow-' + phase + '.json');
+    await run(desktopBinary, [], {
+      ...environment,
+      MIXCAT_ENGINE_READY: JSON.stringify(ready),
+      MIXCAT_VERIFY_REPORT: reportPath,
+      MIXCAT_VERIFY_ENGINE_PHASE: phase,
+      MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
+    }, 'workflow-' + phase);
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    assert.equal(report.ok, true);
+    assert.equal(report.frontend.source, 'rust-engine');
+    assert.equal(report.frontend.workflow.phase, phase);
+    assert.equal(report.frontend.workflow.threadId, 'thread-existing');
+    assert.equal(report.frontend.workflow.turnId, 'turn-1');
+    assert.equal(engine.child.exitCode, null);
+    launches.push(report);
+    if (phase === 'running') {
+      const before = await readProject(ready, expected.project.id);
+      const task = before.tasks.find(task => task.id === report.frontend.workflow.taskId);
+      assert.equal(task.status, 'running');
+      // Release the native result after the running-task desktop has exited.
+      writeFileSync(insideProject(root, join(expected.project.root, 'release-turn')), 'complete');
+      const deadline = Date.now() + 30_000;
+      let completed = false;
+      while (Date.now() < deadline) {
+        const snapshot = await readProject(ready, expected.project.id);
+        if (snapshot.tasks.find(candidate => candidate.id === task.id)?.status === 'completed'
+          && snapshot.conversation.some(entry => entry.taskId === task.id && entry.text === '独立引擎执行完成')) {
+          completed = true; break;
+        }
+        await new Promise(done => setTimeout(done, 100));
+      }
+      assert.equal(completed, true, 'the same task finishes while no desktop is running');
+    }
+  }
+  const started = launches[0].frontend.workflow, restored = launches[1].frontend.workflow;
+  assert.equal(restored.taskId, started.taskId);
+  assert.equal(restored.output, '独立引擎执行完成');
+  assert.equal(launches[0].chromiumVersion, launches[1].chromiumVersion);
+  return { enginePid: engine.child.pid, taskId: started.taskId, threadId: started.threadId,
+    turnId: started.turnId, completedWhileClosed: true, launches };
+}
+
 const summary = { ok: false, platform: process.platform, source: 'rust-engine', launches: [] };
 let engine;
 try {
   const workbench = projectDirectory(session, 'workbench');
   await run(process.execPath, ['--import', 'tsx', 'native/engine/tests/generate-project.ts', workbench], environment, 'generate-project');
   const expected = JSON.parse(readFileSync(join(workbench, 'expected.json'), 'utf8')).snapshot.selected;
-  engine = startEngine(workbench);
+  const projectRoot = insideProject(workbench, expected.project.root);
+  const hostHome = projectDirectory(workbench, 'host-codex');
+  writeFileSync(join(hostHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'fixture-access', account_id: 'fixture-account' } }));
+  for (const directory of [workbench, projectRoot]) {
+    copyFileSync(join(root, 'native/engine/tests/workflow-server.cjs'), insideProject(root, join(directory, 'app-server')));
+  }
+  engine = startEngine(workbench, { ...environment, MIXCAT_CODEX: process.execPath, MIXCAT_HOST_CODEX_HOME: hostHome });
   const ready = await engine.ready;
   // The token is passed to the native host only, never to a page or evidence file.
   for (const phase of ['open', 'reopen']) {
@@ -123,6 +207,7 @@ try {
     summary.launches.push({ phase, exitCode: 0, engineStillRunning: true, ...report });
   }
   assert.equal(summary.launches[0].chromiumVersion, summary.launches[1].chromiumVersion);
+  summary.lifecycle = await verifyLifecycle(ready, expected);
   summary.ok = true;
 } catch (error) {
   summary.error = error instanceof Error ? error.message : String(error);

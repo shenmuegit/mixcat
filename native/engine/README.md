@@ -1,8 +1,23 @@
-# Rust 项目快照入口
+# Rust 项目与原生节点执行
+
+以 `mixcat-engine --workbench <已有工作台目录>` 独立启动，使用 `MIXCAT_CODEX` 指定 Codex 可执行文件，默认从系统 PATH 查找。执行普通文本节点时，优先使用工作台自身保存的账号，否则读取本机 Codex 登录。项目原生会话使用自己的 `.mixcat/codex`，登录凭据通过原生连接传递。
+
+## 任务、命令和更新
+
+连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。带有尚未接入的节点工具、计划、技能或插件的请求会得到明确错误。附件、工作项上下文和条件边协作由后续迁移批次接入。
+
+以下请求分别用于发送消息和等待该项目的下一次更新。订阅携带上次收到的 generation 和 revision，返回完整 `AppUpdate`，十秒内无变化时返回 `null`。客户端可用最新版本继续等待。断开客户端连接只结束该连接的读取。原生执行中断且结果无法确认时，引擎将任务置为 `needs_reconciliation`，等待核对。
+
+```json
+{"token":"<ready 中的 token>","id":"request-3","envelope":{"id":"send-1","command":{"type":"send_message","projectId":"<项目编号>","nodeId":"<节点编号>","mode":"codex","input":[{"type":"text","text":"检查已有正文","text_elements":[]}]}}}
+{"token":"<ready 中的 token>","id":"request-4","subscribe":true,"projectId":"<项目编号>","generation":1,"revision":2}
+```
+
+运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test workflow` 验证已有项目执行、控制、重连和原版重新读取。测试使用工作台内的临时项目、测试账号和受控 stdio 子进程。
 
 ## 项目写入库
 
-`mixcat_engine::store::ProjectStore` 为后续工作流执行器提供项目状态提交。`open(root)` 先取得与旧 TypeScript 实现共用的 `writer.sqlite` 排他事务，再读取已有项目状态。项目及祖先目录的删除围栏在打开、取得所有权和提交时检查。
+`mixcat_engine::store::ProjectStore` 为工作流执行器提供项目状态提交。`open(root)` 先取得与旧 TypeScript 实现共用的 `writer.sqlite` 排他事务，再读取已有项目状态。项目及祖先目录的删除围栏在打开、取得所有权和提交时检查。
 
 调用 `current()` 读取可信状态，调用 `candidate()` 得到独立候选副本。`commit(candidate)` 先校验候选，然后在 SQLite 事务中用上次读到的原始 body 做条件更新。COMMIT 成功后才替换可信状态，数据库失败或 body 过期时保留原状态。`StoreError::Busy` 表示其他所有者仍持有项目，`StoreError::Stale` 表示磁盘版本已经变化。丢弃 store 会释放所有权。schema 1–3 的既有数据在持有所有权后迁入兼容的 schema 4。
 
@@ -17,7 +32,7 @@ store.commit(candidate)?;
 
 以 `mixcat-engine --workbench <已有工作台目录>` 启动。工作台和登记项目沿用现有本地绝对目录及非 C 盘限制。程序从 `.runtime/client/projects.json` 读取项目登记，校验项目数据库和旁文件均为无链接的普通文件。重复读取主文件与 WAL 确认数据稳定后，将它们复制到所属项目的 `.mixcat/read-snapshots/` 临时目录，再用 SQLite 读取副本。SQLite 自行创建的 WAL/SHM 也位于副本目录，读取结束后清理。源文件变化导致两次内容不一致时重试，持续变化的项目列为待重试的不可用项目。schema 1–4 的历史缺省字段在内存中转换。
 
-当前公开命令为 `snapshot`，命令回执通过 `inspectId` 查询。请求和结果沿用 `src/shared/types.ts` 中的 `CommandEnvelope`、`AppReply`、`CommandReceipt`。一次成功的快照请求会递增 revision，相同命令编号重试返回已受理的原结果。回执沿用原分派器的 120 秒、32 条已完成记录窗口。
+请求和结果沿用 `src/shared/types.ts` 中的 `CommandEnvelope`、`AppReply`、`CommandReceipt`。切换项目及状态提交都会推进版本。回执沿用原分派器的 120 秒、32 条已完成记录窗口。在此窗口内以相同命令编号重试返回原结果。
 
 启动方通过专属 stdout 管道接收一条 `ready` JSON，其中包含临时 loopback 地址和随机 256 位 token。启动方持有 token，在每次连接的请求中传入。服务验证 token 后才处理命令或返回项目内容。该步骤建立启动方到引擎的私有凭据交接，桌面重开时如何发现已有引擎由后续连接任务接入。
 

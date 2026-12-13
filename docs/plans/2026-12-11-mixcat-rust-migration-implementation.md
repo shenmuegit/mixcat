@@ -33,11 +33,11 @@
 
 ## 实施进度
 
-截至 2026-12-11，`main` 已完成任务 1 和 2。双平台工作台验证通过后，后续宿主采用 Tauri 3 + CEF。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
+截至 2026-12-13，任务 1 和 2 已完成。双平台工作台验证通过后，后续宿主采用 Tauri 3 + CEF。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
 
 任务 2 的迁移清单已按公开入口逐项列出当前实现、测试及 Rust 去向。[77 项业务命令](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617933377) · [18 项桌面接口与 21 个 IPC 名称](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617934434)
 
-任务 3 已合入 Codex 子进程通信和项目事务写入。下一步从引擎的命令入口发起任务，验证客户端断开期间同一次执行继续推进，并在重连后读回结果。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495)
+任务 3 已接通普通文本节点的原生派发、暂停、继续、停止、历史保存与更新订阅。Windows 工作台实测在执行中正常退出，引擎收到受控结果并完成任务，重新打开后界面显示同一任务的结果。另用本机已配置的 Codex 在空白测试项目完成一次真实会话。条件边工具、MCP 投递及其回执仍待迁入。当前正式启动入口仍为 Electron，按任务 8 切换。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495) · [原生节点执行](https://github.com/shenmuegit/mixcat/issues/501)
 
 ## 1　验证候选桌面宿主
 
@@ -53,7 +53,7 @@
 
 ## 3　迁移工作流、Codex 会话与节点协作
 
-- [ ] 在 `native/engine/tests/workflow.rs` 固定一条已有工作流的行为。由客户端发起任务，收到执行中状态后断开，再让原生会话返回结果。断言同一任务继续推进，重连可读到这一结果。以 `tests/workflow.test.ts`、`tests/native-conversation.test.ts` 和 `tests/mcp.test.ts` 中的既有行为为参照。
+- [x] 在 `native/engine/tests/workflow.rs` 固定一条已有工作流的行为。由客户端发起任务，收到执行中状态后断开，再让原生会话返回结果。断言同一任务继续推进，重连可读到这一结果。以 `tests/workflow.test.ts`、`tests/native-conversation.test.ts` 和 `tests/mcp.test.ts` 中的既有行为为参照。
 - [ ] 分两批移植并分别提交。第一批将 `engine.ts`、`native-runtime.ts`、`codex.ts` 的启动、暂停、继续、停止及会话回包处理移入 `native/engine/src/workflow.rs` 和 `codex.rs`。第二批将条件边工具、MCP 投递及回执移入 `mcp.rs`。沿用既有任务、Thread、Turn 标识和未确认执行的恢复语义。引擎持有 Codex 子进程，并从任务 2 的连接上向订阅方发送现有 `AppUpdate`。
 - [ ] 每批先跑对应失败用例，再运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test workflow`。检查已受理命令的回执、节点交接的接收记录，以及重新连接后原任务的进度。受控 Codex 回包用于可重复的回归。交付时再用配置好的原生会话核对实际接入。
 

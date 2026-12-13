@@ -2,10 +2,13 @@ mod commands;
 mod connection;
 mod files;
 mod history;
+mod native_session;
 mod paths;
 mod project;
 mod state;
 mod storage;
+mod workflow;
+mod workflow_state;
 
 use std::{env, path::PathBuf};
 

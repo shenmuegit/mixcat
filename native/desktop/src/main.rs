@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod verification;
 mod engine_connection;
+mod verification;
 
 use std::{
     env, fs,
@@ -116,10 +116,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .manage(engine)
         .invoke_handler(tauri::generate_handler![
             verification::verification_enabled,
+            verification::verification_engine_phase,
             verification::complete_verification,
             engine_connection::engine_connected,
             engine_connection::engine_command,
             engine_connection::engine_inspect,
+            engine_connection::engine_subscribe,
         ])
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

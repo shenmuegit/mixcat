@@ -9,12 +9,14 @@ async function openWorkbench() {
   window.mixcat = connected ? createEngineWorkbenchApi({
     command: envelope => invoke('engine_command', { envelope }),
     inspect: id => invoke('engine_inspect', { id }),
+    poll: cursor => invoke('engine_subscribe', { cursor }),
   }) : createWorkbenchFixtureApi();
   await import('../../../src/renderer/main');
   if (!await invoke<boolean>('verification_enabled')) return;
   let report;
   try {
-    report = connected ? await verifyEngineWorkbench(window.mixcat) : await verifyWorkbench();
+    const phase = connected ? await invoke<string | null>('verification_engine_phase') : null;
+    report = connected ? await verifyEngineWorkbench(window.mixcat, phase) : await verifyWorkbench();
   } catch (error) {
     report = { ok: false, error: String(error) };
   }

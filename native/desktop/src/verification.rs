@@ -14,6 +14,7 @@ pub struct Verification {
     completed: AtomicBool,
     pending_exit: AtomicBool,
     exit_code: AtomicI32,
+    engine_phase: Option<String>,
 }
 
 impl Verification {
@@ -23,6 +24,7 @@ impl Verification {
             completed: AtomicBool::new(false),
             pending_exit: AtomicBool::new(false),
             exit_code: AtomicI32::new(0),
+            engine_phase: std::env::var("MIXCAT_VERIFY_ENGINE_PHASE").ok(),
         }
     }
 
@@ -51,6 +53,18 @@ pub fn verification_enabled(state: State<'_, Verification>) -> bool {
         println!("workbench verification started");
     }
     enabled
+}
+
+#[tauri::command]
+pub fn verification_engine_phase(state: State<'_, Verification>) -> Result<Option<String>, String> {
+    if !state.enabled() {
+        return Err("Workbench verification is disabled".into());
+    }
+    match state.engine_phase.as_deref() {
+        None => Ok(None),
+        Some("running" | "completed") => Ok(state.engine_phase.clone()),
+        _ => Err("Invalid engine lifecycle verification phase".into()),
+    }
 }
 
 fn full_chromium_version(app: &AppHandle) -> Result<String, String> {
