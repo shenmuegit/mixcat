@@ -24,6 +24,15 @@ const state: ProjectState = {
   messages: [], workflowReceipts: [], runId: 'run-private', maxSteps: 8,
   reviewPolicy: { revision: 0, checkpoints: [] }, humanReviews: [],
 };
+if (variant === 'edges') {
+  const tools = ['get_project_context', 'get_delivery', 'read_history', 'complete_task'] as const;
+  state.nodes[0].tools = [...tools];
+  state.nodes.push({ ...definition, id:'node-write', name:'编写', threads:{}, tools:[...tools], status:'idle' });
+  state.edges = [
+    { id:'out',sourceNodeId:'node-review',targetNodeId:'node-write',condition:'需要撰写正文时发送',revision:1 },
+    { id:'back',sourceNodeId:'node-write',targetNodeId:'node-review',condition:'完成撰写后回复',revision:1 },
+  ];
+}
 if (variant === 'fresh') {
   state.nodes[0].threads = {};
   state.nodes[0].status = 'idle';

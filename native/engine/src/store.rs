@@ -2,6 +2,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde_json::Value;
 use std::{
     fmt, fs,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -46,6 +47,98 @@ fn require_writable(root: &Path) -> Result<(), StoreError> {
         }
     }
     Ok(())
+}
+
+struct ArtifactTemporary(PathBuf);
+impl Drop for ArtifactTemporary {
+    fn drop(&mut self) {
+        if crate::paths::check_path(&self.0).is_ok() {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+fn same_artifact(path: &Path, body: &[u8]) -> Result<bool, StoreError> {
+    let Some(mut file) = crate::files::checked_file(path, false).map_err(StoreError::Invalid)?
+    else {
+        return Ok(false);
+    };
+    let mut previous = Vec::new();
+    file.read_to_end(&mut previous)
+        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+    if previous != body {
+        return Err(StoreError::Invalid("已交付的成果不能被覆盖。".into()));
+    }
+    Ok(true)
+}
+
+/// Match JSON.stringify for persisted JSON values, including JavaScript's number
+/// format and integer property enumeration. Other string keys keep insertion order.
+pub fn javascript_json(value: &Value, pretty: bool) -> String {
+    fn index(key: &str) -> Option<u32> {
+        key.parse::<u32>()
+            .ok()
+            .filter(|index| *index != u32::MAX && index.to_string() == key)
+    }
+    fn render(value: &Value, depth: usize, pretty: bool, body: &mut String) {
+        let indent = |body: &mut String, depth| {
+            if pretty {
+                body.push('\n');
+                body.push_str(&"  ".repeat(depth));
+            }
+        };
+        match value {
+            Value::Number(number) => {
+                let mut buffer = ryu_js::Buffer::new();
+                body.push_str(
+                    buffer.format_finite(number.as_f64().expect("JSON numbers are finite")),
+                );
+            }
+            Value::Array(items) => {
+                body.push('[');
+                for (position, item) in items.iter().enumerate() {
+                    if position > 0 {
+                        body.push(',');
+                    }
+                    indent(body, depth + 1);
+                    render(item, depth + 1, pretty, body);
+                }
+                if !items.is_empty() {
+                    indent(body, depth);
+                }
+                body.push(']');
+            }
+            Value::Object(fields) => {
+                let mut fields = fields.iter().collect::<Vec<_>>();
+                fields.sort_by_key(|(key, _)| {
+                    index(key).map(|index| (false, index)).unwrap_or((true, 0))
+                });
+                body.push('{');
+                for (position, (key, value)) in fields.iter().enumerate() {
+                    if position > 0 {
+                        body.push(',');
+                    }
+                    indent(body, depth + 1);
+                    body.push_str(
+                        &serde_json::to_string(key).expect("JSON string keys are serializable"),
+                    );
+                    body.push(':');
+                    if pretty {
+                        body.push(' ');
+                    }
+                    render(value, depth + 1, pretty, body);
+                }
+                if !fields.is_empty() {
+                    indent(body, depth);
+                }
+                body.push('}');
+            }
+            _ => body.push_str(&serde_json::to_string(value).expect("JSON scalar is serializable")),
+        }
+    }
+    let mut body = String::new();
+    render(value, 0, pretty, &mut body);
+    body
 }
 
 pub struct ProjectStore {
@@ -109,6 +202,80 @@ impl ProjectStore {
     }
     pub fn candidate(&self) -> Value {
         self.current().clone()
+    }
+    /// Save the immutable completion artifact using the legacy project-local filename.
+    pub fn artifact(&self, task_id: &str, value: &Value) -> Result<(), StoreError> {
+        if task_id.is_empty()
+            || !task_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            return Err(StoreError::Invalid("无效成果标识。".into()));
+        }
+        require_writable(&self.root)?;
+        let directory = self.root.join(".mixcat/artifacts");
+        crate::paths::check_path(&directory).map_err(StoreError::Invalid)?;
+        fs::create_dir_all(&directory).map_err(|error| StoreError::Invalid(error.to_string()))?;
+        crate::paths::check_path(&directory).map_err(StoreError::Invalid)?;
+        let destination = directory.join(format!("{task_id}.json"));
+        let body = javascript_json(value, true).into_bytes();
+        if same_artifact(&destination, &body)? {
+            return Ok(());
+        }
+        let temporary = loop {
+            let mut random = [0u8; 16];
+            getrandom::fill(&mut random).map_err(|error| StoreError::Invalid(error.to_string()))?;
+            let name = random
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            let path = directory.join(format!("{task_id}.{name}.tmp"));
+            crate::paths::check_path(&path).map_err(StoreError::Invalid)?;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
+                Ok(mut file) => {
+                    let temporary = ArtifactTemporary(path);
+                    file.write_all(&body)
+                        .and_then(|_| file.sync_all())
+                        .map_err(|error| StoreError::Invalid(error.to_string()))?;
+                    break temporary;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(StoreError::Invalid(error.to_string())),
+            }
+        };
+        require_writable(&self.root)?;
+        crate::paths::check_path(&directory).map_err(StoreError::Invalid)?;
+        crate::files::checked_file(&temporary.0, true).map_err(StoreError::Invalid)?;
+        // Publishing a link to our fully flushed temporary file is atomic and never
+        // replaces an existing destination. Remove our temporary name immediately;
+        // accepted artifacts are checked as ordinary files with a single link.
+        match fs::hard_link(&temporary.0, &destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                return same_artifact(&destination, &body).and_then(|exists| {
+                    if exists {
+                        Ok(())
+                    } else {
+                        Err(StoreError::Invalid("成果文件并发写入冲突，请重试。".into()))
+                    }
+                });
+            }
+            Err(error) => return Err(StoreError::Invalid(error.to_string())),
+        }
+        fs::remove_file(&temporary.0).map_err(|error| StoreError::Invalid(error.to_string()))?;
+        crate::files::checked_file(&destination, true).map_err(StoreError::Invalid)?;
+        #[cfg(unix)]
+        fs::File::open(&directory)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| StoreError::Invalid(error.to_string()))?;
+        Ok(())
     }
     /// Publishes a candidate to the owner only after its conditional transaction commits.
     pub fn commit(&mut self, candidate: Value) -> Result<(), StoreError> {

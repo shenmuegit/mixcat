@@ -19,17 +19,30 @@ pub fn validate_node(state: &Value, node_id: &str) -> Result<(), String> {
     if state["project"]["template"] == "comfyui" {
         return Err("ComfyUI 执行尚待迁移，请先使用原工作台。".into());
     }
-    if list(state, "edges")
-        .iter()
-        .any(|edge| edge["sourceNodeId"] == node_id)
-    {
-        return Err("节点条件边工具尚待迁移，请先使用原工作台。".into());
-    }
     validate_definition(node)
 }
 
 fn validate_definition(node: &Value) -> Result<(), String> {
-    for field in ["tools", "skills", "plugins"] {
+    if !node["tools"].is_null()
+        && !node["tools"].as_array().is_some_and(|tools| {
+            tools.iter().all(|tool| {
+                tool.as_str().is_some_and(|tool| {
+                    [
+                        "get_project_context",
+                        "complete_task",
+                        "get_delivery",
+                        "read_history",
+                        "send_message",
+                        "handoff",
+                    ]
+                    .contains(&tool)
+                })
+            })
+        })
+    {
+        return Err("节点配置了尚待迁移的工作流工具，请先使用原工作台。".into());
+    }
+    for field in ["skills", "plugins"] {
         if !node[field].is_null() && !node[field].as_array().is_some_and(Vec::is_empty) {
             return Err(format!("节点配置的 {field} 尚待迁移，请先使用原工作台。"));
         }
@@ -46,9 +59,25 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
     let node_id = task["nodeId"].as_str().ok_or("任务节点编号不正确。")?;
     validate_node(state, node_id)?;
     validate_definition(&task["nodeSnapshot"])?;
+    if !task["incomingMessageId"].is_null() {
+        let message = list(state, "messages")
+            .iter()
+            .find(|message| {
+                message["message_id"] == task["incomingMessageId"]
+                    && message["toNodeId"] == node_id
+                    && message["target_task_id"] == task_id
+            })
+            .ok_or("协作任务缺少已受理的消息记录，需要核对。")?;
+        if task["input"] != message["request"]["content"]
+            || !message["workContext"].is_null()
+            || !list(message, "attachments").is_empty()
+            || !task["nativeInput"].is_array()
+        {
+            return Err("协作任务的输入或未迁移上下文需要核对。".into());
+        }
+    }
     if task["nodeSnapshot"]["id"] != node_id
         || task["mode"] != "codex"
-        || !task["incomingMessageId"].is_null()
         || !task["workContext"].is_null()
         || !task["terminal"].is_null()
         || task["nativeInput"].as_array().is_some_and(|items| {
@@ -65,7 +94,16 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn dependencies(state: &Value, node_id: &str) -> Vec<Value> {
+fn latest_review<'a>(state: &'a Value, checkpoint: &Value) -> Option<&'a Value> {
+    // The TypeScript reducer keeps the first review on a version tie.
+    list(state, "humanReviews")
+        .iter()
+        .rev()
+        .filter(|review| review["checkpointId"] == *checkpoint)
+        .max_by_key(|review| review["version"].as_u64().unwrap_or(0))
+}
+
+pub(crate) fn dependencies(state: &Value, node_id: &str) -> Vec<Value> {
     let points = list(&state["reviewPolicy"], "checkpoints");
     let mut required: HashSet<String> = points
         .iter()
@@ -94,9 +132,7 @@ fn dependencies(state: &Value, node_id: &str) -> Vec<Value> {
     }
     let mut result: Vec<Value> = points.iter().filter(|point| required.contains(point["id"].as_str().unwrap_or("")))
         .map(|point| {
-            let latest = list(state, "humanReviews").iter()
-                .filter(|review| review["checkpointId"] == point["id"])
-                .max_by_key(|review| review["version"].as_u64().unwrap_or(0))
+            let latest = latest_review(state,&point["id"])
                 .filter(|review| review["checkpointRevision"] == point["revision"]);
             json!({"checkpointId":point["id"],"checkpointRevision":point["revision"],
                 "reviewId":latest.map(|review| &review["id"]),"version":latest.map(|review| &review["version"])})
@@ -107,7 +143,7 @@ fn dependencies(state: &Value, node_id: &str) -> Vec<Value> {
     result
 }
 
-fn review_ready(state: &Value, dependencies: &[Value]) -> bool {
+pub(crate) fn review_ready(state: &Value, dependencies: &[Value]) -> bool {
     fn check(state: &Value, dependency: &Value, path: &HashSet<String>) -> bool {
         let Some(checkpoint) = dependency["checkpointId"].as_str() else {
             return false;
@@ -129,10 +165,7 @@ fn review_ready(state: &Value, dependencies: &[Value]) -> bool {
         {
             return false;
         }
-        let latest = list(state, "humanReviews")
-            .iter()
-            .filter(|review| review["checkpointId"] == checkpoint)
-            .max_by_key(|review| review["version"].as_u64().unwrap_or(0));
+        let latest = latest_review(state, &dependency["checkpointId"]);
         if review["checkpointId"] != checkpoint
             || review["checkpointRevision"] != dependency["checkpointRevision"]
             || review["version"] != dependency["version"]
@@ -343,7 +376,7 @@ pub fn next_task(state: &Value, admitted: &HashSet<String>) -> Option<String> {
     None
 }
 
-fn update_status(state: &mut Value) {
+pub(crate) fn update_status(state: &mut Value) {
     let tasks = list(state, "tasks").to_vec();
     for node in state["nodes"].as_array_mut().unwrap() {
         let owned: Vec<_> = tasks
@@ -894,8 +927,10 @@ fn record_item(state: &mut Value, index: usize, item: &Value, completed: bool) -
     });
     entry["rawItem"] = item.clone();
     if entry["id"] == input_entry_id(&task) {
-        let content = entry["content"].clone();
-        entry["content"] = json!({"input":if content.is_array() {content} else {content["input"].clone()},"native":item});
+        if entry["messageId"].is_null() && entry["source"]["kind"] != "node" {
+            let content = entry["content"].clone();
+            entry["content"] = json!({"input":if content.is_array() {content} else {content["input"].clone()},"native":item});
+        }
     } else {
         entry["content"] = item.clone();
         entry["text"] = json!(content_text(item));
@@ -1162,7 +1197,9 @@ pub fn notification(state: &mut Value, method: &str, params: &Value) -> bool {
     let interrupted = params["turn"]["status"] == "interrupted";
     let stopped = state["stopRequested"] == true || task["stopRequested"] == true;
     let paused = interrupted && task["pauseRequested"] == true && !stopped;
+    let terminal = !task["terminal"].is_null();
     let successful = params["turn"]["status"] == "completed" && params["turn"]["error"].is_null();
+    let blocked = successful && task["terminal"]["kind"] == "blocked";
     let node_status = list(state, "nodes")
         .iter()
         .find(|node| node["id"] == node_id)
@@ -1180,14 +1217,16 @@ pub fn notification(state: &mut Value, method: &str, params: &Value) -> bool {
         "completed"
     } else if paused {
         "paused"
-    } else if interrupted && stopped {
+    } else if interrupted && stopped && !terminal {
         "cancelled"
+    } else if terminal {
+        "needs_reconciliation"
     } else {
         "failed"
     });
     task["error"] = if successful || paused {
         Value::Null
-    } else if interrupted && stopped {
+    } else if interrupted && stopped && !terminal {
         json!("用户停止本轮，原生轮次已确认中断。")
     } else {
         params["turn"]["error"]["message"]
@@ -1207,7 +1246,9 @@ pub fn notification(state: &mut Value, method: &str, params: &Value) -> bool {
     for node in state["nodes"].as_array_mut().unwrap() {
         if node["id"] == node_id {
             node["status"] = json!(if successful {
-                if node_status == "pausing" && !stopped {
+                if blocked {
+                    "blocked"
+                } else if node_status == "pausing" && !stopped {
                     "paused"
                 } else {
                     "idle"
@@ -1218,7 +1259,7 @@ pub fn notification(state: &mut Value, method: &str, params: &Value) -> bool {
                 } else {
                     "paused"
                 }
-            } else if interrupted && stopped {
+            } else if interrupted && stopped && !terminal {
                 "idle"
             } else {
                 "blocked"
@@ -1750,6 +1791,17 @@ mod tests {
     }
 
     #[test]
+    fn review_gate_uses_the_same_approved_record_when_versions_tie() {
+        let state = json!({"reviewPolicy":{"checkpoints":[{"id":"point","revision":2,"requiredForNodeIds":["n"]}]},
+            "humanReviews":[{"id":"first","checkpointId":"point","checkpointRevision":2,"version":1,"status":"approved","bundleHash":"h",
+             "decision":{"decision":"approved","reviewId":"first","version":1,"bundleHash":"h"}},
+             {"id":"later","checkpointId":"point","checkpointRevision":2,"version":1,"status":"pending"}]});
+        let required = dependencies(&state, "n");
+        assert_eq!(required[0]["reviewId"], "first");
+        assert!(review_ready(&state, &required));
+    }
+
+    #[test]
     fn review_dependencies_and_unsupported_work_cannot_be_bypassed_by_a_new_message() {
         let mut state = state();
         state["reviewPolicy"] = json!({"revision":1,"checkpoints":[{"id":"point","name":"Review","ownerNodeId":"two","requiredForNodeIds":["one"],"dependsOn":[],"revision":1}]});
@@ -1795,14 +1847,14 @@ mod tests {
     }
 
     #[test]
-    fn an_unported_outgoing_edge_or_captured_skill_cannot_be_dispatched() {
+    fn condition_edges_can_run_while_captured_unported_skills_cannot() {
         let mut state = state();
         state["edges"] = json!([{"id":"edge","sourceNodeId":"one","targetNodeId":"two","condition":"review","revision":1}]);
-        let before = state.clone();
-        assert!(enqueue(&mut state, &command("one", "input")).is_err());
-        assert_eq!(state, before);
-        state["edges"] = json!([]);
         let id = enqueue(&mut state, &command("one", "input")).unwrap();
+        assert_eq!(
+            next_task(&state, &HashSet::from([id.clone()])),
+            Some(id.clone())
+        );
         state["tasks"][0]["nodeSnapshot"]["skills"] = json!([{"name":"skill","path":"path"}]);
         assert_eq!(next_task(&state, &HashSet::from([id.clone()])), None);
         assert!(begin(&mut state, &id).is_err());
@@ -1812,7 +1864,7 @@ mod tests {
     fn resume_rejects_captured_capabilities_before_changing_controls() {
         let mut state = state();
         let id = enqueue(&mut state, &command("one", "old input")).unwrap();
-        state["tasks"][0]["nodeSnapshot"]["tools"] = json!(["complete_task"]);
+        state["tasks"][0]["nodeSnapshot"]["tools"] = json!(["request_review"]);
         state["nodes"][0]["status"] = json!("paused");
         let before = state.clone();
         assert!(control(&mut state, &json!({"type":"resume_node","nodeId":"one"})).is_err());

@@ -273,6 +273,7 @@ pub struct NativeSession {
     injected: Arc<Mutex<SessionAccount>>,
     account_operation: Mutex<()>,
     efforts: Mutex<HashMap<String, Option<String>>>,
+    catalogs: Mutex<HashMap<String, String>>,
     events: Mutex<Option<thread::JoinHandle<()>>>,
     stopping: Arc<AtomicBool>,
 }
@@ -423,6 +424,7 @@ impl NativeSession {
             injected,
             account_operation: Mutex::new(()),
             efforts: Mutex::new(HashMap::new()),
+            catalogs: Mutex::new(HashMap::new()),
             events: Mutex::new(Some(worker)),
             stopping,
         };
@@ -458,7 +460,12 @@ impl NativeSession {
         Ok(())
     }
 
-    pub fn prepare(&self, task: &Value, project: &Path) -> Result<PreparedThread, String> {
+    pub fn prepare(
+        &self,
+        task: &Value,
+        project: &Path,
+        tools: Option<&crate::mcp::Connection>,
+    ) -> Result<PreparedThread, String> {
         if project.canonicalize().map_err(|_| "项目目录不可用。")? != self.project {
             return Err("原生会话属于不同项目。".into());
         }
@@ -495,6 +502,9 @@ impl NativeSession {
             effort = model.and_then(|model| default_effort(&models, model));
         }
         let mut config = json!({});
+        if let Some(connection) = tools {
+            config["mcp_servers"] = json!({"mixcat":connection.config});
+        }
         if let Some(effort) = &effort {
             config["model_reasoning_effort"] = json!(effort);
         }
@@ -512,8 +522,26 @@ impl NativeSession {
         if let Some(model) = model {
             params["model"] = json!(model);
         }
+        if tools.is_some() {
+            let instructions = params["developerInstructions"].as_str().unwrap_or_default();
+            params["developerInstructions"]=json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。"));
+        }
         let existing = task["threadId"].as_str().filter(|id| !id.is_empty());
+        let catalog = tools
+            .map(|connection| connection.catalog.as_str())
+            .unwrap_or_default();
         let method = if let Some(id) = existing {
+            let changed = self
+                .catalogs
+                .lock()
+                .unwrap()
+                .get(id)
+                .is_some_and(|previous| previous != catalog);
+            if changed {
+                self.client
+                    .rpc("thread/unsubscribe", json!({"threadId":id}), RPC_TIMEOUT)
+                    .map_err(|_| "无法更新原生会话的节点工具目录。")?;
+            }
             params["threadId"] = json!(id);
             params["excludeTurns"] = json!(true);
             "thread/resume"
@@ -531,6 +559,10 @@ impl NativeSession {
         if existing.is_some_and(|expected| expected != thread_id) {
             return Err("原生会话返回了不同的 Thread，请先核对。".into());
         }
+        self.catalogs
+            .lock()
+            .unwrap()
+            .insert(thread_id.to_owned(), catalog.to_owned());
         if !explicit_effort {
             if let Some(actual) = result["model"].as_str() {
                 effort = default_effort(&models, actual);
@@ -870,7 +902,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
         let mut task = fixture.task();
         task["nativeInput"] = json!([{"type":"text","text":"Hello","text_elements":[],"mixcatAttachment":{"private":"local"}}]);
-        let prepared = session.prepare(&task, &fixture.project).unwrap();
+        let prepared = session.prepare(&task, &fixture.project, None).unwrap();
         assert_eq!(prepared.id, "existing-thread");
         assert_eq!(session.start_turn(&task, &prepared.id).unwrap(), "turn-1");
         session.interrupt(&prepared.id, "turn-1").unwrap();
@@ -1052,7 +1084,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         task["threadId"] = Value::Null;
         task["nativeInput"] = json!([{"type":"text","text":"original user input"}]);
         task["previousTurnIds"] = json!(["paused-turn"]);
-        let prepared = session.prepare(&task, &fixture.project).unwrap();
+        let prepared = session.prepare(&task, &fixture.project, None).unwrap();
         assert_eq!(prepared.id, "created-thread");
         session.start_turn(&task, &prepared.id).unwrap();
         let calls = fixture.calls(&fixture.project);
@@ -1065,7 +1097,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         assert!(!input.contains("original user input"));
         let before = calls.len();
         task["nodeSnapshot"]["skills"] = json!([{"name":"some-skill","path":"somewhere"}]);
-        assert!(session.prepare(&task, &fixture.project).is_err());
+        assert!(session.prepare(&task, &fixture.project, None).is_err());
         assert_eq!(fixture.calls(&fixture.project).len(), before);
         session.close().unwrap();
     }
@@ -1079,7 +1111,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         task["nodeSnapshot"]["reasoningEffort"] = Value::Null;
         task["previousEffortOverride"] = json!(true);
         let error = session
-            .prepare(&task, &fixture.project)
+            .prepare(&task, &fixture.project, None)
             .err()
             .expect("an unresolved default must not reuse the old Thread override");
         assert!(error.contains("默认思考强度"));
@@ -1103,7 +1135,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         task["nodeSnapshot"]["model"] = Value::Null;
         task["nodeSnapshot"]["reasoningEffort"] = Value::Null;
         task["previousEffortOverride"] = json!(true);
-        let prepared = session.prepare(&task, &fixture.project).unwrap();
+        let prepared = session.prepare(&task, &fixture.project, None).unwrap();
         assert_eq!(prepared.provenance["requestedReasoningEffort"], Value::Null);
         assert_eq!(prepared.provenance["resolvedReasoningEffort"], "max");
         assert_eq!(prepared.provenance["actualModel"], "actual-model");
@@ -1140,7 +1172,9 @@ createInterface({input:process.stdin}).on('line',line=>{
         )
         .unwrap();
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
-        let prepared = session.prepare(&fixture.task(), &fixture.project).unwrap();
+        let prepared = session
+            .prepare(&fixture.task(), &fixture.project, None)
+            .unwrap();
         assert_eq!(prepared.provenance["requestedModel"], "fixture-model");
         assert_eq!(prepared.provenance["actualModel"], "actual-model");
         assert_eq!(prepared.provenance["requestedReasoningEffort"], "high");
@@ -1185,7 +1219,9 @@ createInterface({input:process.stdin}).on('line',line=>{
         )
         .unwrap();
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
-        let prepared = session.prepare(&fixture.task(), &fixture.project).unwrap();
+        let prepared = session
+            .prepare(&fixture.task(), &fixture.project, None)
+            .unwrap();
         assert_eq!(prepared.provenance["requestedModel"], "fixture-model");
         assert_eq!(prepared.provenance["actualModel"], Value::Null);
         assert!(prepared.configuration.is_none());

@@ -1,5 +1,6 @@
 use crate::{
     commands::Engine,
+    mcp::Gateway,
     native_session::{account_available, NativeSession},
     project::Project,
     workflow_state as state,
@@ -91,6 +92,7 @@ impl Workflow {
             workbench: workbench.to_owned(),
             id: snapshot["project"]["id"].as_str().unwrap().to_owned(),
             session: None,
+            gateway: None,
             generation: 0,
             interrupted: HashSet::new(),
         };
@@ -143,6 +145,28 @@ impl Workflow {
             .map_err(|_| "项目执行器已停止，请重新打开工作台。".to_string())
     }
 
+    pub fn commit_delivery(
+        &mut self,
+        candidate: Value,
+        recipient: Option<String>,
+        artifact: Option<(&str, &Value)>,
+    ) -> Result<(), String> {
+        if let Some((task_id, result)) = artifact {
+            if let Some(error) = &self.execution_error {
+                return Err(error.clone());
+            }
+            self.store
+                .artifact(task_id, result)
+                .map_err(|error| error.to_string())?;
+        }
+        self.commit(candidate)?;
+        if let Some(id) = recipient {
+            self.admitted.insert(id);
+            let _ = self.wake.send(Signal::Wake);
+        }
+        Ok(())
+    }
+
     fn commit(&mut self, candidate: Value) -> Result<(), String> {
         if let Some(error) = &self.execution_error {
             return Err(error.clone());
@@ -178,6 +202,7 @@ struct Worker {
     project: PathBuf,
     id: String,
     session: Option<Arc<NativeSession>>,
+    gateway: Option<Gateway>,
     generation: u64,
     interrupted: HashSet<(String, String)>,
 }
@@ -229,6 +254,7 @@ impl Worker {
                 }
                 CodexEvent::Disconnected { .. } => {
                     self.session.take();
+                    self.gateway.take();
                     self.interrupted.clear();
                     self.update(|workflow| {
                         workflow.connected = false;
@@ -307,12 +333,44 @@ impl Worker {
         Ok(session)
     }
 
+    fn tools(&mut self, task: &Value) -> Result<Option<crate::mcp::Connection>, String> {
+        let node = &task["nodeSnapshot"];
+        let edges = self.update(|workflow| {
+            Ok(workflow.state()["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|edge| edge["sourceNodeId"] == node["id"])
+                .cloned()
+                .collect::<Vec<_>>())
+        })?;
+        if edges.is_empty()
+            && !node["tools"]
+                .as_array()
+                .is_some_and(|tools| !tools.is_empty())
+        {
+            return Ok(None);
+        }
+        if self.gateway.is_none() {
+            self.gateway = Some(Gateway::new()?);
+        }
+        self.gateway
+            .as_ref()
+            .unwrap()
+            .bind(self.engine.clone(), &self.id, node, edges)
+            .map(Some)
+    }
+
     fn dispatch(&mut self, id: &str, task: &Value) -> Result<(), String> {
         let session = match self.session() {
             Ok(session) => session,
             Err(error) => return self.failure(id, &error, false),
         };
-        let prepared = match session.prepare(task, &self.project) {
+        let tools = match self.tools(task) {
+            Ok(tools) => tools,
+            Err(error) => return self.failure(id, &error, false),
+        };
+        let prepared = match session.prepare(task, &self.project, tools.as_ref()) {
             Ok(thread) => thread,
             Err(error) => return self.failure(id, &error, false),
         };
