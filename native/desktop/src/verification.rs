@@ -1,15 +1,22 @@
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs::File,
     io::Write,
     path::PathBuf,
-    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+    sync::{
+        atomic::{AtomicBool, AtomicI32, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::Duration,
 };
 use tauri::{AppHandle, Manager, State, Webview};
+use tauri_runtime_cef::{allocate_devtools_message_id, DevToolsProtocol, WebviewCefExt};
 
 const EXPECTED_TEXT: &str = "Mixcat Rust 工作台输入验证";
 
 pub struct Verification {
+    probes: Mutex<HashMap<String, Arc<Probe>>>,
     report_path: Option<PathBuf>,
     completed: AtomicBool,
     pending_exit: AtomicBool,
@@ -26,6 +33,7 @@ impl Verification {
     pub fn new(report_path: Option<PathBuf>) -> Self {
         Self {
             report_path,
+            probes: Default::default(),
             completed: AtomicBool::new(false),
             pending_exit: AtomicBool::new(false),
             exit_code: AtomicI32::new(0),
@@ -42,6 +50,91 @@ impl Verification {
         self.exit_code.store(code, Ordering::SeqCst);
         self.pending_exit.store(true, Ordering::SeqCst);
     }
+}
+
+// CEF's one-shot callback unregisters itself while its observer still holds
+// a mutex on macOS. Keep one listener for the view's lifetime and retire only
+// the matching request. Only native verification code supplies expressions.
+#[derive(Default)]
+struct Probe {
+    pending: Mutex<HashMap<i32, mpsc::Sender<Vec<u8>>>>,
+}
+
+impl Probe {
+    fn receive(&self, message: DevToolsProtocol) {
+        if let DevToolsProtocol::MethodResult {
+            message_id,
+            success,
+            result,
+        } = message
+        {
+            if let Some(reply) = self.pending.lock().unwrap().remove(&message_id) {
+                if success {
+                    let _ = reply.send(result);
+                }
+            }
+        }
+    }
+}
+
+// Both CEF operations wait for the UI thread, so callers run on a worker.
+pub(crate) fn evaluate(
+    view: &Webview,
+    expression: &str,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let state = view.state::<Verification>();
+    let probe = {
+        let mut probes = state.probes.lock().unwrap();
+        if let Some(probe) = probes.get(view.label()) {
+            probe.clone()
+        } else {
+            let probe = Arc::new(Probe::default());
+            let listener = probe.clone();
+            view.on_dev_tools_protocol(move |message| listener.receive(message))
+                .map_err(|error| error.to_string())?;
+            probes.insert(view.label().to_owned(), probe.clone());
+            probe
+        }
+    };
+    let id = allocate_devtools_message_id().map_err(|error| error.to_string())?;
+    let packet = json!({"id":id, "method":"Runtime.evaluate",
+        "params":{"expression":expression,"returnByValue":true}});
+    let (tx, rx) = mpsc::channel();
+    probe.pending.lock().unwrap().insert(id, tx);
+    let result = view
+        .send_dev_tools_message(packet.to_string().as_bytes())
+        .map_err(|error| error.to_string())
+        .and_then(|_| rx.recv_timeout(timeout).map_err(|error| error.to_string()));
+    probe.pending.lock().unwrap().remove(&id);
+    let mut result: Value = serde_json::from_slice(&result?).map_err(|error| error.to_string())?;
+    if result.get("exceptionDetails").is_some() {
+        return Err("The workbench verification script failed".into());
+    }
+    Ok(result["result"]["value"].take())
+}
+
+#[cfg(test)]
+#[test]
+fn a_probe_only_completes_its_matching_request_once() {
+    let probe = Probe::default();
+    let (tx, rx) = mpsc::channel();
+    probe.pending.lock().unwrap().insert(3, tx);
+    let reply = |message_id, success| DevToolsProtocol::MethodResult {
+        message_id,
+        success,
+        result: vec![42],
+    };
+    probe.receive(reply(8, true));
+    assert!(rx.try_recv().is_err());
+    probe.receive(reply(3, true));
+    assert_eq!(rx.try_recv().unwrap(), vec![42]);
+    probe.receive(reply(3, true));
+    assert!(probe.pending.lock().unwrap().is_empty());
+    let (tx, rx) = mpsc::channel();
+    probe.pending.lock().unwrap().insert(4, tx);
+    probe.receive(reply(4, false));
+    assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
 }
 
 /// Runs after the IPC handler has returned its response to Tauri.
@@ -96,7 +189,6 @@ pub async fn verification_panel(
         );
     };
     if matches!(id.as_str(), "excalidraw" | "png" | "svg") {
-        println!("workbench export {id}");
         let root = state
             .report_path
             .as_ref()
@@ -126,21 +218,20 @@ pub async fn verification_panel(
     let view = app
         .get_webview(&format!("panel-{id}"))
         .ok_or("Missing verification panel")?;
-    println!("workbench panel probe");
     // Check the fixture's sibling script or decoded media metadata inside the
     // native view. Only a boolean crosses the verification boundary.
-    let (tx, rx) = std::sync::mpsc::channel();
-    view.eval_with_callback(
-        r#"document.body?.dataset.proof === 'Mixcat' || document.querySelector('audio[controls]')?.duration === 1"#,
-        move |result| { let _ = tx.send(result); },
-    ).map_err(|error|error.to_string())?;
     let value = tauri::async_runtime::spawn_blocking(move || {
-        rx.recv_timeout(std::time::Duration::from_secs(2))
+        evaluate(
+            &view,
+            r#"document.body?.dataset.proof === 'Mixcat' || document.querySelector('audio[controls]')?.duration === 1"#,
+            Duration::from_secs(2),
+        )
     })
     .await
-    .map_err(|_| "Panel probe failed")?
-    .unwrap_or_default();
-    Ok(json!(value == "true"))
+    .map_err(|_| "Panel probe failed")?;
+    // Navigation can discard an in-flight evaluation. The caller polls
+    // the same view until its document has loaded or the deadline expires.
+    Ok(json!(matches!(value, Ok(Value::Bool(true)))))
 }
 
 fn full_chromium_version(app: &AppHandle) -> Result<String, String> {
