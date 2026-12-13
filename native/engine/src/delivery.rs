@@ -41,7 +41,7 @@ pub fn source_index(
         .ok_or_else(|| error("PERMISSION_DENIED", "MCP 会话身份与来源执行不匹配。"))
 }
 
-fn require_active(
+pub(crate) fn require_active(
     state: &Value,
     index: usize,
     source_node: &str,
@@ -103,15 +103,7 @@ fn parse(edge: &Value, source_node: &str, args: &Value) -> Result<Value, Value> 
     }) {
         return Err(invalid("发送理由不能为空，且不能超过 4000 个字符。"));
     }
-    if fields.contains_key("work_context") {
-        return Err(invalid("项目工作项引用尚待迁移，暂不支持 work_context。"));
-    }
-    if fields
-        .get("attachments")
-        .is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
-    {
-        return Err(invalid("消息附件尚待迁移，此次仅支持无附件消息。"));
-    }
+    let attachments = crate::attachments::inputs(args).map_err(|e| invalid(&e))?;
     if !args["reply_to"].is_null() && !identifier(&args["reply_to"], 128) {
         return Err(invalid("reply_to 必须是消息编号。"));
     }
@@ -126,10 +118,12 @@ fn parse(edge: &Value, source_node: &str, args: &Value) -> Result<Value, Value> 
     }
     let mut content = args["content"].clone();
     normalize_zero(&mut content);
-    Ok(
-        json!({"request_id":args["request_id"],"to_node_id":edge["targetNodeId"],"content":content,"reason":args["reason"],
-        "attachments":[],"reply_to":args["reply_to"],"route":{"edge_id":edge["id"],"edge_revision":edge["revision"]}}),
-    )
+    let mut request = json!({"request_id":args["request_id"],"to_node_id":edge["targetNodeId"],"content":content,"reason":args["reason"],
+        "attachments":attachments,"reply_to":args["reply_to"],"route":{"edge_id":edge["id"],"edge_revision":edge["revision"]}});
+    if let Some(context) = args.get("work_context") {
+        request["work_context"] = crate::items::parse_context(context).map_err(|e| invalid(&e))?;
+    }
+    Ok(request)
 }
 
 // TypeScript compares parsed numbers as JS Number and objects by their fields.
@@ -349,11 +343,8 @@ pub fn deliver(
         .ok_or_else(|| error("TARGET_UNAVAILABLE", "请选择本项目中其他可接收消息的节点。"))?;
     crate::workflow_state::validate_node(state, target_node)
         .map_err(|cause| error("TARGET_UNAVAILABLE", cause))?;
-    if !source["workContext"].is_null() {
-        return Err(invalid("来源任务的工作项上下文尚待迁移。"));
-    }
     if let Some(reply_id) = input["reply_to"].as_str() {
-        let reply = list(state, "messages")
+        list(state, "messages")
             .iter()
             .find(|message| {
                 message["message_id"] == reply_id
@@ -361,9 +352,6 @@ pub fn deliver(
                     && message["fromNodeId"] == target_node
             })
             .ok_or_else(|| error("INVALID_REPLY", "回复必须由原目标节点发送给原来源节点。"))?;
-        if !reply["workContext"].is_null() {
-            return Err(invalid("被回复消息的工作项上下文尚待迁移。"));
-        }
     }
     for field in ["tasks", "messages", "conversation", "nodes"] {
         if !state[field].is_array() {
@@ -396,12 +384,39 @@ pub fn deliver(
         .map(|reply| format!("，回复消息 {reply}"))
         .unwrap_or_default();
     let native_text = format!("来自节点「{}」的协作消息（{message_id}）{reply_text}。来源节点输入，保留原始内容于消息记录。\n\n{body}",source["nodeSnapshot"]["name"].as_str().unwrap_or(source_node));
-    let task = json!({"id":task_id,"nodeId":target_node,"instruction":body,"status":status,"turnId":null,"threadId":null,"attempt":1,
+    let mut task = json!({"id":task_id,"nodeId":target_node,"instruction":body,"status":status,"turnId":null,"threadId":null,"attempt":1,
         "input":input["content"],"result":null,"error":null,"createdAt":now,"finishedAt":null,"runId":source["runId"],"nodeSnapshot":snapshot,"terminal":null,
         "mode":source["mode"],"reviewDependencies":dependencies,"incomingMessageId":message_id,"nativeInput":[{"type":"text","text":native_text,"text_elements":[]}]});
+    let inherited = if input["reply_to"].is_string() {
+        list(state, "messages")
+            .iter()
+            .find(|m| m["message_id"] == input["reply_to"])
+            .and_then(|m| m.get("workContext"))
+    } else {
+        source.get("workContext")
+    };
     let mut message = receipt.clone();
+    if let Some(mut work) = input
+        .get("work_context")
+        .or(inherited)
+        .filter(|c| c.is_object())
+        .cloned()
+    {
+        work.as_object_mut().unwrap().remove("observed");
+        let context =
+            crate::items::capture_context(state, &work, input.get("work_context").is_none())
+                .map_err(|e| invalid(&e))?;
+        message["workContext"] = context.clone();
+        task["workContext"] = context;
+    }
+    let attachments = crate::attachments::prepare(state, list(&input, "attachments"))
+        .map_err(|e| invalid(&format!("附件准备失败：{e}")))?;
+    task["nativeInput"]
+        .as_array_mut()
+        .unwrap()
+        .extend(crate::attachments::native_inputs(state, &attachments).map_err(|e| invalid(&e))?);
     let message_fields = json!({"request":input,"fromNodeId":source_node,"fromName":source["nodeSnapshot"]["name"],"toNodeId":target_node,"toName":target["name"],
-        "sourceTaskId":source["id"],"threadId":thread_id,"turnId":turn_id,"callId":call_id,"attachments":[],"edgeSnapshot":edge});
+        "sourceTaskId":source["id"],"threadId":thread_id,"turnId":turn_id,"callId":call_id,"attachments":attachments,"edgeSnapshot":edge});
     message
         .as_object_mut()
         .unwrap()
@@ -414,7 +429,7 @@ pub fn deliver(
         + 1;
     let incoming = json!({"id":format!("input:{task_id}"),"seq":seq,"nodeId":target_node,"taskId":task_id,"threadId":null,"turnId":null,"itemId":null,
         "direction":"input","source":{"kind":"node","nodeId":source_node,"name":message["fromName"]},"messageId":message_id,"replyTo":input["reply_to"],
-        "content":input["content"],"text":body,"createdAt":now,"status":status,"attachments":[]});
+        "content":input["content"],"text":body,"createdAt":now,"status":status,"attachments":attachments});
     let sent = json!({"id":format!("sent:{message_id}"),"seq":seq+1,"nodeId":source_node,"taskId":source["id"],"threadId":thread_id,"turnId":turn_id,"itemId":null,
         "direction":"event","source":{"kind":"node","nodeId":source_node,"name":message["fromName"]},"messageId":message_id,"replyTo":input["reply_to"],
         "content":{"type":"messageSent","receipt":receipt,"toNodeId":target_node,"toName":target["name"],"reason":input["reason"]},
@@ -872,6 +887,51 @@ mod tests {
     }
 
     #[test]
+    fn delivery_keeps_a_fixed_attachment_and_the_observed_issue_across_replay() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(".runtime/verification")
+            .join(crate::registration::id().unwrap());
+        crate::paths::check_root(&root).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = state();
+        state["project"]["root"] = json!(root);
+        state["management"] = json!({"items":[{"id":"issue","kind":"issue","revision":2,"title":"work","comments":[]}],"events":[],"receipts":[],"revision":3});
+        state["tasks"][0]["workContext"] =
+            json!({"primary_issue_id":"issue","references":[],"observed":[]});
+        std::fs::write(root.join("evidence.png"), b"original").unwrap();
+        let mut request = args("evidence", json!("look"));
+        request["attachments"] = json!([{"path":"evidence.png"}]);
+        let receipt = send(&mut state, &request, "call").unwrap();
+        let file = &state["messages"][0]["attachments"][0];
+        let path = root.join(file["relativePath"].as_str().unwrap());
+        assert_eq!(file["size"], 8);
+        assert_eq!(state["tasks"][1]["nativeInput"][2]["type"], "localImage");
+        assert_eq!(
+            state["tasks"][1]["workContext"]["observed"][0]["revision"],
+            2
+        );
+        assert_eq!(
+            state["messages"][0]["workContext"],
+            state["tasks"][1]["workContext"]
+        );
+        crate::workflow_state::validate_task(&state, receipt["target_task_id"].as_str().unwrap())
+            .unwrap();
+        std::fs::write(root.join("evidence.png"), b"changed").unwrap();
+        assert_eq!(send(&mut state, &request, "call").unwrap(), receipt);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        std::fs::write(path, b"tampered").unwrap();
+        assert!(crate::workflow_state::validate_task(
+            &state,
+            receipt["target_task_id"].as_str().unwrap()
+        )
+        .is_err());
+    }
+
+    #[test]
     fn unsupported_or_invalid_message_arguments_fail_before_mutation() {
         let valid = args("request", json!("content"));
         for (field, value) in [
@@ -880,7 +940,7 @@ mod tests {
             ("reason", json!("has\0nul")),
             ("attachments", json!([{"path":"file.txt"}])),
             ("attachments", Value::Null),
-            ("work_context", json!({})),
+            ("work_context", json!({"unexpected":true})),
             ("to_node_id", json!("forged")),
             ("route", json!({"edge_id":"other","edge_revision":2})),
             ("fromNodeId", json!("forged")),

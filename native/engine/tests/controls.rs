@@ -505,3 +505,55 @@ fn waiting_for_browser_login_blocks_dispatch_until_cancellation() {
         s["selected"]["tasks"][1]["status"] == "completed"
     });
 }
+
+#[test]
+fn a_queued_missing_attachment_is_visible_after_the_previous_turn_and_restart() {
+    let root = fixture("current");
+    let project = controlled(&root);
+    let folder = project.join(".mixcat").join("attachments");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("evidence.png");
+    fs::write(&file, b"fixture").unwrap();
+    let engine = Engine::start(&root);
+    wait_for(&engine, send_message(&engine, "first"), |s| {
+        s["selected"]["tasks"][1]["turnId"] == "turn-1"
+    });
+    let pending = ok(
+        &engine,
+        "next",
+        json!({"type":"send_message","mode":"codex","projectId":"project-fixture","nodeId":"node-review","input":[
+            {"type":"localImage","path":file,"mixcatAttachment":{"artifact_id":"example","name":"evidence.png","path":file}}
+        ]}),
+    );
+    assert_eq!(
+        pending["snapshot"]["selected"]["tasks"][2]["status"],
+        "queued"
+    );
+    fs::remove_file(&file).unwrap();
+    fs::write(project.join("release-turn"), "").unwrap();
+    let after = wait_for(&engine, pending["snapshot"].clone(), |s| {
+        s["selected"]["tasks"][1]["status"] == "completed"
+    });
+    assert_eq!(after["selected"]["tasks"][2]["status"], "waiting_review");
+    assert!(after["selected"]["tasks"][2]["error"]
+        .as_str()
+        .is_some_and(|message| message.contains("附件")));
+    drop(engine);
+    let next = Engine::start(&root);
+    let snapshot = ok(
+        &next,
+        "reopen",
+        json!({"type":"snapshot","projectId":"project-fixture"}),
+    );
+    assert_eq!(
+        snapshot["snapshot"]["selected"]["tasks"][2]["status"],
+        "waiting_review"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("turns.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}

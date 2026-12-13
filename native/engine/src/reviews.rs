@@ -314,7 +314,7 @@ fn stale(state: &Value, dependencies: &[Value], path: &HashSet<String>) -> bool 
             || review["status"] == "superseded"
             || latest(state, &dependency["checkpointId"]).map(|review| &review["id"])
                 != Some(&review["id"])
-            || !list(review, "itemMaterials").is_empty()
+            || crate::items::assert_materials(state, list(review, "itemMaterials")).is_err()
         {
             return true;
         }
@@ -430,16 +430,15 @@ fn validate_materials(
     {
         return Err("REVISION_CONFLICT: 核对材料摘要已经变化，请重新提交。".into());
     }
-    if ["attachments", "sourceFiles", "itemMaterials"]
-        .iter()
-        .any(|field| {
-            review
-                .get(field)
-                .is_some_and(|value| !value.as_array().is_some_and(Vec::is_empty))
-        })
-    {
-        return Err("核对附件、文件和工作项材料验证尚待迁移，暂不能处理此事项。".into());
-    }
+    crate::attachments::validate_review(
+        state,
+        review,
+        if visited.len() == 1 {
+            "本事项"
+        } else {
+            "上游事项"
+        },
+    )?;
     for dependency in list(review, "upstreamDependencies") {
         let upstream = list(state, "humanReviews")
             .iter()
@@ -569,10 +568,17 @@ fn decide(state: &mut Value, command: &Value, action_id: &str) -> Result<Vec<Str
     } else {
         "waiting_review"
     };
-    let next = json!({"id":next_id,"nodeId":node["id"],"instruction":body,"status":status,"turnId":null,"threadId":review["threadId"],"attempt":1,
+    let mut next = json!({"id":next_id,"nodeId":node["id"],"instruction":body,"status":status,"turnId":null,"threadId":review["threadId"],"attempt":1,
         "input":input,"result":null,"error":null,"createdAt":created,"finishedAt":null,"runId":source["runId"],"nodeSnapshot":snapshot,"terminal":null,
         "mode":source.get("mode").unwrap_or(&state["project"]["mode"]),"reviewDependencies":dependencies,
         "nativeInput":[{"type":"text","text":format!("{}\n\n核对正文：\n{}",body,javascript_json(&review["content"],true)),"text_elements":[]}]});
+    next["nativeInput"]
+        .as_array_mut()
+        .unwrap()
+        .extend(crate::attachments::native_inputs(
+            state,
+            list(&review, "attachments"),
+        )?);
     let saved_decision = json!({"commandId":action_id,"reviewId":review["id"],"version":review["version"],"bundleHash":review["bundleHash"],"decision":decision,"comment":comment,"createdAt":created,"continuationTaskId":next_id});
     state["tasks"].as_array_mut().unwrap().push(next);
     state["humanReviews"][index]["status"] = json!(decision);
@@ -588,7 +594,7 @@ fn decide(state: &mut Value, command: &Value, action_id: &str) -> Result<Vec<Str
     conversation(
         state,
         json!({"id":format!("input:{next_id}"),"nodeId":node["id"],"taskId":next_id,"threadId":review["threadId"],"turnId":null,"itemId":null,
-        "direction":"input","source":{"kind":"system"},"controlActionId":action_id,"content":content,"text":body,"attachments":[],"createdAt":created,"status":next_status}),
+        "direction":"input","source":{"kind":"system"},"controlActionId":action_id,"content":content,"text":body,"attachments":review["attachments"],"createdAt":created,"status":next_status}),
     );
     activity(state, &node["id"], &json!(next_id), &body);
     Ok(admitted)
@@ -712,18 +718,17 @@ pub fn tool(
     if fields.contains_key("checkpoint_id") && !identifier(&args["checkpoint_id"], 100) {
         return Err(invalid("核对点标识不正确。"));
     }
-    if fields
-        .get("attachments")
-        .is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
-    {
-        return Err(invalid("核对附件尚待迁移，此次仅支持无附件核对。"));
-    }
+    let mut files = crate::attachments::inputs(args).map_err(|e| invalid(&e))?;
     for field in ["item_ids", "comment_ids"] {
         if fields
             .get(field)
-            .is_some_and(|items| !items.as_array().is_some_and(Vec::is_empty))
+            .is_some_and(|items| !identifiers(items) || items.as_array().unwrap().len() > 50)
         {
-            return Err(invalid("核对工作项和评论材料尚待迁移。"));
+            return Err(invalid(if field == "item_ids" {
+                "核对工作项编号不正确或超过 50 项。"
+            } else {
+                "核对评论编号不正确或超过 50 项。"
+            }));
         }
     }
     if call.trim().is_empty() {
@@ -736,7 +741,7 @@ pub fn tool(
     let mut input = args.clone();
     input["content"] = serde_json::from_str(&javascript_json(&args["content"], false))
         .map_err(|_| invalid("content 必须是 JSON 值。"))?;
-    input["attachments"] = json!([]);
+    input["attachments"] = json!(files);
     let matches_call = |review: &Value| {
         let matches = |saved: &Value| {
             saved["threadId"] == thread && saved["turnId"] == turn && saved["callId"] == call
@@ -808,8 +813,28 @@ pub fn tool(
             "来源任务的上游核对依据已过期，请基于当前版本重新执行后提交。",
         ));
     }
+    let materials = crate::items::capture_materials(
+        state,
+        list(&input, "item_ids"),
+        list(&input, "comment_ids"),
+    )
+    .map_err(|e| invalid(&e))?;
+    for material in materials.iter().filter(|m| m["kind"] == "document") {
+        let item = list(&state["management"], "items")
+            .iter()
+            .find(|item| item["id"] == material["id"])
+            .ok_or_else(|| invalid("核对材料中的文档已不存在。"))?;
+        files.push(json!({"path":item["path"]}));
+    }
+    let attachments = crate::attachments::prepare(state, &files)
+        .map_err(|e| invalid(&format!("附件准备失败：{e}")))?;
+    let sources=files.iter().zip(&attachments).filter(|(file,_)|file["path"].is_string())
+        .map(|(file,saved)|json!({"path":file["path"],"sha256":saved["sha256"],"size":saved["size"]})).collect::<Vec<_>>();
     let mut bundle_value = json!({"checkpointId":point["id"],"checkpointRevision":point["revision"],"title":input["title"],"content":input["content"],
-        "attachments":[],"sourceFiles":[],"upstreamDependencies":dependencies});
+        "attachments":attachments,"sourceFiles":sources,"upstreamDependencies":dependencies});
+    if !materials.is_empty() {
+        bundle_value["itemMaterials"] = json!(materials);
+    }
     if question {
         bundle_value["kind"] = json!("question");
     }
@@ -823,11 +848,15 @@ pub fn tool(
         + 1;
     let mut review = json!({"id":id()?,"projectId":state["project"]["id"],"checkpointId":point["id"],"checkpointRevision":point["revision"],"version":version,
         "requestId":input["request_id"],"request":input,"nodeId":source,"taskId":task["id"],"threadId":thread,"turnId":turn,"callId":call,
-        "title":input["title"],"content":input["content"],"attachments":[],"sourceFiles":[],"upstreamDependencies":dependencies,"bundleHash":hash(&bundle),"bundle":bundle,
+        "title":input["title"],"content":input["content"],"attachments":attachments,"sourceFiles":sources,"upstreamDependencies":dependencies,"bundleHash":hash(&bundle),"bundle":bundle,
         "status":"pending","createdAt":crate::workflow::now(),"decision":null,"supersededBy":null});
     if question {
         review["kind"] = json!("question");
     }
+    if !materials.is_empty() {
+        review["itemMaterials"] = json!(materials);
+    }
+    crate::attachments::validate_review(state, &review, "本事项").map_err(|e| invalid(&e))?;
     if !state["humanReviews"].is_array() {
         state["humanReviews"] = json!([]);
     }
@@ -852,7 +881,7 @@ pub fn tool(
         json!({"id":format!("review:{}",review["id"].as_str().unwrap()),"nodeId":source,"taskId":task["id"],"threadId":thread,"turnId":turn,"itemId":null,
         "direction":"event","source":{"kind":"node","nodeId":source,"name":task["nodeSnapshot"]["name"]},"content":{"type":"reviewSubmitted","review":view(&review)},
         "text":if question { format!("向用户提问「{}」，等待回答。",args["title"].as_str().unwrap()) }
-            else { format!("提交人工核对「{}」版本 {}，等待用户决定。",args["title"].as_str().unwrap(),version) },"attachments":[],"createdAt":review["createdAt"],"status":"completed"}),
+            else { format!("提交人工核对「{}」版本 {}，等待用户决定。",args["title"].as_str().unwrap(),version) },"attachments":review["attachments"],"createdAt":review["createdAt"],"status":"completed"}),
     );
     Ok(receipt(&review))
 }
@@ -1423,6 +1452,54 @@ mod tests {
             state["humanReviews"][0]["decision"]["comment"],
             "  revise\nexact  "
         );
+    }
+
+    #[test]
+    fn review_materials_freeze_issue_and_file_and_detect_a_later_source_edit() {
+        let mut state = project();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(".runtime/verification")
+            .join(crate::registration::id().unwrap());
+        crate::paths::check_root(&root).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        state["project"]["root"] = json!(root);
+        state["management"] = json!({"revision":2,"items":[{"kind":"issue","id":"issue","number":1,"title":"Bug","revision":2,"issueType":"bug","body":"Reported","acceptance":"Fix","comments":[]}],"events":[],"receipts":[]});
+        std::fs::write(root.join("example.txt"), "submitted").unwrap();
+        let args = json!({"request_id":"ask","title":"Review","content":"proposal","attachments":[{"path":"example.txt"}],"item_ids":["issue"]});
+        tool(
+            &mut state,
+            "owner",
+            "request_review",
+            &args,
+            "thread",
+            "turn",
+            "ask",
+        )
+        .unwrap();
+        let review = &state["humanReviews"][0];
+        assert_eq!(review["itemMaterials"][0]["body"], "Reported");
+        assert_eq!(review["sourceFiles"][0]["path"], "example.txt");
+        let command = json!({"type":"decide_review","reviewId":review["id"],"version":review["version"],"bundleHash":review["bundleHash"],"decision":"approved","comment":"answer"});
+        std::fs::write(root.join("example.txt"), "later").unwrap();
+        let reason = edit(&mut state, &command, "changed").unwrap_err();
+        assert!(
+            reason.contains("submitted") && reason.contains("later"),
+            "{reason}"
+        );
+        std::fs::write(root.join("example.txt"), "submitted").unwrap();
+        state["management"]["items"][0]["body"] = json!("Different");
+        assert!(edit(&mut state, &command, "changed-issue").is_err());
+        state["management"]["items"][0]["body"] = json!("Reported");
+        edit(&mut state, &command, "confirmed").unwrap();
+        let task = state["tasks"].as_array().unwrap().last().unwrap();
+        assert!(task["nativeInput"][1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("example.txt"));
     }
 
     #[test]

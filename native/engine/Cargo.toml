@@ -10,8 +10,10 @@ getrandom = "0.3"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
+icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always"] }
 jsonschema = { version = "0.66.0", default-features = false }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rusqlite = { version = "0.37", features = ["bundled"] }
 ryu-js = "=1.0.3"
 serde_json = { version = "1", features = ["preserve_order"] }

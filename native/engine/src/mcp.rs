@@ -186,10 +186,13 @@ impl McpHandler for Binding {
         for edge in &self.edges {
             let target = edge["targetNodeId"].as_str().unwrap_or_default();
             let condition = edge["condition"].as_str().unwrap_or_default();
-            let mut definition=tool(&edge_name(edge),
-                &format!("向节点 {target} 发送消息。条件：{condition}。受理后消息进入目标队列，当前轮次可继续。仅在回复来信时提供 reply_to。"),
-                json!({"request_id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,128}$"},"content":{},"reason":text,
-                    "reply_to":{"type":["string","null"]}}),&["request_id","content","reason"]);
+            let mut definition = definitions
+                .iter()
+                .find(|t| t["name"] == "edge_template")
+                .expect("built-in edge schema")
+                .clone();
+            definition["name"] = json!(edge_name(edge));
+            definition["description"]=json!(format!("向节点 {target} 发送消息。条件：{condition}。受理后消息进入目标队列，当前轮次可继续。仅在回复来信时提供 reply_to。"));
             definition["title"] = json!(format!("{} → {target}", self.node));
             catalog.push(definition);
         }
@@ -292,6 +295,12 @@ impl McpHandler for Binding {
             {
                 return Ok(Err(denied()));
             }
+            if matches!(
+                name,
+                "search_project_items" | "get_project_item" | "update_project_item"
+            ) {
+                return Ok(workflow.item_tool(name, &args, &self.node, thread, turn, call));
+            }
             if name == "get_review" {
                 return Ok(crate::reviews::tool(
                     &mut state.clone(),
@@ -325,7 +334,6 @@ impl McpHandler for Binding {
                 let mut value = mcp_reads::query(state, &self.node, task_id, name, &options);
                 if let Ok(context) = &mut value {
                     if name == "get_project_context" {
-                        context["management_tools"] = json!([]);
                         if let Some(catalog) = capabilities {
                             match catalog {
                                 Ok(items) => context["capabilities"] = items,
