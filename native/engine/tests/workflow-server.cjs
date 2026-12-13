@@ -7,8 +7,9 @@ async function serve() {
   let sequence = 0;
   let authenticated = false;
   const active = new Map();
-  const collaboration = existsSync('enable-edge-test');
-  const edgeTest = collaboration ? await import('./edge-session.mjs') : null;
+  const business = existsSync('business-session.mjs');
+  const collaboration = business || existsSync('enable-edge-test');
+  const edgeTest = collaboration ? await import(business ? './business-session.mjs' : './edge-session.mjs') : null;
   const endpoints = new Map();
   const input = createInterface({ input: process.stdin });
   input.on('close', () => process.exit(0));
@@ -22,7 +23,19 @@ async function serve() {
       return reply({ type: 'chatgptAuthTokens' });
     }
     if (method === 'account/read') return reply({ account: authenticated ? { type: 'chatgpt', planType: 'plus' } : null });
-    if (method === 'model/list') return reply({data: [], nextCursor: null});
+    if (method === 'model/list') return reply({data: business ? [{model:'fixture',displayName:'本机模型',isDefault:true}] : [], nextCursor: null});
+    if (method === 'plugin/installed') return reply({marketplaces:[]});
+    if (['skills/list','hooks/list','mcpServerStatus/list'].includes(method)) return reply({data:[],nextCursor:null});
+    if (method === 'thread/items/list') {
+      const sendHistory = () => reply({data:[{turnId:'turn-existing',startedAtMs:1796947200000,completedAtMs:1796947201000,
+        item:{type:'agentMessage',id:'history-item',text:'历史补齐'}}],nextCursor:null});
+      if(!existsSync('hold-history')) return sendHistory();
+      appendFileSync('history-pending','1');
+      const gate=setInterval(()=>{
+        if(existsSync('release-history')) {clearInterval(gate);sendHistory();}
+      },30);
+      return;
+    }
     if (method === 'thread/start' || method === 'thread/resume') {
       if (!authenticated) return write({id, error: {code: -32000, message: 'Login required'}});
       if (collaboration) {
@@ -47,18 +60,22 @@ async function serve() {
         cwd: process.cwd(), sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request' });
     }
     if (method === 'turn/interrupt') {
+      appendFileSync('interrupt-seen',params.turnId);
       reply({});
       const turn = active.get(params.turnId);
       if (turn) turn('interrupted');
       return;
     }
     if (method !== 'turn/start') return reply({});
+    if(existsSync('reject-first-turn')) return write({id,error:{code:-32602,message:'controlled start rejection'}});
     const threadId = params.threadId, turnId = 'turn-' + (++sequence);
     appendFileSync('turns.jsonl', JSON.stringify({threadId, turnId, input: params.input}) + '\n');
     const turn = { id: turnId, status: 'inProgress', items: [] };
     notify('turn/started', {threadId, turn});
     if (existsSync('exit-before-reply')) return process.exit(3);
-    reply({turn});
+    // Issue a tool request before a delayed turn/start reply.
+    if(business && turnId==='turn-2') setTimeout(()=>reply({turn}),500);
+    else reply({turn});
     if (collaboration) {
       const { run } = edgeTest;
       run(endpoints.get(threadId), threadId, turnId, params.input, notify).catch(error => {

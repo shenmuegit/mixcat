@@ -146,6 +146,14 @@ impl Project {
                 let mut result = node.as_object().cloned().unwrap_or_default();
                 result.remove("threads");
                 result.insert("threadId".into(), node["threads"][mode].clone());
+                if let Self::Owned(workflow) = self {
+                    if node["threads"][mode]
+                        .as_str()
+                        .is_some_and(|id| workflow.history_pending(id))
+                    {
+                        result.insert("historyPending".into(), json!(true));
+                    }
+                }
                 result.entry("status").or_insert_with(|| json!("idle"));
                 Value::Object(result)
             })

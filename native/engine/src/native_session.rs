@@ -312,6 +312,9 @@ fn default_effort(models: &[Value], model: &str) -> Option<String> {
 }
 
 impl NativeSession {
+    pub fn rpc(&self, method: &str, params: Value) -> Result<Value, CodexError> {
+        self.client.rpc(method, params, RPC_TIMEOUT)
+    }
     fn model_catalog(&self) -> Result<Vec<Value>, String> {
         let mut models = Vec::new();
         let mut cursor = None;
@@ -509,12 +512,9 @@ impl NativeSession {
             node[*field]
                 .as_array()
                 .is_some_and(|items| !items.is_empty())
-        }) || node["planId"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty())
-        {
+        }) {
             return Err(
-                "当前 Rust 执行入口尚未接入所选技能、插件或计划，请使用现有正式入口执行。".into(),
+                "当前 Rust 执行入口尚未接入所选技能或插件，请使用现有正式入口执行。".into(),
             );
         }
         self.ensure_account()?;
@@ -587,6 +587,12 @@ impl NativeSession {
         } else if tools.is_some() {
             let instructions = params["developerInstructions"].as_str().unwrap_or_default();
             params["developerInstructions"]=json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。"));
+        }
+        if !feed {
+            if let Some(plan) = node["planId"].as_str() {
+                let instructions = params["developerInstructions"].as_str().unwrap_or_default();
+                params["developerInstructions"]=json!(format!("{instructions}\n当前节点的活动计划目录是 .planning/{plan}/，优先于旧职责文本中的默认计划。自动注入以实际 hook 记录为准。"));
+            }
         }
         let existing = task["threadId"].as_str().filter(|id| !id.is_empty());
         let catalog = tools

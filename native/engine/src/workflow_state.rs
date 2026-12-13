@@ -34,6 +34,12 @@ fn validate_definition(node: &Value) -> Result<(), String> {
                         "read_history",
                         "send_message",
                         "handoff",
+                        "update_workflow",
+                        "request_review",
+                        "get_review",
+                        "search_project_items",
+                        "get_project_item",
+                        "update_project_item",
                     ]
                     .contains(&tool)
                 })
@@ -47,8 +53,16 @@ fn validate_definition(node: &Value) -> Result<(), String> {
             return Err(format!("节点配置的 {field} 尚待迁移，请先使用原工作台。"));
         }
     }
-    if node["planId"].as_str().is_some_and(|plan| !plan.is_empty()) {
-        return Err("节点的计划绑定尚待迁移，请先使用原工作台。".into());
+    if !node["planId"].is_null()
+        && !node["planId"].as_str().is_some_and(|plan| {
+            !plan.is_empty()
+                && plan.len() <= 100
+                && plan.bytes().enumerate().all(|(i, c)| {
+                    c.is_ascii_alphanumeric() || c == b'_' || i > 0 && matches!(c, b'.' | b'-')
+                })
+        })
+    {
+        return Err("节点计划标识无效。".into());
     }
     Ok(())
 }
@@ -77,7 +91,8 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
         }
     }
     if task["nodeSnapshot"]["id"] != node_id
-        || task["mode"] != "codex"
+        || !matches!(task["mode"].as_str(), Some("codex" | "demo"))
+        || task["mode"] != state["project"]["mode"]
         || !task["workContext"].is_null()
         || !task["terminal"].is_null()
         || task["nativeInput"].as_array().is_some_and(|items| {
@@ -182,7 +197,11 @@ pub(crate) fn review_ready(state: &Value, dependencies: &[Value]) -> bool {
         // These dependencies need file/material validation before native dispatch.
         if ["attachments", "sourceFiles", "itemMaterials"]
             .iter()
-            .any(|field| !list(review, field).is_empty())
+            .any(|field| {
+                review
+                    .get(*field)
+                    .is_some_and(|value| !value.as_array().is_some_and(Vec::is_empty))
+            })
         {
             return false;
         }
@@ -238,18 +257,22 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
     if command["projectId"] != state["project"]["id"] {
         return Err("找不到项目。".into());
     }
-    if command["mode"] != "codex" {
-        return Err("Rust 引擎当前接入 Codex 原生执行。".into());
+    if !matches!(command["mode"].as_str(), Some("codex" | "demo")) {
+        return Err("执行模式不正确。".into());
     }
     if !command["work_context"].is_null() {
         return Err("项目工作项引用尚待迁移，请先使用原工作台。".into());
     }
     let node_id = command["nodeId"].as_str().ok_or("请选择已有的会话节点。")?;
     validate_node(state, node_id)?;
-    if state["project"]["mode"] != "codex"
-        && list(state, "tasks").iter().any(|task| {
-            !["completed", "failed", "cancelled"].contains(&task["status"].as_str().unwrap_or(""))
-        })
+    if state["project"]["mode"] != command["mode"]
+        && (list(state, "humanReviews")
+            .iter()
+            .any(|review| review["status"] == "pending")
+            || list(state, "tasks").iter().any(|task| {
+                !["completed", "failed", "cancelled"]
+                    .contains(&task["status"].as_str().unwrap_or(""))
+            }))
     {
         return Err("请先完成当前任务，再切换执行模式。".into());
     }
@@ -306,11 +329,11 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
     let run_id = self::id()?;
     let task = json!({"id":id,"nodeId":node_id,"instruction":instruction,"status":status,"turnId":null,"threadId":null,
         "attempt":1,"input":if command["type"] == "send_message" { input.clone() } else { Value::Null },"result":null,"error":null,"createdAt":crate::workflow::now(),"finishedAt":null,
-        "runId":run_id,"nodeSnapshot":snapshot,"terminal":null,"mode":"codex","reviewDependencies":dependencies});
+        "runId":run_id,"nodeSnapshot":snapshot,"terminal":null,"mode":command["mode"],"reviewDependencies":dependencies});
     let conversation = json!({"id":format!("input:{id}"),"seq":list(state,"conversation").iter().filter_map(|entry| entry["seq"].as_u64()).max().unwrap_or(0)+1,
         "nodeId":node_id,"taskId":id,"threadId":null,"turnId":null,"itemId":null,"direction":"input","source":{"kind":"user"},
         "content":input,"text":instruction,"createdAt":task["createdAt"],"status":status});
-    state["project"]["mode"] = json!("codex");
+    state["project"]["mode"] = command["mode"].clone();
     if command["type"] == "start" {
         state["runId"] = task["runId"].clone();
     }
@@ -378,6 +401,11 @@ pub fn next_task(state: &Value, admitted: &HashSet<String>) -> Option<String> {
 
 pub(crate) fn update_status(state: &mut Value) {
     let tasks = list(state, "tasks").to_vec();
+    let pending: HashSet<_> = list(state, "humanReviews")
+        .iter()
+        .filter(|r| r["kind"] == "question" && r["status"] == "pending")
+        .filter_map(|r| r["nodeId"].as_str().map(str::to_owned))
+        .collect();
     for node in state["nodes"].as_array_mut().unwrap() {
         let owned: Vec<_> = tasks
             .iter()
@@ -404,6 +432,8 @@ pub(crate) fn update_status(state: &mut Value) {
             }
         } else if owned.iter().any(|task| task["status"] == "paused") {
             "paused"
+        } else if pending.contains(node["id"].as_str().unwrap_or_default()) {
+            "blocked"
         } else if owned
             .iter()
             .any(|task| task["status"] == "queued" || task["status"] == "waiting_source")
@@ -422,14 +452,25 @@ pub(crate) fn update_status(state: &mut Value) {
     }
     let nodes = list(state, "nodes");
     let status = if nodes.iter().any(|node| {
-        ["running", "starting", "resuming", "queued"]
-            .contains(&node["status"].as_str().unwrap_or(""))
+        ["running", "starting", "resuming"].contains(&node["status"].as_str().unwrap_or(""))
     }) {
         "running"
     } else if nodes.iter().any(|node| node["status"] == "pausing") {
         "pausing"
-    } else if nodes.iter().any(|node| node["status"] == "blocked")
-        || tasks.iter().any(|task| task["status"] == "waiting_review")
+    } else if nodes.iter().any(|node| node["status"] == "blocked") {
+        "blocked"
+    } else if nodes.iter().any(|node| node["status"] == "queued") {
+        "running"
+    } else if tasks.iter().any(|task| task["status"] == "waiting_review")
+        || (state["stopRequested"] != true
+            && list(&state["reviewPolicy"], "checkpoints")
+                .iter()
+                .filter_map(|point| {
+                    list(point, "requiredForNodeIds")
+                        .first()
+                        .and_then(Value::as_str)
+                })
+                .any(|node| !review_ready(state, &dependencies(state, node))))
     {
         "blocked"
     } else if nodes.iter().any(|node| node["status"] == "paused") {
@@ -509,7 +550,7 @@ pub fn begin(state: &mut Value, task_id: &str) -> Result<(), String> {
     }
     let thread = task["threadId"]
         .as_str()
-        .or_else(|| node["threads"]["codex"].as_str())
+        .or_else(|| node["threads"][task["mode"].as_str().unwrap()].as_str())
         .map(str::to_owned);
     let continuing = task["status"] == "paused" && !task["turnId"].is_null()
         || !list(task, "previousTurnIds").is_empty();
@@ -558,10 +599,11 @@ pub fn bind_thread(state: &mut Value, task_id: &str, thread_id: &str) -> Result<
         return Err("原生会话关联发生冲突，需要核对。".into());
     }
     let node_id = task["nodeId"].clone();
+    let mode = task["mode"].as_str().ok_or("任务模式缺失。")?.to_owned();
     state["tasks"][index]["threadId"] = json!(thread_id);
     for node in state["nodes"].as_array_mut().unwrap() {
         if node["id"] == node_id {
-            node["threads"]["codex"] = json!(thread_id);
+            node["threads"][&mode] = json!(thread_id);
         }
     }
     sync_input(state, index);
@@ -1470,10 +1512,10 @@ mod tests {
     #[test]
     fn unported_node_configuration_and_nontext_inputs_are_rejected_before_mutation() {
         for (field, value) in [
-            ("tools", json!(["request_review"])),
+            ("tools", json!(["unknown_tool"])),
             ("skills", json!([{"name":"Review","path":"a"}])),
             ("plugins", json!([{"id":"plugin","name":"Plugin"}])),
-            ("planId", json!("existing-plan")),
+            ("planId", json!("../invalid-plan")),
         ] {
             let mut state = state();
             state["nodes"][0][field] = value;
@@ -1799,6 +1841,14 @@ mod tests {
         let required = dependencies(&state, "n");
         assert_eq!(required[0]["reviewId"], "first");
         assert!(review_ready(&state, &required));
+        for field in ["attachments", "sourceFiles", "itemMaterials"] {
+            let mut malformed = state.clone();
+            malformed["humanReviews"][0][field] = json!({"id":"invalid"});
+            assert!(
+                !review_ready(&malformed, &required),
+                "invalid {field} cannot release downstream work"
+            );
+        }
     }
 
     #[test]
@@ -1864,7 +1914,7 @@ mod tests {
     fn resume_rejects_captured_capabilities_before_changing_controls() {
         let mut state = state();
         let id = enqueue(&mut state, &command("one", "old input")).unwrap();
-        state["tasks"][0]["nodeSnapshot"]["tools"] = json!(["request_review"]);
+        state["tasks"][0]["nodeSnapshot"]["tools"] = json!(["unknown_tool"]);
         state["nodes"][0]["status"] = json!("paused");
         let before = state.clone();
         assert!(control(&mut state, &json!({"type":"resume_node","nodeId":"one"})).is_err());
