@@ -1956,6 +1956,7 @@ dependencies = [
  "defmt",
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -2348,12 +2349,14 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "jiff",
  "libc",
  "rusqlite",
  "ryu-js",
  "serde_json",
  "sha2",
  "tokio",
+ "url",
  "windows-sys 0.61.2",
 ]
 

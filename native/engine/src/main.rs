@@ -1,6 +1,7 @@
 mod commands;
 mod connection;
 mod delivery;
+mod feed;
 mod files;
 mod history;
 mod mcp;

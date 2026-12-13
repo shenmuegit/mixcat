@@ -1,4 +1,9 @@
 pub mod codex;
+pub mod feed_goal;
+pub mod feed_reads;
+pub mod feed_result;
+pub mod feed_schedule;
+pub mod feed_store;
 mod files;
 mod history;
 mod paths;

@@ -29,6 +29,7 @@ pub struct Dispatcher {
 // Worker callbacks and the client connections share one publication order.
 // No native RPC or socket write is awaited with the dispatcher locked.
 pub struct Engine {
+    feed: crate::feed::Feed,
     dispatcher: Mutex<Dispatcher>,
     changed: Condvar,
 }
@@ -36,12 +37,16 @@ pub struct Engine {
 impl Engine {
     pub fn new(dispatcher: Dispatcher) -> Self {
         Self {
+            feed: crate::feed::Feed::open(&dispatcher.root),
             dispatcher: Mutex::new(dispatcher),
             changed: Condvar::new(),
         }
     }
 
     pub fn request(self: &Arc<Self>, request: &Value) -> Result<Value, String> {
+        if request["subscribeFeed"] == true {
+            return self.feed.subscribe(request);
+        }
         let mut state = self
             .dispatcher
             .lock()
@@ -193,6 +198,19 @@ impl Dispatcher {
     }
 
     fn apply(&mut self, command: &Value, engine: &Arc<Engine>) -> Result<Value, String> {
+        if matches!(
+            command["type"].as_str(),
+            Some(
+                "feed_snapshot"
+                    | "list_feed_runs"
+                    | "list_feed_results"
+                    | "read_feed_history"
+                    | "get_feed_entry"
+            )
+        ) {
+            let feed = engine.feed.command(command)?;
+            return Ok(json!({"snapshot":self.snapshot(None),"feed":feed}));
+        }
         let requested = command
             .get("projectId")
             .map(|value| value.as_str().ok_or("项目编号格式不正确。"))

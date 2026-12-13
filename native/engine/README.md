@@ -23,6 +23,21 @@
 
 运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test mcp_workflow`，用真实本机 HTTP 和受控 Codex 验证发送、重放、回复、成果保存、原版读取和引擎重启后的消息记录。
 
+## 工作台关闭时的定时采集
+
+引擎启动后打开工作台的 `.runtime/client/feed`，取得旧版使用的写入锁，恢复运行状态，检查已启用的每日和每周计划。随后每 30 秒复查到期时刻，使用采集已保存的 IANA 时区。漏跑时段合成一次补跑。运行、输入历史、到期回执和下次时刻在同一事务内提交。手动计划和暂停的计划不产生自动任务。
+
+普通采集使用已保存的账号、目标、来源偏好和原采集会话。未登录时排队等待，未确认是否派发成功的运行进入 `needs_reconciliation`。同一采集顺序执行，全部采集合计最多两项活跃运行。原生会话通过 `save_feed_result` 保存成果，普通正文只进入历史。已配置的插件、技能和 Notion 写入尚需正式工作台执行。信息流的手动操作和编辑命令另行接入。
+
+现已支持 `feed_snapshot`、`list_feed_runs`、`read_feed_history`、`list_feed_results` 和 `get_feed_entry`。命令结果位于 `AppReply.feed`。订阅使用信息流自己的 generation 和 revision，收到完整 `FeedSnapshot` 后带上新版本再次等待。
+
+```json
+{"token":"<ready 中的 token>","id":"feed-read","envelope":{"id":"feed-command","command":{"type":"feed_snapshot"}}}
+{"token":"<ready 中的 token>","id":"feed-next","subscribeFeed":true,"generation":1,"revision":1}
+```
+
+`cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test schedule --test feed_process` 分别验证时钟推进与事务、独立进程执行与成果读回。测试使用原版 TypeScript 写入计划，受控原生服务经本机 HTTP 提交成果。
+
 ## 项目写入库
 
 `mixcat_engine::store::ProjectStore` 为工作流执行器提供项目状态提交。`open(root)` 先取得与旧 TypeScript 实现共用的 `writer.sqlite` 排他事务，再读取已有项目状态。项目及祖先目录的删除围栏在打开、取得所有权和提交时检查。
