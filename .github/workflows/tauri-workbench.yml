@@ -154,7 +154,7 @@ jobs:
         run: |
           node --import tsx --test tests/desktop-binaries.test.ts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop
+          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop --test autostart
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/verify-engine-workbench.mjs
           $code = $LASTEXITCODE

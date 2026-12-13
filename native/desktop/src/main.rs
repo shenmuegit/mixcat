@@ -2,6 +2,7 @@
 
 mod comfy;
 mod engine_channels;
+mod autostart;
 mod engine_connection;
 mod panels;
 mod shell;
@@ -169,6 +170,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             engine_channels::engine_subscribe_feed,
             engine_channels::engine_channel,
             comfy::comfy_guest,
+            shell::engine_autostart,
             shell::desktop_theme,
             shell::desktop_unsaved,
             shell::desktop_feed_unsaved,

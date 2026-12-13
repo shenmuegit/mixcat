@@ -121,6 +121,8 @@ export function createDesktopApi(transport?: EngineTransport, call: typeof invok
 
   return {
     subscribe, subscribeFeed,
+    getEngineAutostart: () => call('engine_autostart'),
+    setEngineAutostart: enabled => call('engine_autostart', { enabled }),
     async command(envelope) {
       const { command } = envelope;
       const navigating = command.type === 'snapshot' && !!command.projectId && !command.background

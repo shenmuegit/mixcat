@@ -2750,6 +2750,7 @@ dependencies = [
  "hyper-util",
  "mixcat-connection",
  "percent-encoding",
+ "plist",
  "rfd",
  "serde_json",
  "sha2",
@@ -2759,6 +2760,7 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]

@@ -30,7 +30,10 @@ export function createWorkbenchFixtureApi(): DesktopApi {
     selected: projectOpened ? selected : null, runtime: null, account: null,
   });
 
+  let engineAutostart = false;
   return {
+    async getEngineAutostart() { return engineAutostart; },
+    async setEngineAutostart(enabled) { engineAutostart = enabled; return engineAutostart; },
     async command(envelope) {
       let reply: AppReply;
       if (envelope.command.type === 'snapshot') {

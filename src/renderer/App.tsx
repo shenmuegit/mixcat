@@ -1,6 +1,7 @@
 import { Icon, MixcatMark } from './Icon';
 import { PixelIcon, type PixelIconName } from './PixelIcon';
 import { AccountAccessCard } from './AccountAccessCard';
+import { EngineAutostartSettings } from './EngineAutostartSettings';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
 import { commandMessage, type Execute, type ExecuteOptions } from './execute-command';
@@ -232,7 +233,7 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
       if (isCurrent()) setThemeError(`主题偏好未保存：${messageOf(error)}`);
     }
   }
-  const [panel, setPanel] = useState<'appearance' | 'account'>('appearance');
+  const [panel, setPanel] = useState<'appearance' | 'startup' | 'account'>('appearance');
   const accountLogin = account?.login;
   async function changeAccountLogin(command: Extract<AppCommand, { type: 'login' | 'cancel_account_login' }>) {
     setLoginCommandError(null);
@@ -244,6 +245,7 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
     <div className="settings-layout">
       <nav className="settings-navigation" aria-label="设置分区">
         <button type="button" aria-current={panel === 'appearance' ? 'page' : undefined} onClick={() => setPanel('appearance')}>外观</button>
+        <button type="button" aria-current={panel === 'startup' ? 'page' : undefined} onClick={() => setPanel('startup')}>启动</button>
         <button type="button" aria-current={panel === 'account' ? 'page' : undefined} onClick={() => setPanel('account')}>Codex 账号</button>
       </nav>
       <section className="appearance-settings" aria-labelledby="appearance-heading" hidden={panel !== 'appearance'}>
@@ -260,6 +262,10 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
           </div>
         </div>
         {themeError && <p id={themeErrorId} className="inline-error" role="alert">{themeError}</p>}
+      </section>
+      <section className="appearance-settings engine-autostart-settings" aria-labelledby="startup-heading" hidden={panel !== 'startup'}>
+        <h2 id="startup-heading">启动</h2>
+        <EngineAutostartSettings active={panel === 'startup'} />
       </section>
       <AccountAccessCard title="Codex 账号" actionLabel="登录 Codex" settings hidden={panel !== 'account'} disabled={busy}
         phase={authenticated ? 'authenticated' : accountLogin?.phase ?? 'idle'} identity={account?.accountLabel}
