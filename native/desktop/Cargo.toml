@@ -4,6 +4,15 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.95"
 publish = false
+default-run = "mixcat-desktop"
+
+[features]
+cef-child-verification = ["tauri/unstable", "tauri-runtime-cef/unstable"]
+
+[[bin]]
+name = "child-webviews"
+path = "tests/fixtures/child-webviews.rs"
+required-features = ["cef-child-verification"]
 
 [build-dependencies]
 tauri-build = "=3.0.0-alpha.4"
