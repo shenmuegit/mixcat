@@ -1,13 +1,13 @@
+use mixcat_connection::Endpoint;
 use serde_json::{json, Value};
 use std::{
     env,
-    io::{self, Read, Write},
-    net::{SocketAddr, TcpStream},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tauri::{State, Webview};
 
@@ -15,14 +15,15 @@ const REQUEST_FRAME_LIMIT: u64 = 4_100_000;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(12);
 
-#[derive(Clone)]
-struct Endpoint {
-    address: SocketAddr,
-    token: String,
+struct Discovery {
+    workbench: PathBuf,
+    executable: PathBuf,
 }
 
+#[derive(Clone)]
 pub struct EngineConnection {
     endpoint: Option<Endpoint>,
+    discovery: Option<Arc<Discovery>>,
     polling: Arc<AtomicBool>,
 }
 
@@ -42,6 +43,33 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl EngineConnection {
+    /// Rust-only transport for native channels; never registered as a web command.
+    pub fn native_request(&self, request: Value, timeout: Duration) -> Result<Value, String> {
+        mixcat_connection::exchange(&self.endpoint()?, request, timeout)
+    }
+    pub fn from_workspace(workbench: &Path) -> Result<Self, String> {
+        let mut connection = Self::from_environment()?;
+        if connection.endpoint.is_some() {
+            return Ok(connection);
+        }
+        let desktop = env::current_exe().map_err(|_| "Could not locate the bundled engine")?;
+        let executable = desktop
+            .parent()
+            .ok_or("Could not locate the bundled engine")?
+            .join(if cfg!(windows) {
+                "mixcat-engine.exe"
+            } else {
+                "mixcat-engine"
+            });
+        let endpoint =
+            mixcat_connection::connect_or_start(workbench, &executable, Duration::from_secs(120))?;
+        connection.endpoint = Some(endpoint);
+        connection.discovery = Some(Arc::new(Discovery {
+            workbench: workbench.into(),
+            executable,
+        }));
+        Ok(connection)
+    }
     pub fn from_environment() -> Result<Self, String> {
         let value = env::var_os("MIXCAT_ENGINE_READY");
         // CEF helpers are created later and should not inherit the connection secret.
@@ -49,6 +77,7 @@ impl EngineConnection {
         match value {
             None => Ok(Self {
                 endpoint: None,
+                discovery: None,
                 polling: Arc::new(AtomicBool::new(false)),
             }),
             Some(value) => Self::from_ready(value.to_str().ok_or("Invalid engine readiness data")?),
@@ -56,36 +85,21 @@ impl EngineConnection {
     }
 
     fn from_ready(body: &str) -> Result<Self, String> {
-        if body.len() > 2048 {
-            return Err("Engine readiness data is too large".into());
-        }
-        let ready: Value =
-            serde_json::from_str(body).map_err(|_| "Invalid engine readiness data")?;
-        if ready["type"] != "ready" {
-            return Err("Invalid engine readiness type".into());
-        }
-        let address: SocketAddr = ready["address"]
-            .as_str()
-            .ok_or("Missing engine address")?
-            .parse()
-            .map_err(|_| "Invalid engine address")?;
-        if !address.ip().is_loopback() || address.port() == 0 {
-            return Err("The engine address must be a loopback endpoint".into());
-        }
-        let token = ready["token"].as_str().ok_or("Missing engine token")?;
-        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err("Invalid engine token".into());
-        }
         Ok(Self {
-            endpoint: Some(Endpoint {
-                address,
-                token: token.into(),
-            }),
+            endpoint: Some(Endpoint::from_ready(body)?),
+            discovery: None,
             polling: Arc::new(AtomicBool::new(false)),
         })
     }
 
     fn endpoint(&self) -> Result<Endpoint, String> {
+        if let Some(discovery) = &self.discovery {
+            return mixcat_connection::connect_or_start(
+                &discovery.workbench,
+                &discovery.executable,
+                Duration::from_secs(120),
+            );
+        }
         self.endpoint
             .clone()
             .ok_or("The independent engine is not connected".into())
@@ -113,115 +127,23 @@ fn allow_workbench(webview: &Webview) -> Result<(), String> {
     Ok(())
 }
 
-// A snapshot can contain the full project history. Decode that value directly,
-// ending at the protocol newline while retaining a deadline for socket reads.
-struct ResponseFrame {
-    stream: TcpStream,
-    deadline: Instant,
-    buffer: [u8; 16_384],
-    position: usize,
-    available: usize,
-    terminated: bool,
-}
-
-impl ResponseFrame {
-    fn new(stream: TcpStream, timeout: Duration) -> Self {
-        Self {
-            stream,
-            deadline: Instant::now() + timeout,
-            buffer: [0; 16_384],
-            position: 0,
-            available: 0,
-            terminated: false,
-        }
+// Frontend commands keep their existing limit; native channels use the engine's
+// independent 65 MiB frame through native_request.
+fn exchange(endpoint: &Endpoint, request: Value, timeout: Duration) -> Result<Value, String> {
+    if !request.is_object() {
+        return Err("Invalid engine request".into());
     }
-}
-
-impl Read for ResponseFrame {
-    fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
-        if output.is_empty() {
-            return Ok(0);
-        }
-        if self.position == self.available {
-            if self.terminated {
-                return Ok(0);
-            }
-            let remaining = self
-                .deadline
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::TimedOut, "Engine response deadline exceeded")
-                })?;
-            self.stream.set_read_timeout(Some(remaining))?;
-            let size = self.stream.read(&mut self.buffer)?;
-            self.position = 0;
-            match self.buffer[..size].iter().position(|byte| *byte == b'\n') {
-                Some(end) => {
-                    self.available = end;
-                    self.terminated = true;
-                }
-                None => self.available = size,
-            }
-            if self.available == 0 {
-                return Ok(0);
-            }
-        }
-        let size = output.len().min(self.available - self.position);
-        output[..size].copy_from_slice(&self.buffer[self.position..self.position + size]);
-        self.position += size;
-        Ok(size)
-    }
-}
-
-fn exchange(endpoint: &Endpoint, mut request: Value, timeout: Duration) -> Result<Value, String> {
-    request["token"] = Value::String(endpoint.token.clone());
-    let mut body = serde_json::to_vec(&request).map_err(|_| "Invalid engine request")?;
-    if body.len() as u64 >= REQUEST_FRAME_LIMIT {
+    let mut sized = request.clone();
+    sized["token"] = json!("0".repeat(64));
+    if serde_json::to_vec(&sized)
+        .map_err(|_| "Invalid engine request")?
+        .len() as u64
+        >= REQUEST_FRAME_LIMIT
+    {
         return Err("Engine request is too large".into());
     }
-    body.push(b'\n');
-    let mut stream = TcpStream::connect_timeout(&endpoint.address, IO_TIMEOUT)
-        .map_err(|_| "Could not connect to the independent engine")?;
-    stream
-        .set_read_timeout(Some(timeout))
-        .map_err(|_| "Could not set the engine read timeout")?;
-    stream
-        .set_write_timeout(Some(IO_TIMEOUT))
-        .map_err(|_| "Could not set the engine write timeout")?;
-    stream
-        .write_all(&body)
-        .map_err(|_| "Could not send the engine request")?;
-    stream
-        .flush()
-        .map_err(|_| "Could not flush the engine request")?;
-    let mut response = ResponseFrame::new(stream, timeout);
-    let reply: Value = serde_json::from_reader(&mut response).map_err(|error| {
-        if matches!(
-            error.io_error_kind(),
-            Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
-        ) {
-            "Could not read the engine response within its deadline"
-        } else {
-            "Invalid engine response"
-        }
-    })?;
-    if !response.terminated {
-        return Err("The engine response ended before its frame terminator".into());
-    }
-    if reply["id"] != request["id"] {
-        return Err("The engine response belongs to another request".into());
-    }
-    match (reply.get("result"), reply.get("error")) {
-        (Some(result), None) => Ok(result.clone()),
-        (None, Some(Value::String(error)))
-            if error.len() <= 1024 && !error.contains(&endpoint.token) =>
-        {
-            Err(error.clone())
-        }
-        _ => Err("The engine returned an invalid result".into()),
-    }
+    mixcat_connection::exchange(endpoint, request, timeout)
 }
-
 fn project_command(endpoint: &Endpoint, envelope: Value) -> Result<Value, String> {
     let id = envelope["id"]
         .as_str()
@@ -334,12 +256,20 @@ fn subscribe(endpoint: &Endpoint, cursor: Value) -> Result<Value, String> {
 }
 
 #[tauri::command]
-pub fn engine_connected(
+pub async fn engine_connected(
     webview: Webview,
     state: State<'_, EngineConnection>,
 ) -> Result<bool, String> {
     allow_workbench(&webview)?;
-    Ok(state.endpoint.is_some())
+    let connection = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if connection.endpoint.is_none() {
+            return Ok(false);
+        }
+        connection.endpoint().map(|_| true)
+    })
+    .await
+    .map_err(|_| "Engine connection worker did not finish".to_string())?
 }
 
 #[tauri::command]
@@ -349,8 +279,8 @@ pub async fn engine_command(
     envelope: Value,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
-    let endpoint = state.endpoint()?;
-    tauri::async_runtime::spawn_blocking(move || project_command(&endpoint, envelope))
+    let connection = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || project_command(&connection.endpoint()?, envelope))
         .await
         .map_err(|_| "Engine command worker did not finish".to_string())?
 }
@@ -362,8 +292,8 @@ pub async fn engine_inspect(
     id: String,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
-    let endpoint = state.endpoint()?;
-    tauri::async_runtime::spawn_blocking(move || inspect(&endpoint, id))
+    let connection = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || inspect(&connection.endpoint()?, id))
         .await
         .map_err(|_| "Engine receipt worker did not finish".to_string())?
 }
@@ -375,11 +305,11 @@ pub async fn engine_subscribe(
     cursor: Value,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
-    let endpoint = state.endpoint()?;
+    let connection = state.inner().clone();
     let poll = state.begin_poll()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _poll = poll;
-        subscribe(&endpoint, cursor)
+        subscribe(&connection.endpoint()?, cursor)
     })
     .await
     .map_err(|_| "Engine update worker did not finish".to_string())?
@@ -389,7 +319,7 @@ pub async fn engine_subscribe(
 mod tests {
     use super::*;
     use std::{
-        io::{BufRead, BufReader},
+        io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
         thread,
     };
@@ -402,6 +332,47 @@ mod tests {
             .to_string(),
         )
         .unwrap()
+    }
+    #[test]
+    fn native_channels_accept_large_engine_frames_and_return_the_original_result() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = connection(&listener.local_addr().unwrap().to_string());
+        let payload = "x".repeat(4_200_000);
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut body = String::new();
+            reader.read_line(&mut body).unwrap();
+            let request: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(request["token"], "ab".repeat(32));
+            assert_eq!(
+                request["canvases"]["scene"].as_str().unwrap().len(),
+                4_200_000
+            );
+            writeln!(
+                reader.get_mut(),
+                "{}",
+                json!({"id":request["id"],"result":{"saved":true,"channel":"canvases"}})
+            )
+            .unwrap();
+        });
+        let result = connection
+            .native_request(
+                json!({"id":"native-large","canvases":{"scene":payload}}),
+                IO_TIMEOUT,
+            )
+            .unwrap();
+        assert_eq!(result, json!({"saved":true,"channel":"canvases"}));
+        server.join().unwrap();
+    }
+    #[test]
+    fn cloned_connections_share_the_update_poll_gate() {
+        let connection = connection("127.0.0.1:12345");
+        let cloned = connection.clone();
+        let poll = connection.begin_poll().unwrap();
+        assert!(cloned.begin_poll().is_err());
+        drop(poll);
+        assert!(cloned.begin_poll().is_ok());
     }
 
     #[test]

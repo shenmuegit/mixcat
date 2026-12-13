@@ -4,6 +4,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
 import { stageWindowsCefRuntime } from './tauri-cef-runtime.ts';
+import { bundledEngine, macEngineBundle } from './desktop-binaries.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = projectDirectory(root, '.runtime', 'migration-task1');
@@ -47,8 +48,11 @@ async function buildCandidate() {
   });
   const assets = fileURLToPath(new URL('./fonts', import.meta.resolve('@excalidraw/excalidraw')));
   cpSync(assets, projectDirectory(outDir, 'excalidraw', 'fonts'), { recursive: true });
+  await run('cargo', ['build', '--release', '--locked', '--manifest-path', join(root, 'native', 'Cargo.toml'), '-p', 'mixcat-engine'], root, env);
   if (process.platform === 'darwin') {
-    await run(process.execPath, [join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'build', '--bundles', 'app', '--', '--locked'], desktop, env);
+    const host = /^host: (.+)$/m.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))?.[1];
+    const config = macEngineBundle(root, target, host);
+    await run(process.execPath, [join(root, 'node_modules', '@tauri-apps', 'cli', 'tauri.js'), 'build', '--config', JSON.stringify(config), '--bundles', 'app', '--', '--locked'], desktop, env);
   } else {
     await run('cargo', ['build', '--release', '--locked', '--manifest-path', join(desktop, 'Cargo.toml')], root, env);
     const runtime = await stageWindowsCefRuntime({
@@ -56,6 +60,7 @@ async function buildCandidate() {
     });
     writeFileSync(join(dir('evidence'), 'windows-cef-runtime.json'), JSON.stringify(runtime, null, 2) + '\n');
   }
+  console.log('Built engine:', bundledEngine(root, executable()));
 }
 
 function executable() {

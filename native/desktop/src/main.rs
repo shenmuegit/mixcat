@@ -103,7 +103,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => None,
     };
     let verification = Verification::new(report);
-    let engine = engine_connection::EngineConnection::from_environment()?;
+    let engine = if verification.enabled() {
+        engine_connection::EngineConnection::from_environment()?
+    } else {
+        engine_connection::EngineConnection::from_workspace(&workspace)?
+    };
     let mut context = tauri::generate_context!();
     context.config_mut().app.app_directories_override =
         Some(AppDirectoriesOverride::Root(app_data));

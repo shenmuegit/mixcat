@@ -1,35 +1,27 @@
 use crate::commands::{Dispatcher, Engine};
+use mixcat_connection::{Endpoint, EngineLease};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // The canvas store accepts scenes of up to 64 MiB. Keep the independent
 // command envelope limit and leave room for the surrounding JSON fields.
 const FRAME_LIMIT: u64 = 65 * 1024 * 1024;
 
-fn authorized(provided: &Value, secret: &str) -> bool {
-    let Some(token) = provided.as_str() else {
-        return false;
-    };
-    if token.len() != secret.len() {
-        return false;
-    }
-    token
-        .bytes()
-        .zip(secret.bytes())
-        .fold(0u8, |different, (a, b)| different | (a ^ b))
-        == 0
-}
-
-fn serve_client(stream: TcpStream, dispatcher: &Arc<Engine>, secret: &str) -> Result<(), String> {
+fn serve_client(
+    stream: TcpStream,
+    dispatcher: &Arc<Engine>,
+    endpoint: &Endpoint,
+) -> Result<(), String> {
     stream
         .set_read_timeout(Some(Duration::from_secs(120)))
         .map_err(|e| e.to_string())?;
@@ -51,7 +43,10 @@ fn serve_client(stream: TcpStream, dispatcher: &Arc<Engine>, secret: &str) -> Re
         }
         let request: Value = serde_json::from_slice(&input).map_err(|e| e.to_string())?;
         let id = request.get("id").cloned().unwrap_or(Value::Null);
-        let reply = if !authorized(&request["token"], secret) {
+        let handshake = endpoint.handshake_reply(&request);
+        let reply = if let Some(reply) = handshake.clone() {
+            reply
+        } else if !endpoint.authorized(&request["token"]) {
             json!({"id":id,"error":"Unauthorized engine connection"})
         } else {
             match dispatcher.request(&request) {
@@ -61,43 +56,62 @@ fn serve_client(stream: TcpStream, dispatcher: &Arc<Engine>, secret: &str) -> Re
         };
         writeln!(reader.get_mut(), "{reply}").map_err(|e| e.to_string())?;
         reader.get_mut().flush().map_err(|e| e.to_string())?;
-        if !authorized(&request["token"], secret) {
+        if handshake.is_none() && !endpoint.authorized(&request["token"]) {
             return Ok(());
         }
     }
 }
 
-pub fn serve(dispatcher: Dispatcher) -> Result<(), String> {
+pub fn serve(root: &Path, background: bool) -> Result<(), String> {
+    crate::paths::check_root(root)?;
+    // Acquire ownership before loading stores, scheduled jobs or native sessions.
+    let lease = EngineLease::acquire(root)?;
     let listener =
         TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-    let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| error.to_string())?;
+    let dispatcher = Dispatcher::open(root)?;
     let dispatcher = Engine::new(dispatcher);
+    let endpoint = lease.publish(listener.local_addr().map_err(|error| error.to_string())?)?;
     let active = Arc::new(AtomicUsize::new(0));
     // The launching user's inherited stdout pipe is the only secret handoff.
-    println!(
-        "{}",
-        json!({"type":"ready","address":listener.local_addr().map_err(|e|e.to_string())?.to_string(),"token":secret})
-    );
-    io::stdout().flush().map_err(|e| e.to_string())?;
-    for stream in listener.incoming() {
-        let stream = stream.map_err(|e| e.to_string())?;
+    if !background {
+        println!("{}", endpoint.ready());
+        io::stdout().flush().map_err(|e| e.to_string())?;
+    }
+    let mut refreshed = Instant::now();
+    loop {
+        if refreshed.elapsed() >= Duration::from_millis(500) {
+            // Keep accepted work alive even if connection metadata cannot be written.
+            let _ = lease.repair_record(&endpoint);
+            refreshed = Instant::now();
+        }
+        let stream = match listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        stream
+            .set_nonblocking(false)
+            .map_err(|error| error.to_string())?;
         if active.fetch_add(1, Ordering::AcqRel) >= 16 {
             active.fetch_sub(1, Ordering::AcqRel);
             continue;
         }
         let slot = ConnectionSlot(Arc::clone(&active));
         let dispatcher = Arc::clone(&dispatcher);
-        let secret = secret.clone();
+        let endpoint = endpoint.clone();
         let _ = thread::Builder::new()
             .name("mixcat-engine-connection".into())
             .spawn(move || {
                 let _slot = slot;
-                let _ = serve_client(stream, &dispatcher, &secret);
+                let _ = serve_client(stream, &dispatcher, &endpoint);
             });
     }
-    Ok(())
 }
 
 struct ConnectionSlot(Arc<AtomicUsize>);

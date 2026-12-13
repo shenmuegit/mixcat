@@ -2,6 +2,10 @@
 
 以 `mixcat-engine --workbench <已有工作台目录>` 独立启动，使用 `MIXCAT_CODEX` 指定 Codex 可执行文件，默认从系统 PATH 查找。执行普通文本节点时，优先使用工作台自身保存的账号，否则读取本机 Codex 登录。项目原生会话使用自己的 `.mixcat/codex`，登录凭据通过原生连接传递。
 
+正式工作台会先查询当前目录的引擎，必要时启动同一安装目录的 `mixcat-engine --workbench <工作台绝对路径> --background`。桌面退出后引擎继续执行任务和定时计划。重新打开时先核对原进程身份，再读取任务状态。连接中断时，若命令已发出且结果未知，使用原命令编号查询回执，避免重复提交。
+
+独立进程回归使用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test discovery`，覆盖首次启动、失效记录恢复及桌面退出后的任务回读。
+
 ## 项目与会话管理
 
 通过 `create_project` 指定项目名、现有目录和可选模板。新项目返回 `projectCreated: true`，重新打开已有项目时返回原编号和 `false`。工作台登记使用 `.runtime/client/projects.json`。节点、分组、条件边和布局编辑沿用原有版本检查，删除节点时归档原会话。演练项目用 `create_demo` 创建，`mode: "demo"` 在本地执行确定性演练。
