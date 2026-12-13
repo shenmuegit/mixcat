@@ -167,6 +167,17 @@ impl AccountController {
             .unwrap_or(Ok(()))
     }
 
+    pub fn models(&self) -> Result<Vec<Value>, String> {
+        let owner = self.owner.as_ref().map_err(Clone::clone)?;
+        let client = owner.account_client()?;
+        let mut models = vec![];
+        crate::session_queries::load_models(
+            &mut |method, params| client.rpc(method, params, RPC_TIMEOUT),
+            &mut models,
+        )?;
+        Ok(models)
+    }
+
     pub fn command(&self, command: &Value, action_id: &str) -> Result<Value, String> {
         let owner = self.owner.as_ref().map_err(Clone::clone)?;
         if owner.closed.load(Ordering::Acquire) {

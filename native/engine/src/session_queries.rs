@@ -796,7 +796,7 @@ fn next_cursor(
     }
 }
 
-fn load_models(
+pub(crate) fn load_models(
     rpc: &mut impl FnMut(&str, Value) -> Result<Value, CodexError>,
     models: &mut Vec<Value>,
 ) -> Result<(), String> {
@@ -954,6 +954,23 @@ fn load_plugins(
         }
     }
     Ok(())
+}
+
+pub fn runtime_capabilities(session: &NativeSession, root: &Path, thread: &str) -> Value {
+    let (mut hooks, mut servers, mut errors) = (vec![], vec![], vec![]);
+    let mut rpc = |method: &str, mut params: Value| {
+        if method == "mcpServerStatus/list" {
+            params["threadId"] = json!(thread);
+        }
+        session.rpc(method, params)
+    };
+    if let Err(error) = load_hooks(&mut rpc, root, &mut hooks, &mut errors) {
+        errors.push(format!("hooks/list: {error}"));
+    }
+    if let Err(error) = load_mcp(&mut rpc, &mut servers, &mut errors) {
+        errors.push(format!("mcpServerStatus/list: {error}"));
+    }
+    json!({"hooks":hooks,"mcpServers":servers,"errors":errors})
 }
 
 fn load_hooks(

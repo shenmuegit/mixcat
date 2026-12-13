@@ -39,9 +39,9 @@
 
 引擎启动后打开工作台的 `.runtime/client/feed`，取得旧版使用的写入锁，恢复运行状态，检查已启用的每日和每周计划。随后每 30 秒复查到期时刻，使用采集已保存的 IANA 时区。漏跑时段合成一次补跑。运行、输入历史、到期回执和下次时刻在同一事务内提交。手动计划和暂停的计划不产生自动任务。
 
-普通采集使用已保存的账号、目标、来源偏好和原采集会话。未登录时排队等待，未确认是否派发成功的运行进入 `needs_reconciliation`。同一采集顺序执行，全部采集合计最多两项活跃运行。原生会话通过 `save_feed_result` 保存成果，普通正文只进入历史。已配置的插件、技能和 Notion 写入尚需正式工作台执行。信息流的手动操作和编辑命令另行接入。
+普通采集使用已保存的账号、目标、来源偏好和原采集会话。未登录时排队等待，未确认是否派发成功的运行进入 `needs_reconciliation`。同一采集顺序执行，全部采集合计最多两项活跃运行。原生会话通过 `save_feed_result` 保存成果，普通正文只进入历史。按保存的配置检查技能和原生插件。采集配置 Notion 目标后，派发前核对工作区身份，先保存本地成果。
 
-现已支持 `feed_snapshot`、`list_feed_runs`、`read_feed_history`、`list_feed_results` 和 `get_feed_entry`。命令结果位于 `AppReply.feed`。订阅使用信息流自己的 generation 和 revision，收到完整 `FeedSnapshot` 后带上新版本再次等待。
+信息流入口覆盖条目查询和维护、采集管理、计划、队列操作、历史、原生能力和 Notion。`get_feed_execution_comparison` 返回 `AppReply.feedExecutionComparison`，其他命令返回 `AppReply.feed`。订阅使用信息流自己的 generation 和 revision，收到完整 `FeedSnapshot` 后带上新版本再次等待。
 
 ```json
 {"token":"<ready 中的 token>","id":"feed-read","envelope":{"id":"feed-command","command":{"type":"feed_snapshot"}}}
@@ -88,3 +88,5 @@ store.commit(candidate)?;
 `get_notes` 和 `update_note` 以工作台为单位读写笔记。项目的 `search_project_items`、`get_project_item` 和 `update_project_item` 同时供用户和获授权的节点使用。搜索和读取会扫描项目的 `docs` 目录。编辑文档时提交读取到的修订号与内容摘要。文件与项目状态之间的中断根据原有事务记录恢复。
 
 画布和媒体沿用原桌面协议。向已认证的引擎连接发送带 `canvases` 或 `documentMedia` 字段的请求，值分别是 `CanvasCommand` 和 `DocumentMediaCommand`。项目文档的媒体目录由已登记项目编号确定。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content` 检查旧版创建、Rust 写入、重启和原版读回。
+
+使用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test feed_commands --test feed_process` 通过独立进程检查主动运行、插队、暂停队列、补齐历史、断线后主动核对以及桌面关闭期间的定时任务。原生响应使用运行和会话绑定的请求键。接收响应前后都核实采集与原生运行的关联。

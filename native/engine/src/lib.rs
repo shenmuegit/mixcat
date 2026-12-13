@@ -1,4 +1,7 @@
 pub mod codex;
+pub mod feed_collections;
+pub mod feed_comparison;
+pub mod feed_entries;
 pub mod feed_goal;
 pub mod feed_reads;
 pub mod feed_result;
