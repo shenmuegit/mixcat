@@ -55,7 +55,7 @@ fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--workbench")) {
         return Err(
-            "Usage: mixcat-engine --workbench <existing-workbench-root> [--background]".into(),
+            "Usage: mixcat-engine --workbench <existing-workbench-root> [--background [--codex <absolute-path>]]".into(),
         );
     }
     let root = args
@@ -67,8 +67,22 @@ fn run() -> Result<(), String> {
         Some(value) if value == "--background" => true,
         Some(_) => return Err("Unexpected engine argument".into()),
     };
-    if args.next().is_some() {
-        return Err("Unexpected engine argument".into());
+    if let Some(option) = args.next() {
+        if !background || option != "--codex" {
+            return Err("Unexpected engine argument".into());
+        }
+        let cli = args
+            .next()
+            .map(PathBuf::from)
+            .ok_or("Missing Codex executable")?;
+        if !cli.is_absolute() || args.next().is_some() {
+            return Err("Expected an absolute Codex executable path".into());
+        }
+        // Only the login process lacks the desktop's environment. Respect a
+        // newer explicit override, and use normal discovery if the CLI moved.
+        if env::var_os("MIXCAT_CODEX").is_none() && cli.is_file() {
+            env::set_var("MIXCAT_CODEX", cli);
+        }
     }
     connection::serve(&root, background)
 }

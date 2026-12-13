@@ -4,7 +4,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     env,
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -129,37 +128,6 @@ pub fn account_available(workbench: &Path) -> bool {
     rejected.is_none_or(|rejected| {
         rejected.lock().unwrap().as_deref() != Some(credentials.fingerprint.as_str())
     })
-}
-
-fn executable_on_path(value: &OsStr) -> Option<PathBuf> {
-    let name = Path::new(value);
-    if name.is_absolute() {
-        return name
-            .is_file()
-            .then(|| fs::canonicalize(name).ok())
-            .flatten();
-    }
-    if name.components().count() != 1 {
-        return None;
-    }
-    let extensions = if cfg!(windows) && name.extension().is_none() {
-        vec!["", ".exe", ".com"]
-    } else {
-        vec![""]
-    };
-    for directory in env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .filter(|directory| directory.is_absolute())
-    {
-        for extension in &extensions {
-            let mut basename = value.to_owned();
-            basename.push(extension);
-            let candidate = directory.join(basename);
-            if candidate.is_file() {
-                return fs::canonicalize(candidate).ok();
-            }
-        }
-    }
-    None
 }
 
 impl AccountOwner {
@@ -629,8 +597,7 @@ impl NativeSession {
         crate::paths::check_root(workbench)?;
         crate::paths::check_root(project)?;
         let project_identity = project.canonicalize().map_err(|_| "项目目录不可用。")?;
-        let selected = env::var_os("MIXCAT_CODEX").unwrap_or_else(|| "codex".into());
-        let executable = executable_on_path(&selected)
+        let executable = mixcat_connection::codex_executable()
             .ok_or("无法找到 Codex，请配置 MIXCAT_CODEX 或系统 PATH。")?;
         let account = AccountOwner::shared(workbench, &executable)?;
         account.credentials(false, None)?;

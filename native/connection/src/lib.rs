@@ -1,10 +1,12 @@
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{net::SocketAddr, path::PathBuf};
+mod codex;
 mod registry;
 mod transport;
 #[cfg(windows)]
 mod windows_spawn;
+pub use codex::codex_executable;
 pub use registry::{connect_or_start, state_directory, EngineLease};
 pub use transport::exchange;
 pub const FRAME_LIMIT: u64 = 65 * 1024 * 1024;
