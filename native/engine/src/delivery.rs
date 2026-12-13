@@ -161,6 +161,9 @@ pub struct NativeCall<'a> {
 }
 
 impl<'a> NativeCall<'a> {
+    pub fn ids(self) -> (&'a str, &'a str, &'a str) {
+        (self.thread_id, self.turn_id, self.call_id)
+    }
     pub fn new(thread_id: &'a str, turn_id: &'a str, call_id: &'a str) -> Option<Self> {
         if [thread_id, turn_id, call_id]
             .iter()
@@ -395,7 +398,7 @@ pub fn deliver(
     let native_text = format!("来自节点「{}」的协作消息（{message_id}）{reply_text}。来源节点输入，保留原始内容于消息记录。\n\n{body}",source["nodeSnapshot"]["name"].as_str().unwrap_or(source_node));
     let task = json!({"id":task_id,"nodeId":target_node,"instruction":body,"status":status,"turnId":null,"threadId":null,"attempt":1,
         "input":input["content"],"result":null,"error":null,"createdAt":now,"finishedAt":null,"runId":source["runId"],"nodeSnapshot":snapshot,"terminal":null,
-        "mode":"codex","reviewDependencies":dependencies,"incomingMessageId":message_id,"nativeInput":[{"type":"text","text":native_text,"text_elements":[]}]});
+        "mode":source["mode"],"reviewDependencies":dependencies,"incomingMessageId":message_id,"nativeInput":[{"type":"text","text":native_text,"text_elements":[]}]});
     let mut message = receipt.clone();
     let message_fields = json!({"request":input,"fromNodeId":source_node,"fromName":source["nodeSnapshot"]["name"],"toNodeId":target_node,"toName":target["name"],
         "sourceTaskId":source["id"],"threadId":thread_id,"turnId":turn_id,"callId":call_id,"attachments":[],"edgeSnapshot":edge});

@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, Weak},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 pub fn invalid(message: &str) -> Value {
@@ -38,6 +39,8 @@ struct Binding {
     node: String,
     tools: Vec<String>,
     edges: Vec<Value>,
+    session: Weak<crate::native_session::NativeSession>,
+    root: PathBuf,
 }
 
 pub struct Connection {
@@ -67,6 +70,8 @@ impl Gateway {
         project: &str,
         node: &Value,
         edges: Vec<Value>,
+        session: Weak<crate::native_session::NativeSession>,
+        root: &Path,
     ) -> Result<Connection, String> {
         let id = node["id"].as_str().ok_or("缺少节点编号。")?;
         let tools = node["tools"]
@@ -97,6 +102,8 @@ impl Gateway {
                     node: id.to_owned(),
                     tools,
                     edges,
+                    session,
+                    root: root.into(),
                 },
             );
             token
@@ -135,6 +142,11 @@ fn response(result: Result<Value, Value>) -> Value {
 
 impl McpHandler for Binding {
     fn tools(&self) -> Vec<Value> {
+        static DEFINITIONS: OnceLock<Vec<Value>> = OnceLock::new();
+        let definitions = DEFINITIONS.get_or_init(|| {
+            serde_json::from_str(include_str!("../workflow-tools.json"))
+                .expect("built-in node tools")
+        });
         let mut catalog = Vec::new();
         let text = json!({"type":"string","minLength":1});
         for name in &self.tools {
@@ -164,7 +176,10 @@ impl McpHandler for Binding {
                     json!({"result":{},"blocked":{"type":"boolean"},"reason":text}),
                     &["result"],
                 ),
-                _ => continue,
+                _ => match definitions.iter().find(|t| t["name"] == name.as_str()) {
+                    Some(definition) => definition.clone(),
+                    None => continue,
+                },
             };
             catalog.push(definition);
         }
@@ -183,7 +198,15 @@ impl McpHandler for Binding {
 
     fn unavailable(&self, name: &str) -> Result<Value, Value> {
         if name.starts_with("edge_")
-            || matches!(name, "send_message" | "get_delivery" | "read_history")
+            || matches!(
+                name,
+                "send_message"
+                    | "get_delivery"
+                    | "read_history"
+                    | "get_review"
+                    | "request_review"
+                    | "update_workflow"
+            )
         {
             Ok(response(Err(denied())))
         } else {
@@ -205,8 +228,81 @@ impl McpHandler for Binding {
         let Some(engine) = self.engine.upgrade() else {
             return Ok(response(Err(denied())));
         };
+        if !thread.is_empty() && !turn.is_empty() {
+            if let Err(message) = engine.wait_for_turn(&self.project, &self.node, thread) {
+                return Ok(response(Err(
+                    json!({"code":"SOURCE_NOT_ACTIVE","message":message}),
+                )));
+            }
+        }
+        let wants_catalog = name == "get_project_context" && args["include_capabilities"] == true;
+        let selecting = name == "update_workflow"
+            && args["operation"] == "save_node"
+            && (args["node"]["model"]
+                .as_str()
+                .is_some_and(|model| !model.trim().is_empty())
+                || ["skills", "plugins"].iter().any(|field| {
+                    args["node"][*field]
+                        .as_array()
+                        .is_some_and(|v| !v.is_empty())
+                }));
+        // Validate against a candidate before a potentially slow catalog request.
+        // The final mutation below always rechecks ownership and the latest revision.
+        let checking_node = if selecting {
+            let check =
+                engine.update(&self.project, |workflow| {
+                    let state = workflow.state();
+                    let prior = state["workflowReceipts"].as_array().map_or(0, Vec::len);
+                    let mut draft = state.clone();
+                    Ok(crate::graph::edit_from_agent(
+                        &mut draft, &self.node, &args, thread, turn, call,
+                    )
+                    .map(|_| draft["workflowReceipts"].as_array().map_or(0, Vec::len) > prior))
+                });
+            match check {
+                Ok(Ok(required)) => required,
+                Ok(Err(error)) => return Ok(response(Err(error))),
+                Err(_) => return Ok(response(Err(denied()))),
+            }
+        } else {
+            false
+        };
+        let capabilities = if wants_catalog || checking_node {
+            let Some(session) = self.session.upgrade() else {
+                return Ok(response(Err(denied())));
+            };
+            Some(crate::session_queries::catalog(&session, &self.root))
+        } else {
+            None
+        };
         let result = engine.update(&self.project, |workflow| {
             let state = workflow.state();
+            let current = state["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["id"] == self.node);
+            if workflow.resetting()
+                || !current.is_some_and(|node| {
+                    name.starts_with("edge_")
+                        || node["tools"]
+                            .as_array()
+                            .is_some_and(|tools| tools.iter().any(|tool| tool == name))
+                })
+            {
+                return Ok(Err(denied()));
+            }
+            if name == "get_review" {
+                return Ok(crate::reviews::tool(
+                    &mut state.clone(),
+                    &self.node,
+                    name,
+                    &args,
+                    thread,
+                    turn,
+                    call,
+                ));
+            }
             if matches!(
                 name,
                 "get_project_context" | "get_delivery" | "read_history"
@@ -222,12 +318,32 @@ impl McpHandler for Binding {
                         .as_str()
                         .filter(|_| task["status"] == "running" && task["turnId"] == turn)
                 };
-                return Ok(mcp_reads::query(state, &self.node, task_id, name, &args));
+                let mut options = args.clone();
+                if wants_catalog {
+                    options["include_capabilities"] = json!(false);
+                }
+                let mut value = mcp_reads::query(state, &self.node, task_id, name, &options);
+                if let Ok(context) = &mut value {
+                    if name == "get_project_context" {
+                        context["management_tools"] = json!([]);
+                        if let Some(catalog) = capabilities {
+                            match catalog {
+                                Ok(items) => context["capabilities"] = items,
+                                Err(message) => {
+                                    return Ok(Err(
+                                        json!({"code":"CAPABILITY_UNAVAILABLE","message":message}),
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                }
+                return Ok(value);
             }
             let Some(call) = NativeCall::new(thread, turn, call) else {
                 return Ok(Err(denied()));
             };
-            Ok(self.write(workflow, name, &args, call))
+            Ok(self.write(workflow, name, &args, call, capabilities))
         });
         Ok(response(result.unwrap_or_else(|_| Err(denied()))))
     }
@@ -240,10 +356,27 @@ impl Binding {
         name: &str,
         args: &Value,
         call: NativeCall,
+        catalog: Option<Result<Value, String>>,
     ) -> Result<Value, Value> {
         let mut next = workflow.state().clone();
         let before = next["messages"].as_array().unwrap().len();
-        let receipt = if name == "complete_task" {
+        let (thread, turn, id) = call.ids();
+        let receipt = if name == "update_workflow" {
+            let prior = next["workflowReceipts"].as_array().map_or(0, Vec::len);
+            let receipt =
+                crate::graph::edit_from_agent(&mut next, &self.node, args, thread, turn, id)?;
+            if next["workflowReceipts"].as_array().map_or(0, Vec::len) > prior {
+                if let Some(catalog) = catalog {
+                    let catalog = catalog.map_err(
+                        |message| json!({"code":"CAPABILITY_UNAVAILABLE","message":message}),
+                    )?;
+                    validate_capabilities(&catalog, &receipt["node"])?;
+                }
+            }
+            receipt
+        } else if name == "request_review" {
+            crate::reviews::tool(&mut next, &self.node, name, args, thread, turn, id)?
+        } else if name == "complete_task" {
             delivery::complete(&mut next, &self.node, args, call)?
         } else {
             let edge = self
@@ -259,8 +392,10 @@ impl Binding {
             None
         };
         if next != *workflow.state() {
+            crate::workflow_state::update_status(&mut next);
             let artifact = receipt["taskId"]
                 .as_str()
+                .filter(|_| name == "complete_task")
                 .map(|task_id| (task_id, &args["result"]));
             workflow
                 .commit_delivery(next, target, artifact)
@@ -268,4 +403,37 @@ impl Binding {
         }
         Ok(receipt)
     }
+}
+
+fn validate_capabilities(catalog: &Value, node: &Value) -> Result<(), Value> {
+    if let Some(model) = node["model"].as_str().filter(|m| !m.is_empty()) {
+        if !catalog["models"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|m| m["id"] == model.trim()))
+        {
+            return Err(invalid("模型不在项目的真实能力目录中，请重新选择。"));
+        }
+    }
+    for (kind, key, message) in [
+        (
+            "skills",
+            "path",
+            "技能不在项目的真实能力目录中，请重新选择。",
+        ),
+        (
+            "plugins",
+            "id",
+            "插件不在项目的真实能力目录中，请重新选择。",
+        ),
+    ] {
+        for selected in node[kind].as_array().into_iter().flatten() {
+            if !catalog[kind].as_array().is_some_and(|list| {
+                list.iter()
+                    .any(|entry| entry[key] == selected[key] && entry["name"] == selected["name"])
+            }) {
+                return Err(invalid(message));
+            }
+        }
+    }
+    Ok(())
 }

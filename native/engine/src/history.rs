@@ -141,7 +141,7 @@ fn input(state: &Value, task: &Value, earlier: &[Value]) -> Value {
     result
 }
 
-pub fn migrate(state: &mut Value) -> Result<(), String> {
+pub fn migrate(state: &mut Value, reopening: bool) -> Result<(), String> {
     for field in [
         "nodes",
         "tasks",
@@ -204,12 +204,16 @@ pub fn migrate(state: &mut Value) -> Result<(), String> {
         .as_array_mut()
         .ok_or("项目节点格式不正确。")?;
     for node in nodes.iter_mut() {
-        if node["model"].is_null() {
-            node["model"] = Value::Null;
-        }
-        for field in ["skills", "plugins"] {
-            if node[field].is_null() {
-                node[field] = json!([]);
+        // Legacy defaults are applied on reopen. A new definition keeps the
+        // distinction between an omitted option and a configured empty one.
+        if reopening {
+            if node["model"].is_null() {
+                node["model"] = Value::Null;
+            }
+            for field in ["skills", "plugins"] {
+                if node[field].is_null() {
+                    node[field] = json!([]);
+                }
             }
         }
         if node["status"].is_null() {

@@ -1,6 +1,7 @@
 use crate::{
     native_session::account_available,
     project::{load_projects, Project},
+    registration,
     workflow::Workflow,
 };
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use std::{
 struct Entry {
     command: Value,
     receipt: Value,
-    completed: Instant,
+    completed: Option<Instant>,
 }
 pub struct Dispatcher {
     root: PathBuf,
@@ -22,6 +23,7 @@ pub struct Dispatcher {
     unavailable: Vec<Value>,
     selected: Option<String>,
     entries: HashMap<String, Entry>,
+    latest_resets: HashMap<String, String>,
     generation: u64,
     revision: u64,
 }
@@ -52,9 +54,60 @@ impl Engine {
             .lock()
             .map_err(|_| "Engine state unavailable")?;
         if let Some(envelope) = request.get("envelope") {
+            let (id, command) = Dispatcher::validate(envelope)?;
+            state.prune();
+            while let Some(entry) = state.entries.get(id) {
+                if entry.command != *command {
+                    return Err("同一命令编号不能用于不同内容。".into());
+                }
+                if entry.completed.is_some() {
+                    return if entry.receipt["status"] == "succeeded" {
+                        Ok(entry.receipt["result"].clone())
+                    } else {
+                        Err(entry.receipt["error"].as_str().unwrap().into())
+                    };
+                }
+                state = self
+                    .changed
+                    .wait(state)
+                    .map_err(|_| "Engine state unavailable")?;
+            }
             let previous = state.revision;
-            let reply = state.command(envelope, self);
-            if state.revision != previous {
+            let reply = if matches!(
+                command["type"].as_str(),
+                Some("connect" | "catalog" | "read_history" | "reset_workflow")
+            ) {
+                match state.query(self, command) {
+                    Ok(receiver) => {
+                        state.entries.insert(
+                            id.into(),
+                            Entry {
+                                command: command.clone(),
+                                receipt: json!({"id":id,"status":"running"}),
+                                completed: None,
+                            },
+                        );
+                        drop(state);
+                        let result = receiver
+                            .recv()
+                            .unwrap_or_else(|_| Err("项目执行器已停止，请重新打开工作台。".into()));
+                        state = self
+                            .dispatcher
+                            .lock()
+                            .map_err(|_| "Engine state unavailable")?;
+                        result.map(|mut reply| {
+                            reply["snapshot"] = state.snapshot(command["projectId"].as_str());
+                            reply
+                        })
+                    }
+                    Err(error) => Err(error),
+                }
+            } else {
+                state.apply(command, self, id)
+            };
+            let had_waiters = state.entries.contains_key(id);
+            state.finish(id, command, &reply);
+            if had_waiters || state.revision != previous {
                 self.changed.notify_all();
             }
             return reply;
@@ -85,6 +138,37 @@ impl Engine {
             return Ok(Value::Null);
         }
         Ok(json!({"kind":"full","snapshot":state.snapshot(project_id)}))
+    }
+
+    pub fn wait_for_turn(&self, project: &str, node: &str, thread: &str) -> Result<(), String> {
+        let locked = self
+            .dispatcher
+            .lock()
+            .map_err(|_| "Engine state unavailable")?;
+        // MCP is a separate transport. Its first request can reach us before
+        // the turn/start response has committed the Turn on the stdio side.
+        let pending = |state: &mut Dispatcher| {
+            state
+                .projects
+                .iter()
+                .find(|p| p.id() == project)
+                .is_some_and(|p| {
+                    p.state()["tasks"].as_array().unwrap().iter().any(|task| {
+                        task["nodeId"] == node
+                            && task["threadId"] == thread
+                            && task["status"] == "running"
+                            && task["turnId"].is_null()
+                    })
+                })
+        };
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(locked, Duration::from_secs(10), pending)
+            .map_err(|_| "Engine state unavailable")?;
+        if pending(&mut state) {
+            return Err("原生轮次仍在启动。".into());
+        }
+        Ok(())
     }
 
     pub fn update<T>(
@@ -123,22 +207,36 @@ impl Dispatcher {
             unavailable: catalog.unavailable,
             selected: None,
             entries: HashMap::new(),
+            latest_resets: HashMap::new(),
             generation,
             revision: 0,
         })
     }
 
     fn prune(&mut self) {
-        self.entries
-            .retain(|_, entry| entry.completed.elapsed() <= Duration::from_secs(120));
+        let protected = |id: &String, entry: &Entry| {
+            entry.command["type"] == "reset_workflow"
+                && entry.command["projectId"]
+                    .as_str()
+                    .and_then(|key| self.latest_resets.get(key))
+                    == Some(id)
+        };
+        self.entries.retain(|id, entry| {
+            protected(id, entry)
+                || entry
+                    .completed
+                    .is_none_or(|at| at.elapsed() <= Duration::from_secs(120))
+        });
         if self.entries.len() > 32 {
             let mut completed: Vec<_> = self
                 .entries
                 .iter()
-                .map(|(id, entry)| (id.clone(), entry.completed))
+                .filter(|(id, entry)| !protected(id, entry))
+                .filter_map(|(id, entry)| entry.completed.map(|at| (id.clone(), at)))
                 .collect();
             completed.sort_by_key(|(_, at)| *at);
-            for (id, _) in completed.into_iter().take(self.entries.len() - 32) {
+            let extra = completed.len().saturating_sub(32);
+            for (id, _) in completed.into_iter().take(extra) {
                 self.entries.remove(&id);
             }
         }
@@ -152,7 +250,7 @@ impl Dispatcher {
             .unwrap_or_else(|| json!({"id":id,"status":"unknown"}))
     }
 
-    fn command(&mut self, envelope: &Value, engine: &Arc<Engine>) -> Result<Value, String> {
+    fn validate(envelope: &Value) -> Result<(&str, &Value), String> {
         let id = envelope
             .get("id")
             .and_then(Value::as_str)
@@ -170,19 +268,32 @@ impl Dispatcher {
                 command.is_object() && command.to_string().encode_utf16().count() <= 1_000_000
             })
             .ok_or("命令编号或内容不正确。")?;
-        self.prune();
-        if let Some(entry) = self.entries.get(id) {
-            if entry.command != *command {
-                return Err("同一命令编号不能用于不同内容。".into());
+        Ok((id, command))
+    }
+
+    fn query(
+        &mut self,
+        engine: &Arc<Engine>,
+        command: &Value,
+    ) -> Result<std::sync::mpsc::Receiver<Result<Value, String>>, String> {
+        let id = command["projectId"].as_str().ok_or("必须指定项目。")?;
+        let project = self
+            .projects
+            .iter_mut()
+            .find(|item| item.id() == id)
+            .ok_or("找不到项目。")?;
+        Workflow::query(engine, &self.root, project, command)
+    }
+
+    fn finish(&mut self, id: &str, command: &Value, result: &Result<Value, String>) {
+        if command["type"] == "reset_workflow" {
+            if let Some(project) = command["projectId"].as_str() {
+                if self.projects.iter().any(|p| p.id() == project) {
+                    self.latest_resets.insert(project.into(), id.into());
+                }
             }
-            return if entry.receipt["status"] == "succeeded" {
-                Ok(entry.receipt["result"].clone())
-            } else {
-                Err(entry.receipt["error"].as_str().unwrap().into())
-            };
         }
-        let result = self.apply(command, engine);
-        let receipt = match &result {
+        let receipt = match result {
             Ok(value) => json!({"id":id,"status":"succeeded","result":value}),
             Err(error) => json!({"id":id,"status":"failed","error":error}),
         };
@@ -191,13 +302,63 @@ impl Dispatcher {
             Entry {
                 command: command.clone(),
                 receipt,
-                completed: Instant::now(),
+                completed: Some(Instant::now()),
             },
         );
-        result
     }
 
-    fn apply(&mut self, command: &Value, engine: &Arc<Engine>) -> Result<Value, String> {
+    fn create(&mut self, command: &Value, engine: &Arc<Engine>) -> Result<Value, String> {
+        let root = registration::directory(&self.root, command)?;
+        let matches_root = |record: &Value| {
+            record["root"]
+                .as_str()
+                .is_some_and(|p| registration::same_root(Path::new(p), &root))
+        };
+        let mut created = false;
+        let id = if let Some(project) = self
+            .projects
+            .iter()
+            .find(|p| matches_root(&p.state()["project"]))
+        {
+            project.id().to_string()
+        } else {
+            let (store, new) =
+                registration::register(&root, command, self.unavailable.iter().any(matches_root))?;
+            let id = store.current()["project"]["id"]
+                .as_str()
+                .ok_or("缺少项目编号。")?
+                .to_owned();
+            if self.projects.iter().any(|p| p.id() == id) {
+                return Err("该项目编号已经登记在其他目录。".into());
+            }
+            let owner = Workflow::from_store(engine, &self.root, store)?;
+            registration::write_catalog(&self.root, &root)?;
+            self.unavailable.retain(|record| !matches_root(record));
+            self.projects.push(Project::Owned(Box::new(owner)));
+            created = new;
+            id
+        };
+        self.selected = Some(id);
+        self.revision += 1;
+        let mut result = json!({"snapshot":self.snapshot(None)});
+        if command["type"] != "create_demo" {
+            result["projectCreated"] = json!(created);
+        }
+        Ok(result)
+    }
+
+    fn apply(
+        &mut self,
+        command: &Value,
+        engine: &Arc<Engine>,
+        action_id: &str,
+    ) -> Result<Value, String> {
+        if matches!(
+            command["type"].as_str(),
+            Some("create_project" | "create_demo")
+        ) {
+            return self.create(command, engine);
+        }
         if matches!(
             command["type"].as_str(),
             Some(
@@ -222,7 +383,7 @@ impl Dispatcher {
                 .iter_mut()
                 .find(|p| p.id() == id)
                 .ok_or("找不到项目。")?;
-            Workflow::apply(engine, &self.root, project, command)?;
+            Workflow::apply(engine, &self.root, project, command, action_id)?;
             self.revision += 1;
         } else if let Some(id) = requested {
             if !self.projects.iter().any(|project| project.id() == id) {

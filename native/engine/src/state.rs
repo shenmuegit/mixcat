@@ -2,6 +2,15 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub(crate) fn decode(root: &Path, schema: i64, body: &str) -> Result<Value, String> {
+    decode_project(root, schema, body, true)
+}
+
+pub(crate) fn decode_project(
+    root: &Path,
+    schema: i64,
+    body: &str,
+    reopening: bool,
+) -> Result<Value, String> {
     if !(1..=4).contains(&schema) {
         return Err("项目数据版本不受当前应用支持。".into());
     }
@@ -52,7 +61,7 @@ pub(crate) fn decode(root: &Path, schema: i64, body: &str) -> Result<Value, Stri
             state["humanReviews"] = json!([]);
         }
     }
-    crate::history::migrate(&mut state)?;
+    crate::history::migrate(&mut state, reopening)?;
     for field in [
         "nodes",
         "tasks",

@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::{
     fmt, fs,
@@ -152,9 +152,30 @@ pub struct ProjectStore {
 impl ProjectStore {
     /// Claims the same SQLite ownership transaction as the legacy ProjectStore.
     pub fn open(root: &Path) -> Result<Self, StoreError> {
+        Self::claim(root, None).map(|(store, _)| store)
+    }
+
+    /// A project is initialized only if the writer found no existing state.
+    /// The caller supplies the definition lazily so reopening cannot alter files.
+    pub fn register(
+        root: &Path,
+        create: impl FnOnce() -> Result<Value, String>,
+    ) -> Result<(Self, bool), StoreError> {
+        Self::claim(root, Some(Box::new(create)))
+    }
+
+    fn claim(
+        root: &Path,
+        create: Option<Box<dyn FnOnce() -> Result<Value, String> + '_>>,
+    ) -> Result<(Self, bool), StoreError> {
         require_writable(root)?;
         let file = root.join(".mixcat/state/workflow.sqlite");
-        crate::files::database_paths(&file, true).map_err(StoreError::Invalid)?;
+        if create.is_some() {
+            let parent = root.join(".mixcat/state");
+            crate::paths::check_path(&parent).map_err(StoreError::Invalid)?;
+            fs::create_dir_all(&parent).map_err(|e| StoreError::Invalid(e.to_string()))?;
+        }
+        crate::files::database_paths(&file, create.is_none()).map_err(StoreError::Invalid)?;
         let guard = root.join(".mixcat/state/writer.sqlite");
         crate::files::database_paths(&guard, false).map_err(StoreError::Invalid)?;
         let ownership = Connection::open_with_flags(
@@ -173,17 +194,53 @@ impl ProjectStore {
             return Err(error.into());
         }
         require_writable(root)?;
-        let database = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE;
+        if create.is_some() {
+            flags |= OpenFlags::SQLITE_OPEN_CREATE;
+        }
+        let mut database = Connection::open_with_flags(&file, flags)?;
+        crate::files::database_paths(&file, true).map_err(StoreError::Invalid)?;
         database.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;",
         )?;
         crate::files::database_paths(&file, true).map_err(StoreError::Invalid)?;
-        let (schema, body): (i64, String) = database.query_row(
-            "SELECT schema_version,body FROM project_state WHERE id=1",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let current = crate::state::decode(root, schema, &body).map_err(StoreError::Invalid)?;
+        if create.is_some() {
+            database.execute_batch("CREATE TABLE IF NOT EXISTS project_state (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL, body TEXT NOT NULL)")?;
+        }
+        let existing: Option<(i64, String)> = database
+            .query_row(
+                "SELECT schema_version,body FROM project_state WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let created = existing.is_none();
+        let (schema, body) = if let Some(record) = existing {
+            record
+        } else {
+            let initialize = create.ok_or_else(|| {
+                StoreError::Invalid(
+                    "项目状态缺失，无法恢复。请核对数据目录，或从列表移除后明确创建新项目。".into(),
+                )
+            })?;
+            let body = initialize().map_err(StoreError::Invalid)?.to_string();
+            crate::state::decode(root, 4, &body).map_err(StoreError::Invalid)?;
+            let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            transaction.execute(
+                "INSERT INTO project_state(id,schema_version,body) VALUES(1,4,?)",
+                [&body],
+            )?;
+            require_writable(root)?;
+            crate::files::database_paths(&file, true).map_err(StoreError::Invalid)?;
+            transaction.commit()?;
+            (4, body)
+        };
+        let current = if created {
+            crate::state::decode_project(root, schema, &body, false)
+        } else {
+            crate::state::decode(root, schema, &body)
+        }
+        .map_err(StoreError::Invalid)?;
         let mut store = Self {
             root: root.to_path_buf(),
             database,
@@ -195,7 +252,7 @@ impl ProjectStore {
         if schema < 4 {
             store.commit(store.current.clone())?;
         }
-        Ok(store)
+        Ok((store, created))
     }
     pub fn current(&self) -> &Value {
         &self.current
@@ -280,7 +337,7 @@ impl ProjectStore {
     /// Publishes a candidate to the owner only after its conditional transaction commits.
     pub fn commit(&mut self, candidate: Value) -> Result<(), StoreError> {
         require_writable(&self.root)?;
-        let current = crate::state::decode(&self.root, 4, &candidate.to_string())
+        let current = crate::state::decode_project(&self.root, 4, &candidate.to_string(), false)
             .map_err(StoreError::Invalid)?;
         let body = current.to_string();
         if body == self.observed_body && self.observed_schema == 4 {

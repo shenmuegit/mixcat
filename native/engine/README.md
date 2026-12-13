@@ -2,9 +2,17 @@
 
 以 `mixcat-engine --workbench <已有工作台目录>` 独立启动，使用 `MIXCAT_CODEX` 指定 Codex 可执行文件，默认从系统 PATH 查找。执行普通文本节点时，优先使用工作台自身保存的账号，否则读取本机 Codex 登录。项目原生会话使用自己的 `.mixcat/codex`，登录凭据通过原生连接传递。
 
+## 项目与会话管理
+
+通过 `create_project` 指定项目名、现有目录和可选模板。新项目返回 `projectCreated: true`，重新打开已有项目时返回原编号和 `false`。工作台登记使用 `.runtime/client/projects.json`。节点、分组、条件边和布局编辑沿用原有版本检查，删除节点时归档原会话。演练项目用 `create_demo` 创建，`mode: "demo"` 在本地执行确定性演练。
+
+`connect`、`catalog` 和 `read_history` 分别连接原生会话、读取能力目录、补齐已有线程的历史。历史读取中仍可处理暂停和停止。若新线程还没有可读历史，或读取期间项目发生更新，`historyPending` 为真，客户端可以重新查询。确认重置前需先结束未完成任务和待处理的请求。最新的重置回执按项目保留到本次进程结束，重复提交相同编号不会清除后续会话。
+
+引擎从内置 JSON 读取模板定义、预排布局及协作工具声明，运行时无需 TypeScript Worker。用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test business` 验证原版对照、项目重开、原生派发和回执。模板定义变更时可在项目内新建空白验证目录，用 `node --import tsx native/engine/tests/business-fixture.ts export <空白验证目录>` 生成模板候选，再核对项目定义、布局和文档。
+
 ## 任务、命令和更新
 
-连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。带有尚未接入的节点工具、计划、技能或插件的请求会得到明确错误。附件和工作项上下文由后续迁移批次接入。
+连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。带有尚未接入的节点工具、技能或插件的请求会得到明确错误。附件和工作项上下文由后续迁移批次接入。
 
 以下请求分别用于发送消息和等待该项目的下一次更新。订阅携带上次收到的 generation 和 revision，返回完整 `AppUpdate`，十秒内无变化时返回 `null`。客户端可用最新版本继续等待。断开客户端连接只结束该连接的读取。原生执行中断且结果无法确认时，引擎将任务置为 `needs_reconciliation`，等待核对。
 
@@ -19,7 +27,7 @@
 
 引擎为有条件边或授权工具的普通节点提供本机 Mixcat MCP 连接。出边名称按原有边编号与目标节点编号生成。写入时核对来源节点、Thread、Turn 和调用编号。消息、接收任务和双方历史在同一项目事务提交，提交成功才返回受理回执。同一发送节点重复使用相同请求编号和内容会得到原回执。接收方可在发送方结束前开始执行。同一节点的来信按顺序进入原会话，需要明确回复时在反向条件边上提供 `reply_to`。
 
-按节点授权提供 `get_project_context`、`get_delivery`、`read_history` 和 `complete_task`。成果文件写入 `.mixcat/artifacts/<任务编号>.json`，执行结束以原生轮次的终态为准。请求原生能力目录、发送附件或引用工作项会提示尚待接入。
+按节点授权提供 `get_project_context`、`get_delivery`、`read_history`、`complete_task`、`update_workflow`、`request_review` 和 `get_review`。成果文件写入 `.mixcat/artifacts/<任务编号>.json`，执行结束以原生轮次的终态为准。可通过 `get_project_context` 的 `include_capabilities` 查询项目能力目录。附件与工作项材料仍需后续接入。
 
 运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test mcp_workflow`，用真实本机 HTTP 和受控 Codex 验证发送、重放、回复、成果保存、原版读取和引擎重启后的消息记录。
 
