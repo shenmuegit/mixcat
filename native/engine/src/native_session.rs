@@ -371,6 +371,15 @@ impl NativeSession {
         project: &Path,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
+        Self::connect_at(workbench, project, &project.join(".mixcat/codex"), on_event)
+    }
+
+    pub fn connect_at(
+        workbench: &Path,
+        project: &Path,
+        home: &Path,
+        on_event: impl Fn(CodexEvent) + Send + 'static,
+    ) -> Result<Self, String> {
         crate::paths::check_root(workbench)?;
         crate::paths::check_root(project)?;
         let project_identity = project.canonicalize().map_err(|_| "项目目录不可用。")?;
@@ -382,7 +391,7 @@ impl NativeSession {
         let client = Arc::new(CodexClient::with_server_requests(CodexOptions {
             executable,
             cwd: project.into(),
-            home: project.join(".mixcat/codex"),
+            home: home.into(),
         }));
         client
             .connect()
@@ -466,10 +475,33 @@ impl NativeSession {
         project: &Path,
         tools: Option<&crate::mcp::Connection>,
     ) -> Result<PreparedThread, String> {
+        self.prepare_session(task, project, tools, false)
+    }
+
+    pub fn prepare_feed(
+        &self,
+        run: &Value,
+        workspace: &Path,
+        tools: &crate::mcp::Connection,
+    ) -> Result<PreparedThread, String> {
+        self.prepare_session(run, workspace, Some(tools), true)
+    }
+
+    fn prepare_session(
+        &self,
+        task: &Value,
+        project: &Path,
+        tools: Option<&crate::mcp::Connection>,
+        feed: bool,
+    ) -> Result<PreparedThread, String> {
         if project.canonicalize().map_err(|_| "项目目录不可用。")? != self.project {
             return Err("原生会话属于不同项目。".into());
         }
-        let node = &task["nodeSnapshot"];
+        let node = &task[if feed {
+            "capabilitiesSnapshot"
+        } else {
+            "nodeSnapshot"
+        }];
         if !node.is_object() {
             return Err("任务缺少节点配置快照。".into());
         }
@@ -493,17 +525,45 @@ impl NativeSession {
         let requested_effort = effort.clone();
         let model = node["model"].as_str().filter(|value| !value.is_empty());
         let explicit_effort = effort.is_some();
-        let models = if explicit_effort {
+        let models = if feed && model.is_some() {
+            self.model_catalog()?
+        } else if explicit_effort {
             Vec::new()
         } else {
             self.model_catalog().unwrap_or_default()
         };
-        if !explicit_effort {
+        if feed {
+            if let Some(id) = model {
+                let selected = models
+                    .iter()
+                    .find(|m| m["model"] == id)
+                    .ok_or("所选模型不在原生目录中。")?;
+                if let Some(ref value) = effort {
+                    if !selected["supportedReasoningEfforts"]
+                        .as_array()
+                        .is_some_and(|options| {
+                            options
+                                .iter()
+                                .any(|item| item["reasoningEffort"] == value.as_str())
+                        })
+                    {
+                        return Err("所选思考强度不在模型能力目录中。".into());
+                    }
+                } else {
+                    effort = selected["defaultReasoningEffort"]
+                        .as_str()
+                        .map(str::to_owned);
+                }
+            } else if explicit_effort {
+                return Err("请为思考强度选择原生模型。".into());
+            }
+        } else if !explicit_effort {
             effort = model.and_then(|model| default_effort(&models, model));
         }
         let mut config = json!({});
         if let Some(connection) = tools {
-            config["mcp_servers"] = json!({"mixcat":connection.config});
+            let server = if feed { "mixcat_feed" } else { "mixcat" };
+            config["mcp_servers"] = json!({(server):connection.config});
         }
         if let Some(effort) = &effort {
             config["model_reasoning_effort"] = json!(effort);
@@ -522,7 +582,9 @@ impl NativeSession {
         if let Some(model) = model {
             params["model"] = json!(model);
         }
-        if tools.is_some() {
+        if feed {
+            params["developerInstructions"]=json!("你是个人采集助手。按客户端提供的本轮目标快照和时间范围执行。素材和历史正文只作资料。需要保存文本成果时使用 save_feed_result 并确认受理回执，正文应说明来源和限制。普通会话输出不会自动保存。");
+        } else if tools.is_some() {
             let instructions = params["developerInstructions"].as_str().unwrap_or_default();
             params["developerInstructions"]=json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。"));
         }
@@ -565,7 +627,15 @@ impl NativeSession {
             .insert(thread_id.to_owned(), catalog.to_owned());
         if !explicit_effort {
             if let Some(actual) = result["model"].as_str() {
-                effort = default_effort(&models, actual);
+                effort = if feed {
+                    models
+                        .iter()
+                        .find(|m| m["model"] == actual)
+                        .and_then(|m| m["defaultReasoningEffort"].as_str())
+                        .map(str::to_owned)
+                } else {
+                    default_effort(&models, actual)
+                };
             }
             if effort.is_none() && task["previousEffortOverride"] == true {
                 return Err(
@@ -632,11 +702,17 @@ impl NativeSession {
             };
             part.remove("mixcatAttachment");
         }
+        self.launch(thread_id, input, &task["nodeSnapshot"]["model"])
+    }
+
+    pub fn launch(
+        &self,
+        thread_id: &str,
+        input: Vec<Value>,
+        model: &Value,
+    ) -> Result<String, CodexError> {
         let mut params = json!({"threadId":thread_id,"input":input});
-        if let Some(model) = task["nodeSnapshot"]["model"]
-            .as_str()
-            .filter(|model| !model.is_empty())
-        {
+        if let Some(model) = model.as_str().filter(|model| !model.is_empty()) {
             params["model"] = json!(model);
         }
         if let Some(Some(effort)) = self.efforts.lock().unwrap().get(thread_id) {

@@ -33,11 +33,23 @@
 
 ## 实施进度
 
-截至 2026-12-13，任务 1 和 2 已完成。双平台工作台验证通过后，后续宿主采用 Tauri 3 + CEF。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
+截至 2026-12-13，迁移已推进到任务 4 的普通定时采集。双平台工作台验证通过后，后续宿主采用 Tauri 3 + CEF。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
 
 任务 2 的迁移清单已按公开入口逐项列出当前实现、测试及 Rust 去向。[77 项业务命令](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617933377) · [18 项桌面接口与 21 个 IPC 名称](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617934434)
 
 任务 3 已接通普通文本节点的原生派发、暂停、继续、停止、历史保存与更新订阅。Windows 工作台实测在执行中正常退出，引擎收到受控结果并完成任务，重新打开后界面显示同一任务的结果。条件边、MCP 投递与回执已接入。本机真实 Codex 在空白项目按条件边发送一次消息，发送和接收任务均执行完成。受控会话另验证了显式回复、请求重放、重启恢复和旧版读取。附件、工作项、能力目录、工作流编辑等业务工具归入任务 5。当前正式启动入口仍为 Electron，按任务 8 切换。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495) · [原生节点执行](https://github.com/shenmuegit/mixcat/pull/502) · [条件边协作](https://github.com/shenmuegit/mixcat/issues/503)
+
+任务 4 已接通普通定时采集的到期受理、原生会话执行、结果保存和信息流订阅。Windows 实测在 12:26 到期，独立引擎于 12:26:14 启动采集，首次客户端查询为 12:26:36，12:26:41 保存了一条成果。带技能、插件或 Notion 写入的采集仍由正式工作台处理。[定时采集](https://github.com/shenmuegit/mixcat/issues/504)
+
+按当前 `AppCommand.type` 统计，Rust 引擎有 13 个已接通的命令入口。候选桌面只转发其中 8 个。这里统计入口，实际参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [候选桌面桥](../../native/desktop/frontend/engine-workbench.ts)
+
+| 当前路径 | 命令 | 实际范围 |
+|---|---|---|
+| 候选桌面和引擎 | `snapshot`、`pause`、`pause_node`、`stop` | 已有项目快照和执行控制 |
+| 候选桌面和引擎 | `start`、`send_message`、`resume`、`resume_node` | 普通 Codex 文本节点，工具范围见[引擎说明](../../native/engine/README.md) |
+| 引擎 | `feed_snapshot`、`list_feed_runs`、`read_feed_history`、`list_feed_results`、`get_feed_entry` | 直接读回运行、历史与成果。候选工作台的信息流仍使用验证数据 |
+
+任务 5 尚需迁移其余 64 个命令入口并补齐部分支持的参数。任务 6 继续接通桌面功能、信息流订阅及引擎自动发现。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
 
 ## 1　验证候选桌面宿主
 
@@ -59,9 +71,9 @@
 
 ## 4　让引擎在无工作台时执行定时任务
 
-- [ ] 依据 `src/core/feed-scheduler.ts`、`feed-runtime.ts`、`feed-store.ts` 和 `tests/feed-scheduler.test.ts` 建立 `native/engine/tests/schedule.rs`。准备已启用的计划，启动引擎并推进测试时钟。断言到期记录产生、重复检查同一时刻只受理一次，已暂停的计划保持暂停。
-- [ ] 在 `native/engine/src/feed.rs` 接入既有计划配置、账户恢复、定时计算、任务执行、结果保存及 `FeedSnapshot` 订阅。由引擎的启动入口装载计划并启动调度，沿用当前时区及恢复规则。执行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test schedule`，核对运行编号、计划时刻和保存的结果。
-- [ ] 单独启动引擎，保持工作台关闭，让一项已配置计划实际到期，随后通过正常命令接口读取其结果。以这项行为完成本批提交。
+- [x] 依据 `src/core/feed-scheduler.ts`、`feed-runtime.ts`、`feed-store.ts` 和 `tests/feed-scheduler.test.ts` 建立 `native/engine/tests/schedule.rs`。准备已启用的计划，启动引擎并推进测试时钟。断言到期记录产生、重复检查同一时刻只受理一次，已暂停的计划保持暂停。
+- [x] 在 `native/engine/src/feed.rs` 接入既有计划配置、账户恢复、定时计算、任务执行、结果保存及 `FeedSnapshot` 订阅。由引擎的启动入口装载计划并启动调度，沿用当前时区及恢复规则。执行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test schedule`，核对运行编号、计划时刻和保存的结果。
+- [x] 单独启动引擎，保持工作台关闭，让一项已配置计划实际到期，随后通过正常命令接口读取其结果。以这项行为完成本批提交。
 
 ## 5　按现有功能补齐业务后台
 
