@@ -96,6 +96,7 @@ pub async fn verification_panel(
         );
     };
     if matches!(id.as_str(), "excalidraw" | "png" | "svg") {
+        println!("workbench export {id}");
         let root = state
             .report_path
             .as_ref()
@@ -125,6 +126,7 @@ pub async fn verification_panel(
     let view = app
         .get_webview(&format!("panel-{id}"))
         .ok_or("Missing verification panel")?;
+    println!("workbench panel probe");
     // Check the fixture's sibling script or decoded media metadata inside the
     // native view. Only a boolean crosses the verification boundary.
     let (tx, rx) = std::sync::mpsc::channel();

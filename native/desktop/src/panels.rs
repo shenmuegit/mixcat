@@ -195,6 +195,13 @@ pub async fn panel_command(
     if state.known_root(project, node)? != root {
         return Err("项目已切换。".into());
     }
+    if app.state::<crate::verification::Verification>().enabled() {
+        if let Some(action @ ("open" | "activate" | "navigate" | "close" | "layout")) =
+            command["type"].as_str()
+        {
+            println!("workbench panel {action}");
+        }
+    }
     let host = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         host.request(

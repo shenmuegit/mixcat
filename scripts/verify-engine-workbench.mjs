@@ -55,10 +55,10 @@ function run(command, args, env, label, timeout = 90_000) {
       closeSync(output); closeSync(errors);
       if (error && env.MIXCAT_VERIFY_REPORT) {
         const milestones = readFileSync(join(session, label + '.stdout.log'), 'utf8').split(/\r?\n/)
-          .filter(line => /^(desktop ready|workbench page loaded|workbench verification (started|result received|receipt saved))$/.test(line));
+          .filter(line => /^(desktop ready|workbench page loaded|workbench verification (started|result received|receipt saved)|workbench panel (open|activate|navigate|close|layout|probe)|workbench export (excalidraw|png|svg))$/.test(line));
         const folder = join(session, '.mixcat', 'canvases', 'exports');
         summary.failedLaunch = {
-          label, milestones, panelPages, receiptSaved: existsSync(env.MIXCAT_VERIFY_REPORT),
+          label, milestones: milestones.slice(-40), panelPages: [...panelPages], receiptSaved: existsSync(env.MIXCAT_VERIFY_REPORT),
           canvasExports: existsSync(folder) ? readdirSync(folder).filter(name => /\.(excalidraw|svg|png)$/.test(name)).length : 0,
         };
       }
@@ -68,6 +68,27 @@ function run(command, args, env, label, timeout = 90_000) {
     child.once('exit', (code, signal) => finish(expired || code !== 0
       ? Error(label + ' exited with ' + (expired ? 'timeout' : code ?? signal)) : null));
   });
+}
+
+// Some macOS CI runners leave no DiagnosticReports after a CEF fault. Keep
+// the original failure and replay just the local panel fixture under LLDB.
+async function diagnosePanelCrash(env) {
+  const output = openSync(join(session, 'panel-backtrace.log'), 'w');
+  const child = spawn('/usr/bin/lldb', ['--no-lldbinit', '--batch', '-o', 'run',
+    '-k', 'thread backtrace -c 48', '--', desktopBinary], {
+    cwd: root, stdio: ['ignore', output, output],
+    env: { ...env, MIXCAT_VERIFY_REPORT: join(session, 'diagnostic.json'),
+      MIXCAT_CEF_PROFILE: projectDirectory(session, 'diagnostic-profile') },
+  });
+  closeSync(output);
+  await new Promise(done => {
+    const timer = setTimeout(() => child.kill(), 90_000);
+    child.once('error', () => { clearTimeout(timer); done(); });
+    child.once('exit', () => { clearTimeout(timer); done(); });
+  });
+  summary.failedLaunch.backtrace = readFileSync(join(session, 'panel-backtrace.log'), 'utf8')
+    .split(/\r?\n/).filter(line => /^\s*\*?\s*(frame #\d+:|thread #\d+|error:|stop reason =|workbench (panel|export) )/.test(line))
+    .map(line => line.replace(/[0-9a-f]{64}/gi, '[redacted]').slice(0, 250)).slice(-60);
 }
 
 function startEngine(workbench, env = environment) {
@@ -262,13 +283,21 @@ try {
   // The token is passed to the native host only, never to a page or evidence file.
   for (const phase of (lifecycle ? [] : ['open', 'reopen'])) {
     const reportPath = join(session, phase + '.json');
-    await run(desktopBinary, [], {
+    const launch = {
       ...environment,
       MIXCAT_ENGINE_READY: JSON.stringify(ready),
       MIXCAT_VERIFY_PANEL_PORT: phase === 'open' ? String(panels.address().port) : '',
       MIXCAT_VERIFY_REPORT: reportPath,
       MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
-    }, 'desktop-' + phase);
+    };
+    try {
+      await run(desktopBinary, [], launch, 'desktop-' + phase);
+    } catch (error) {
+      if (process.platform === 'darwin' && phase === 'open' && error.message.includes('SIGSEGV')) {
+        await diagnosePanelCrash(launch).catch(() => {});
+      }
+      throw error;
+    }
     const report = JSON.parse(readFileSync(reportPath, 'utf8'));
     const frontend = report.frontend;
     assert.equal(report.ok, true);
