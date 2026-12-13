@@ -12,6 +12,8 @@ use tauri::{
     WebviewWindowBuilder,
 };
 use tauri_runtime_cef::Cef;
+#[cfg(windows)]
+use tauri_runtime_cef::{RuntimeStyle, WebviewWindowBuilderCefExt};
 use verification::Verification;
 
 fn is_link(metadata: &fs::Metadata) -> bool {
@@ -124,23 +126,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             engine_connection::engine_subscribe,
         ])
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Mixcat")
-                .inner_size(1460.0, 960.0)
-                .min_inner_size(1100.0, 720.0)
-                .data_directory(profile.join("workbench"))
-                .use_https_scheme(true)
-                .on_navigation(|url| {
-                    url.scheme() == "https" && url.host_str() == Some("tauri.localhost")
-                })
-                .on_page_load(move |_, page| {
-                    if page.event() == PageLoadEvent::Finished
-                        && page.url().host_str() == Some("tauri.localhost")
-                    {
-                        println!("workbench page loaded");
-                    }
-                })
-                .build()?;
+            let window =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("Mixcat")
+                    .inner_size(1460.0, 960.0)
+                    .min_inner_size(1100.0, 720.0)
+                    .data_directory(profile.join("workbench"))
+                    .use_https_scheme(true)
+                    .on_navigation(|url| {
+                        url.scheme() == "https" && url.host_str() == Some("tauri.localhost")
+                    })
+                    .on_page_load(move |_, page| {
+                        if page.event() == PageLoadEvent::Finished
+                            && page.url().host_str() == Some("tauri.localhost")
+                        {
+                            println!("workbench page loaded");
+                        }
+                    });
+            // The bundled workbench is an application-owned view. Chrome style
+            // adds a BrowserWindowFeatures hierarchy whose tab-drag service can
+            // outlive Chromium 154's global manager during Windows shutdown.
+            #[cfg(windows)]
+            let window = window.browser_runtime_style(RuntimeStyle::Alloy);
+            window.build()?;
             println!("desktop ready");
             Ok(())
         })
