@@ -9,7 +9,7 @@ import type { GraphView } from '../src/shared/comfy.js';
 import { ComfyRpc } from '../src/core/comfy-rpc.js';
 import { ComfyService } from '../src/core/comfy-service.js';
 import { validateRpcRequest } from '../src/shared/comfy-bridge.js';
-import { authorizeComfyGuest, authorizeComfyHandshake } from '../src/desktop/comfy-policy.js';
+import { authorizeComfyGuest, authorizeComfyHandshake } from './fixtures/legacy-desktop/comfy-policy.js';
 
 const before: GraphView = { observation: { projectId: 'p', instanceId: 'i', workflowId: 'w', tabId: 't', revision: '1' }, workflow: { nodes: [] }, subgraphPath: [], selectedNodeIds: [] };
 test('supported recovery resolves only the explicitly selected failed edit and survives reopen', async () => {

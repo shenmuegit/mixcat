@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, renameSync, unlinkSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectDirectory } from '../src/core/paths.js';
-import { importAttachment, panelFilePath, readAttachmentPreview, safeDownloadName, previewType } from '../src/desktop/panel-files.js';
+import { importAttachment, panelFilePath, readAttachmentPreview, safeDownloadName, previewType } from './fixtures/legacy-desktop/panel-files.js';
 
 test('panel files and attachments reject private runtime paths, junctions and Windows alternate streams', () => {
   const root = mkdtempSync(join(projectDirectory(process.cwd(), '.runtime', 'implementation', 'fixtures'), 'panel-files-'));

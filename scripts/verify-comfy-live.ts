@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ensureProjectDirectory, insideProject } from '../src/core/paths.js';
-import { ProviderSettingsService } from '../src/desktop/provider-settings.js';
+import { ProviderSettingsService } from '../tests/fixtures/legacy-desktop/provider-settings.js';
 
 /** Configuration evidence only: never decrypt credentials or dispatch generation. */
 export function checkComfyConfiguration(args: string[]) {

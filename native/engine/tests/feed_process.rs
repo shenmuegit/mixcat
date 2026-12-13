@@ -117,11 +117,19 @@ fn a_scheduled_run_completes_and_persists_without_a_workbench_connection() {
         workspace.join("finished").exists(),
         "no durable result from feed: {feed}"
     );
-    if feed["runs"]["items"][0]["status"] != "completed" {
+    // The fixture has sent the last event, but the engine may still publish
+    // the draft and the final reply as separate revisions before completion.
+    let run_id = feed["runs"]["items"][0]["id"].clone();
+    for index in 0.. {
+        let run = &feed["runs"]["items"][0];
+        assert_eq!(run["id"], run_id);
+        if run["status"] != "running" || Instant::now() >= deadline {
+            break;
+        }
         let snapshot = &feed["snapshot"];
         let update=engine.request(json!({"id":"subscribe","subscribeFeed":true,"generation":snapshot["generation"],"revision":snapshot["revision"]}));
         assert!(update["result"]["revision"].as_i64() > snapshot["revision"].as_i64());
-        feed = read("latest", query);
+        feed = read(&format!("latest-{index}"), query.clone());
     }
     let run = &feed["runs"]["items"][0];
     assert_eq!(run["status"], "completed", "{run}");

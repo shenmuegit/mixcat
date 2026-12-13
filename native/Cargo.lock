@@ -2744,6 +2744,8 @@ name = "mixcat-desktop"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
+ "dunce",
  "getrandom 0.3.4",
  "http-body-util",
  "hyper",
@@ -2752,6 +2754,7 @@ dependencies = [
  "percent-encoding",
  "plist",
  "rfd",
+ "rusqlite",
  "serde_json",
  "sha2",
  "tauri",

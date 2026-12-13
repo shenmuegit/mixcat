@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, promises as fs, readFileSync, readdirSync, rmSyn
 import { join, relative } from 'node:path';
 import { collaborationFixture } from './collaboration-fixture.js';
 import { until } from './runtime-fixture.js';
-import { importAttachment, panelFilePath } from '../src/desktop/panel-files.js';
+import { importAttachment, panelFilePath } from './fixtures/legacy-desktop/panel-files.js';
 import { projectDirectory } from '../src/core/paths.js';
 import type { HumanReviewView, ReviewDependency } from '../src/shared/types.js';
 import { validateReviewMaterials } from '../src/core/message-files.js';

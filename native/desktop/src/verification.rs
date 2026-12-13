@@ -161,7 +161,9 @@ pub fn verification_engine_phase(state: State<'_, Verification>) -> Result<Optio
     }
     match state.engine_phase.as_deref() {
         None => Ok(None),
-        Some("running" | "completed") => Ok(state.engine_phase.clone()),
+        Some("running" | "completed" | "review" | "notes" | "background") => {
+            Ok(state.engine_phase.clone())
+        }
         _ => Err("Invalid engine lifecycle verification phase".into()),
     }
 }
@@ -223,7 +225,13 @@ pub async fn verification_panel(
     let value = tauri::async_runtime::spawn_blocking(move || {
         evaluate(
             &view,
-            r#"document.body?.dataset.proof === 'Mixcat' || document.querySelector('audio[controls]')?.duration === 1"#,
+            r#"(() => {
+            const video = document.querySelector('video[controls]');
+            if (!video) return document.body?.dataset.proof === 'Mixcat' || document.querySelector('audio[controls]')?.duration === 1;
+            if (video.error) return 'media error ' + video.error.code + ' ' + video.canPlayType('video/mp4; codecs="avc1.42E01E"');
+            if (video.paused) {video.muted = true; video.play().catch(()=>{});}
+            return video.videoWidth > 0 && video.currentTime > 0.05 && video.readyState >= 2;
+        })()"#,
             Duration::from_secs(2),
         )
     })
@@ -231,6 +239,11 @@ pub async fn verification_panel(
     .map_err(|_| "Panel probe failed")?;
     // Navigation can discard an in-flight evaluation. The caller polls
     // the same view until its document has loaded or the deadline expires.
+    if let Ok(Value::String(error)) = &value {
+        if error.starts_with("media error") {
+            return Err(error.clone());
+        }
+    }
     Ok(json!(matches!(value, Ok(Value::Bool(true)))))
 }
 

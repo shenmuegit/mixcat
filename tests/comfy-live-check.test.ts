@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkComfyConfiguration } from '../scripts/verify-comfy-live.js';
 import { fixture } from './runtime-fixture.js';
-import { ProviderSettingsService } from '../src/desktop/provider-settings.js';
+import { ProviderSettingsService } from './fixtures/legacy-desktop/provider-settings.js';
 
 test('live check defaults to metadata only and refuses generation or unknown selections', async t => {
   const f = await fixture(t, undefined, 'comfyui');

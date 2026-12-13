@@ -33,7 +33,7 @@ export async function installTemplateSkill(root: string, overwrite: boolean): Pr
     if (stat.isDirectory()) pending.push(...readdirSync(path).map(name => join(path, name)));
   }
   const home = projectDirectory(root, '.mixcat', 'codex');
-  const env = { ...runtimeEnvironment(root, home), ELECTRON_RUN_AS_NODE: '1', npm_config_cache: projectDirectory(root, '.mixcat', 'capability-setup', 'npm-cache') };
+  const env = { ...runtimeEnvironment(root, home), npm_config_cache: projectDirectory(root, '.mixcat', 'capability-setup', 'npm-cache') };
   const args = [npxCli(), '--yes', '--package=impeccable', 'impeccable', 'install', '--providers=codex', '--project', '--no-hooks', '--yes', ...(overwrite ? ['--force'] : [])];
   await new Promise<void>((resolve, reject) => execFile(process.execPath, args, { cwd: root, env, windowsHide: true, timeout: 180000, maxBuffer: 1024 * 1024 }, error => {
     if (error) reject(Object.assign(new Error('Impeccable 官方安装未完成，请检查网络和 npm 运行环境后重新检查此项。'), { outcome: error.killed ? 'unknown' : 'failed' }));

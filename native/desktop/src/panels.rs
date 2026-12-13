@@ -3,6 +3,7 @@ use model::Port;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State, Webview};
+pub(crate) mod codec;
 pub(crate) mod files;
 mod media;
 mod media_server;

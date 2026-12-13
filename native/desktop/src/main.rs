@@ -1,15 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod comfy;
 mod engine_channels;
-mod autostart;
 mod engine_connection;
+mod launch;
+mod maintenance;
 mod panels;
+mod review;
 mod shell;
 mod verification;
 mod workbench;
 mod workbench_protocol;
 
+use std::io::Write;
 use std::{
     env, fs,
     path::{Component, Path, PathBuf},
@@ -59,26 +63,59 @@ fn project_directory(root: &Path, path: &Path) -> Result<PathBuf, Box<dyn std::e
     if !resolved.starts_with(root) {
         return Err("Mixcat runtime directory must be inside the workspace".into());
     }
-    Ok(resolved)
+    // Chromium appends paths like /LOCK. Windows verbatim paths reject '/'.
+    Ok(dunce::simplified(&resolved).to_owned())
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn chromium_can_open_its_database_lock_with_forward_slashes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .unwrap();
+    let directory = project_directory(
+        &root,
+        &root.join(format!(".runtime/cef-path-{}", std::process::id())),
+    )
+    .unwrap();
+    let file = format!("{}/LOCK", directory.display());
+    let lock = fs::File::create_new(&file).unwrap();
+    drop(lock);
+    fs::remove_file(file).unwrap();
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let workspace = env::var_os("MIXCAT_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .canonicalize()?;
-    #[cfg(windows)]
-    if workspace
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .starts_with(r"\\?\c:\")
-        || workspace
-            .to_string_lossy()
-            .to_ascii_lowercase()
-            .starts_with(r"c:\")
-    {
-        return Err("Mixcat workspace must be on a non-C drive".into());
+    let mut args = env::args_os().skip(1).collect::<Vec<_>>();
+    let selected = launch::take_root(&mut args, env::var_os("MIXCAT_ROOT"))?;
+    let workspace = match selected {
+        Some(path) => path,
+        None => {
+            let Some(path) = rfd::FileDialog::new()
+                .set_title("选择 Mixcat 工作台目录")
+                .pick_folder()
+            else {
+                return Ok(());
+            };
+            launch::take_root(&mut Vec::new(), Some(path.into_os_string()))?
+                .ok_or("请选择工作台目录。")?
+        }
+    };
+    panels::files::check_links(&workspace)?;
+    let workspace = workspace.canonicalize()?;
+    if !workspace.is_dir() {
+        return Err("工作台目录不可用。".into());
     }
+    if args.first().and_then(|s| s.to_str()) == Some("--boardui-review") {
+        return review::run(
+            &workspace,
+            args.get(1)
+                .and_then(|s| s.to_str())
+                .ok_or("缺少评审构建编号。")?,
+        );
+    }
+    let operator = maintenance::parse_args(&args)?;
+    let cli = operator.is_some();
+    let (report_cli, outcome) = std::sync::mpsc::sync_channel(1);
     let requested_profile = env::var_os("MIXCAT_CEF_PROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| workspace.join(".runtime/client/cef"));
@@ -117,6 +154,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .to_path_buf();
     let verification = Verification::new(report);
     let checking = verification.enabled();
+    if checking && operator.is_some() {
+        return Err("维护命令不能与验证工作台同时运行。".into());
+    }
+    let mut ready_log = None;
+    // Maintenance and the interactive desktop both own a canvas bridge. A
+    // maintenance session cannot take over a running workbench's connection.
+    let _owner = if checking {
+        None
+    } else {
+        let folder = project_directory(&workspace, &workspace.join(".runtime/client/desktop"))?;
+        let path = folder.join("workbench.lock");
+        panels::files::check_links(&path)?;
+        let owner = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        owner
+            .try_lock()
+            .map_err(|_| "Mixcat 工作台正在使用，请先从托盘退出工作台。")?;
+        if operator.is_none() {
+            let logs = project_directory(&workspace, &folder.join("logs"))?;
+            let log = logs.join("desktop.log");
+            panels::files::check_links(&log)?;
+            ready_log = Some(fs::OpenOptions::new().append(true).create(true).open(log)?);
+        }
+        Some(owner)
+    };
     let engine = if checking {
         let connection = engine_connection::EngineConnection::from_environment()?;
         if let Some(path) = env::var_os("MIXCAT_VERIFY_WORKBENCH") {
@@ -139,6 +205,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             connection
         }
+    } else if matches!(
+        &operator,
+        Some(maintenance::Request::Verify {
+            early_exit: true,
+            ..
+        })
+    ) {
+        engine_connection::EngineConnection::from_environment()?
     } else {
         engine_connection::EngineConnection::from_workspace(&workspace)?
     };
@@ -153,7 +227,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .log_file(profile.join("cef.log")),
         )
         .manage(verification)
-        .manage(shell::Shell::new(workspace, checking))
+        .manage(shell::Shell::new(workspace, checking || operator.is_some()))
         .manage(engine)
         .manage(panels::PanelHost::default())
         .register_asynchronous_uri_scheme_protocol("mixcat-preview", panels::preview_protocol)
@@ -189,6 +263,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .clone(),
             );
             app.manage(bridge.clone());
+            if let Some(request) = operator {
+                tauri::window::WindowBuilder::new(app, "main")
+                    .title("Mixcat · ComfyUI")
+                    .inner_size(1460.0, 960.0)
+                    .visible(request.verification())
+                    .build()?;
+                bridge.start()?;
+                let engine = app
+                    .state::<engine_connection::EngineConnection>()
+                    .inner()
+                    .clone();
+                maintenance::start(app.handle().clone(), engine, bridge, request, report_cli)?;
+                return Ok(());
+            }
             if !checking {
                 shell::install(app)?;
                 bridge.start()?;
@@ -202,13 +290,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .use_https_scheme(true)
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                     .on_download(move |view, event| {
-                        if checking
-                            && matches!(
-                                &event,
-                                tauri::webview::DownloadEvent::Finished { success: true, .. }
-                            )
-                        {
-                            view.state::<verification::Verification>().export_finished();
+                        if let tauri::webview::DownloadEvent::Finished { success, .. } = &event {
+                            view.state::<shell::Shell>().finish_export();
+                            if checking && *success {
+                                view.state::<verification::Verification>().export_finished();
+                            }
                         }
                         if let tauri::webview::DownloadEvent::Requested { destination, .. } = event
                         {
@@ -219,6 +305,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             ) else {
                                 return false;
                             };
+                            if !view.state::<shell::Shell>().start_export() {
+                                return false;
+                            }
                             *destination = target;
                         }
                         true
@@ -245,23 +334,53 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(windows)]
             let window = window.browser_runtime_style(RuntimeStyle::Alloy);
             window.build()?;
+            if let Some(mut file) = ready_log {
+                writeln!(
+                    file,
+                    "{} desktop ready pid={} chromium={}",
+                    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    std::process::id(),
+                    app.handle().webview_version()?
+                )?;
+                file.flush()?;
+            }
             println!("desktop ready");
             Ok(())
         })
         .build(context)?
-        .run(|app, event| {
+        .run_return(move |app, event| {
+            // CEF asks to close the empty CLI window as soon as the last
+            // guest closes. Allow the handoff to finish before app.exit().
+            if cli {
+                if let RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } = &event
+                {
+                    if app.webviews().is_empty() {
+                        api.prevent_close();
+                    }
+                }
+            }
             shell::handle_event(app, &event);
             if matches!(event, RunEvent::MainEventsCleared) {
                 verification::finish_pending(app);
             }
         });
+    if cli {
+        // The CEF event loop returns () even for an unsuccessful CLI request.
+        let reply = outcome
+            .try_recv()
+            .map_err(|_| "维护程序退出前未完成结果确认。")??;
+        println!("{reply}");
+    }
     Ok(())
 }
 
 #[tauri_runtime_cef::cef_entry_point]
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Mixcat failed to start: {error}");
+        eprintln!("Mixcat: {error}");
         std::process::exit(1);
     }
 }

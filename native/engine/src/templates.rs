@@ -275,7 +275,6 @@ fn install_template_skill_at(
         "npm_config_cache".into(),
         cache.to_string_lossy().into_owned(),
     );
-    environment.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
     let mut command = Command::new(node);
     command.arg(cli).args([
         "--yes",

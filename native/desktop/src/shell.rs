@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::Duration,
@@ -48,14 +48,37 @@ pub async fn engine_autostart(
 pub struct Shell {
     root: PathBuf,
     checking: bool,
+    exports: AtomicUsize,
     quitting: AtomicBool,
     ready: AtomicBool,
 }
 impl Shell {
+    pub fn start_export(&self) -> bool {
+        self.exports.fetch_add(1, Ordering::SeqCst);
+        if self.quitting.load(Ordering::SeqCst) {
+            self.finish_export();
+            return false;
+        }
+        true
+    }
+    pub fn finish_export(&self) {
+        let _ = self
+            .exports
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+                count.checked_sub(1)
+            });
+    }
+    fn check_exports(&self) -> Result<(), String> {
+        if self.exports.load(Ordering::SeqCst) > 0 {
+            return Err("正在导出画布文件，请在保存完成后退出。".into());
+        }
+        Ok(())
+    }
     pub fn new(root: PathBuf, checking: bool) -> Self {
         Self {
             root,
             checking,
+            exports: 0.into(),
             quitting: false.into(),
             ready: false.into(),
         }
@@ -255,6 +278,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 fn prepare_exit(app: &AppHandle) -> Result<bool, String> {
+    app.state::<Shell>().check_exports()?;
     let dirty = app
         .state::<Mutex<Workbench>>()
         .lock()
@@ -282,7 +306,7 @@ fn prepare_exit(app: &AppHandle) -> Result<bool, String> {
 }
 fn request_exit(app: &AppHandle) {
     let shell = app.state::<Shell>();
-    if shell.quitting.swap(true, Ordering::AcqRel) {
+    if shell.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
     let app = app.clone();
@@ -339,6 +363,19 @@ pub fn handle_event(app: &AppHandle, event: &RunEvent) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_canvas_export_must_reach_its_cef_completion_before_quitting() {
+        let shell = super::Shell::new(Default::default(), false);
+        assert!(shell.start_export());
+        assert!(shell.check_exports().is_err());
+        shell.finish_export();
+        shell.check_exports().unwrap();
+        shell
+            .quitting
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(!shell.start_export());
+        shell.check_exports().unwrap();
+    }
     #[test]
     fn login_and_external_links_keep_distinct_scopes() {
         for link in [

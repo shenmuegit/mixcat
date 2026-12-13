@@ -32,6 +32,7 @@ mod native_responses;
 mod native_session;
 mod notes;
 mod paths;
+mod prepare;
 mod project;
 mod registration;
 mod reviews;
@@ -47,9 +48,15 @@ mod workflow_state;
 use std::{env, path::PathBuf};
 
 fn run() -> Result<(), String> {
+    if let Some(result) = prepare::handle(&env::args_os().skip(1).collect::<Vec<_>>()) {
+        println!("{}", result?);
+        return Ok(());
+    }
     let mut args = env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--workbench")) {
-        return Err("Usage: mixcat-engine --workbench <existing-workbench-root> [--background]".into());
+        return Err(
+            "Usage: mixcat-engine --workbench <existing-workbench-root> [--background]".into(),
+        );
     }
     let root = args
         .next()

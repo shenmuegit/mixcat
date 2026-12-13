@@ -49,7 +49,7 @@ test('both launchers reject runtime junctions before creating profile or cache d
   const link = resolve(root, '.runtime'); symlinkSync(outside, link, 'junction');
   try {
     const start = spawnSync(process.execPath, [resolve('scripts/start.mjs')], { cwd: root, encoding: 'utf8', windowsHide: true });
-    assert.notEqual(start.status, 0); assert.match(start.stderr, /Directory links/);
+    assert.notEqual(start.status, 0); assert.match(start.stderr, /符号链接或目录联接/);
     const dev = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve(root, 'scripts/dev.ps1'), 'build'], { cwd: root, env: { ...process.env, MIXCAT_NODE: process.execPath }, encoding: 'utf8', windowsHide: true });
     assert.notEqual(dev.status, 0); assert.match(dev.stderr, /Runtime directory link/);
     assert.deepEqual(readdirSync(outside), []);

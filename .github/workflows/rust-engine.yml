@@ -23,7 +23,6 @@ jobs:
     env:
       CARGO_HOME: ${{ github.workspace }}/.runtime/cargo
       CARGO_TARGET_DIR: ${{ github.workspace }}/.runtime/engine-target
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       TSX_DISABLE_CACHE: '1'
       NODE_DISABLE_COMPILE_CACHE: '1'
     steps:

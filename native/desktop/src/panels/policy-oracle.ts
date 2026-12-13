@@ -1,5 +1,5 @@
-import { panelUrl, panelGeneration, panelBounds, allowedLoginUrl } from '../../../../src/desktop/policy.js';
-import { previewType } from '../../../../src/desktop/panel-files.js';
+import { panelUrl, panelGeneration, panelBounds, allowedLoginUrl } from '../../../../tests/fixtures/legacy-desktop/policy.js';
+import { previewType } from '../../../../tests/fixtures/legacy-desktop/panel-files.js';
 import { attachmentPreviewMime } from '../../../../src/shared/attachment-preview.js';
 const calls: {name:string,args:unknown[]}[] = [
   ...['http://127.0.0.1:1234/a','HTTPS://EXAMPLE.test:443/a b?q=你好','https://user:pass@example.test','file:///G:/a','javascript:alert(1)','not a URL','',null,3].map(value=>({name:'panelUrl',args:[value]})),

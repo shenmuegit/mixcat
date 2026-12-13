@@ -1,4 +1,6 @@
 use super::protocol::{canonical_origin, is_workflow_key, saved_paths, trusted_guest, UNTRUSTED};
+#[path = "preview.rs"]
+mod preview;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -57,6 +59,7 @@ pub struct Page {
     state: Mutex<PageState>,
     changed: Condvar,
     operation: Mutex<()>,
+    preview: preview::Scope,
 }
 #[derive(Default)]
 struct PageState {
@@ -85,6 +88,17 @@ impl Page {
             }
         }
     }
+    pub fn navigation_failed(&self, url: &url::Url) {
+        // CEF cancels its temporary data: document when it starts the real
+        // navigation. The storage page may also finish after its handoff.
+        if url.origin().ascii_serialization() != self.origin {
+            return;
+        }
+        if url.path() == "/system_stats" && self.state.lock().is_ok_and(|s| s.storage_ready) {
+            return;
+        }
+        self.fail("Comfy 页面加载失败，请重新打开画布。")
+    }
     pub fn fail(&self, error: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.error = Some(error.into());
@@ -94,6 +108,12 @@ impl Page {
             }
             self.changed.notify_all();
         }
+        self.preview.release();
+    }
+    fn preview_alive(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|state| state.connected && !state.closed && state.error.is_none())
     }
     pub fn input_blocked(&self) -> bool {
         self.state.lock().map_or(true, |s| {
@@ -143,19 +163,41 @@ pub struct Coordinator {
     native: Native,
     surface: Arc<dyn Surface>,
     state: Mutex<State>,
+    connected: Condvar,
     presentation: Mutex<()>,
     running: AtomicBool,
     stopped: AtomicBool,
+    codec: preview::CodecCell,
 }
 impl Coordinator {
+    /// Wait for the already-running native subscription loop. Never issues a
+    /// second comfyConnect or replays a graph/maintenance operation.
+    pub fn wait_connected(&self, timeout: Duration) -> Result<(), String> {
+        let state = self.state.lock().map_err(|_| CLOSED)?;
+        let (state, _) = self
+            .connected
+            .wait_timeout_while(state, timeout, |state| {
+                state.generation.is_empty() && !self.stopped.load(Ordering::Acquire)
+            })
+            .map_err(|_| CLOSED)?;
+        if self.stopped.load(Ordering::Acquire) {
+            return Err(CLOSED.into());
+        }
+        if state.generation.is_empty() {
+            return Err("Comfy 原生桥握手超时。".into());
+        }
+        Ok(())
+    }
     pub fn new(native: Native, surface: Arc<dyn Surface>) -> Arc<Self> {
         Arc::new(Self {
             native,
             surface,
             state: Mutex::new(State::default()),
+            connected: Condvar::new(),
             presentation: Mutex::new(()),
             running: false.into(),
             stopped: false.into(),
+            codec: Arc::new(Mutex::new(None)),
         })
     }
     fn native(&self, mut request: Value, timeout: Duration) -> Result<Value, String> {
@@ -178,6 +220,7 @@ impl Coordinator {
                 match result.and_then(|v| text(&v["generation"]).map(String::from)) {
                     Ok(epoch) => {
                         this.state.lock().unwrap().generation = epoch.clone();
+                        this.connected.notify_all();
                         drop(this);
                         loop {
                             let Some(this) = weak.upgrade() else { return };
@@ -195,6 +238,13 @@ impl Coordinator {
                                 }
                                 Ok(_) => {}
                                 Err(_) => {
+                                    {
+                                        let mut state = this.state.lock().unwrap();
+                                        if state.generation == epoch {
+                                            state.generation.clear();
+                                        }
+                                    }
+                                    this.connected.notify_all();
                                     let pages = this.pages();
                                     for page in pages {
                                         if let Ok(mut state) = page.state.lock() {
@@ -360,12 +410,14 @@ impl Coordinator {
             }
             self.surface.close(&existing)?;
             existing.state.lock().unwrap().closed = true;
+            existing.preview.release();
             self.state.lock().unwrap().pages.remove(project);
         }
+        let label = format!("comfy-{}", id()?);
         let page = Arc::new(Page {
             project: project.into(),
             instance: instance.into(),
-            label: format!("comfy-{}", id()?),
+            label: label.clone(),
             nonce: id()?,
             origin,
             root,
@@ -379,6 +431,7 @@ impl Coordinator {
             }),
             changed: Condvar::new(),
             operation: Mutex::new(()),
+            preview: preview::Scope::new(self.codec.clone(), &label),
         });
         self.state
             .lock()
@@ -416,6 +469,25 @@ impl Coordinator {
         if let Err(error) = &result {
             page.fail(error);
             let _ = self.surface.present(&page, None);
+            // A page that never connected has no editable graph to capture.
+            // In particular it cannot respond to a shutdown request.
+            let unopened = {
+                let mut state = page.state.lock().map_err(|_| CLOSED)?;
+                if !state.connected {
+                    state.closed = true;
+                }
+                !state.connected
+            };
+            if unopened && self.surface.close(&page).is_ok() {
+                let mut state = self.state.lock().map_err(|_| CLOSED)?;
+                if state
+                    .pages
+                    .get(project)
+                    .is_some_and(|entry| Arc::ptr_eq(entry, &page))
+                {
+                    state.pages.remove(project);
+                }
+            }
         }
         result
     }
@@ -540,6 +612,7 @@ impl Coordinator {
                 if reply.get("result").is_some() && accepted == Ok(json!(true)) {
                     if self.surface.close(&page).is_ok() {
                         page.state.lock().unwrap().closed = true;
+                        page.preview.release();
                         self.state.lock().unwrap().pages.remove(&page.project);
                     }
                 } else {
@@ -629,9 +702,32 @@ impl Coordinator {
             return Err(UNTRUSTED.into());
         }
         match op {
+            "preview" => {
+                let state = page.state.lock().map_err(|_| CLOSED)?;
+                if state.preflight || !state.connected || state.closed || state.error.is_some() {
+                    return Err(CLOSED.into());
+                }
+                drop(state);
+                let source = payload["url"].as_str().ok_or(UNTRUSTED)?;
+                let weak = Arc::downgrade(&page);
+                page.preview.prepare(
+                    &preview::Context {
+                        root: page.root.clone(),
+                        project: page.project.clone(),
+                        instance: page.instance.clone(),
+                        generation: page.generation_id.clone(),
+                        browser: page.browser.clone(),
+                        origin: page.origin.clone(),
+                    },
+                    source,
+                    Arc::new(move || weak.upgrade().is_some_and(|page| page.preview_alive())),
+                )
+            }
             "connect" => {
                 let mut state = page.state.lock().map_err(|_| CLOSED)?;
                 if state.preflight
+                    || state.closed
+                    || state.error.is_some()
                     || !state.storage_ready
                     || state.connected
                     || payload["instanceId"] != page.instance
@@ -761,8 +857,10 @@ impl Coordinator {
             for page in &pages {
                 self.surface.close(page)?;
                 page.state.lock().map_err(|_| CLOSED)?.closed = true;
+                page.preview.release();
             }
             self.state.lock().map_err(|_| CLOSED)?.pages.clear();
+            preview::shutdown(&self.codec);
             Ok(())
         })();
         if result.is_err() {
@@ -777,6 +875,11 @@ impl Coordinator {
     }
     pub fn disconnect(&self) -> Result<(), String> {
         self.stopped.store(true, Ordering::Release);
+        self.connected.notify_all();
+        for page in self.pages() {
+            page.preview.release();
+        }
+        preview::shutdown(&self.codec);
         let generation = self.state.lock().map_err(|_| CLOSED)?.generation.clone();
         if !generation.is_empty() {
             let value = self.native(
@@ -794,6 +897,30 @@ impl Coordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cli_waits_for_the_existing_handshake_without_connecting_or_replacing_it() {
+        let (host, _, _, calls) = fixture();
+        host.wait_connected(Duration::from_millis(20)).unwrap();
+        assert!(calls.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn cli_handshake_wait_times_out_wakes_after_connection_and_stops_after_disconnect() {
+        let (host, _, _, calls) = fixture();
+        host.state.lock().unwrap().generation.clear();
+        assert!(host.wait_connected(Duration::from_millis(5)).is_err());
+        let waiting = host.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(waiting.wait_connected(Duration::from_secs(1)));
+        });
+        host.state.lock().unwrap().generation = "ready".into();
+        host.connected.notify_all();
+        rx.recv_timeout(Duration::from_secs(1)).unwrap().unwrap();
+        host.stopped.store(true, Ordering::Release);
+        host.connected.notify_all();
+        assert!(host.wait_connected(Duration::from_secs(1)).is_err());
+        assert!(calls.lock().unwrap().is_empty());
+    }
     #[derive(Default)]
     struct TestSurface {
         events: Mutex<Vec<Value>>,
@@ -860,6 +987,7 @@ mod tests {
             }),
             changed: Condvar::new(),
             operation: Mutex::new(()),
+            preview: preview::Scope::new(host.codec.clone(), "comfy-owned"),
         });
         {
             let mut state = host.state.lock().unwrap();
@@ -892,6 +1020,32 @@ mod tests {
         )
         .unwrap();
         assert!(page.state.lock().unwrap().storage_ready);
+    }
+    #[test]
+    fn bootstrap_navigation_errors_are_scoped_to_the_active_comfy_document() {
+        let (_, page, _, _) = fixture();
+        page.navigation_failed(&url::Url::parse("data:text/html,initial-load").unwrap());
+        assert!(!page.input_blocked());
+        let stats = url::Url::parse(&format!("{}/system_stats", page.origin)).unwrap();
+        page.navigation_failed(&stats);
+        assert!(page
+            .wait(true, now() + 20)
+            .unwrap_err()
+            .contains("加载失败"));
+
+        let (_, page, _, _) = fixture();
+        {
+            let mut state = page.state.lock().unwrap();
+            state.preflight = false;
+            state.storage_ready = true;
+        }
+        page.navigation_failed(&stats);
+        assert!(!page.input_blocked());
+        page.navigation_failed(&url::Url::parse(&page.origin).unwrap());
+        assert!(page
+            .wait(false, now() + 20)
+            .unwrap_err()
+            .contains("加载失败"));
     }
     #[test]
     fn preflight_failure_reports_its_reason_before_the_frontend_handshake_timeout() {
@@ -976,6 +1130,7 @@ mod tests {
         host: Mutex<std::sync::Weak<Coordinator>>,
         events: Mutex<Vec<Value>>,
         fail_capture: AtomicBool,
+        fail_open: AtomicBool,
     }
     impl LoopSurface {
         fn guest(&self, page: &Page, mut payload: Value) -> Result<Value, String> {
@@ -1007,6 +1162,10 @@ mod tests {
             Ok(())
         }
         fn navigate(&self, page: &Page, _: &str) -> Result<(), String> {
+            if self.fail_open.load(Ordering::Relaxed) {
+                page.fail("Comfy 页面加载失败，请重新打开画布。");
+                return Ok(());
+            }
             self.guest(page, json!({"op":"connect","instanceId":page.instance}))?;
             self.guest(page, json!({"op":"ready"}))?;
             Ok(())
@@ -1130,6 +1289,27 @@ mod tests {
             surface.events.lock().unwrap().last().unwrap()["close"],
             page.label
         );
+    }
+    #[test]
+    fn failed_navigation_before_connection_does_not_capture_an_unopened_workspace() {
+        let (host, surface, calls, message) = lifecycle();
+        surface.fail_open.store(true, Ordering::Relaxed);
+        assert!(host.handle(&message).unwrap_err().contains("页面加载失败"));
+        host.prepare_shutdown().unwrap();
+        assert!(host.pages().is_empty());
+        assert!(surface
+            .events
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .get("close")
+            .is_some());
+        assert!(!calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| v.get("comfyDetach").is_some()));
     }
     #[test]
     fn unsaved_snapshot_refuses_detach_and_unfreezes_the_same_live_page() {

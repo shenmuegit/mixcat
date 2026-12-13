@@ -6,6 +6,8 @@
 
 ## 当前设计与使用入口
 
+当前版本的桌面入口、后台引擎及安装方式见[快速开始](../README.md#快速开始)与[Rust 迁移计划](plans/2026-12-11-mixcat-rust-migration-implementation.md)。下文的 Electron、预加载脚本与业务 Worker 验收记录对应迁移前的开发版。
+
 | 文档 | 用途 |
 | --- | --- |
 | [当前交付与验收矩阵](design/2026-10-20-delivery-status.md) | 正式开发版的实际完成范围、历史验收证据、发布及未验证边界 |

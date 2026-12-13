@@ -1,9 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
-import { prepareRuntime, type RuntimeManifest } from '../src/core/comfy-runtime.js';
+import { nativeBinaries, root } from './comfy-maintain.mjs';
 
-const manifest = JSON.parse(readFileSync(new URL('../resources/comfy/runtime-manifest.json', import.meta.url), 'utf8')) as RuntimeManifest;
-if (createHash('sha256').update(readFileSync(new URL('../resources/comfy/requirements-win-x64.lock', import.meta.url))).digest('hex') !== manifest.lockSha256) throw new Error('Comfy 发行依赖锁校验失败。');
-const prepared = await prepareRuntime(resolve(process.argv[2] ?? '.'), manifest);
-console.log(JSON.stringify({ version: prepared.version, directory: prepared.directory, python: prepared.python, backend: prepared.backend, data: prepared.data }, null, 2));
+if (process.argv.length > 3) throw Error('Usage: prepare-comfy [PROJECT]');
+const { engine } = nativeBinaries();
+await new Promise<void>((accept, reject) => {
+  const child = spawn(engine, ['--prepare-comfy', resolve(process.argv[2] ?? '.')], {
+    cwd: root,
+    env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' },
+    windowsHide: true,
+    stdio: 'inherit',
+  });
+  child.once('error', reject);
+  child.once('close', (code) => (code === 0 ? accept() : reject(Error(`Comfy preparation failed (${code}).`))));
+});

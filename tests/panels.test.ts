@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { panelBounds, panelUrl, panelGeneration } from '../src/desktop/policy.js';
+import { panelBounds, panelUrl, panelGeneration } from './fixtures/legacy-desktop/policy.js';
 
 test('panel bounds and URL enforce the native view trust boundary', () => {
   assert.equal(panelUrl('http://127.0.0.1:1234/a'), 'http://127.0.0.1:1234/a');

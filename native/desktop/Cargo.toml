@@ -15,9 +15,12 @@ path = "tests/fixtures/child-webviews.rs"
 required-features = ["cef-child-verification"]
 
 [build-dependencies]
-tauri-build = "=3.0.0-alpha.4"
+tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
 [dependencies]
+dunce = "1.0.5"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 mixcat-connection = { path = "../connection" }
 serde_json = { version = "1", features = ["preserve_order"] }
 tauri = { version = "=3.0.0-alpha.6", default-features = false, features = ["custom-protocol", "tray-icon", "unstable", "dynamic-acl"] }
