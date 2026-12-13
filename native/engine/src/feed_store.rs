@@ -99,9 +99,24 @@ fn bodies(
 }
 
 pub(crate) fn canonical(value: &Value) -> String {
-    let mut value = value.clone();
-    value.sort_all_objects();
-    value.to_string()
+    fn sorted(value: &Value) -> Value {
+        match value {
+            Value::Object(fields) => {
+                let mut fields = fields.iter().collect::<Vec<_>>();
+                fields
+                    .sort_by(|(left, _), (right, _)| left.encode_utf16().cmp(right.encode_utf16()));
+                Value::Object(
+                    fields
+                        .into_iter()
+                        .map(|(key, value)| (key.clone(), sorted(value)))
+                        .collect(),
+                )
+            }
+            Value::Array(values) => Value::Array(values.iter().map(sorted).collect()),
+            _ => value.clone(),
+        }
+    }
+    crate::store::javascript_json(&sorted(value), false)
 }
 
 pub(crate) fn uuid() -> Result<String, String> {

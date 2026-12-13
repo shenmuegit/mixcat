@@ -39,15 +39,20 @@
 
 任务 3 已接通普通文本节点的原生派发、暂停、继续、停止、历史保存与更新订阅。Windows 工作台实测在执行中正常退出，引擎收到受控结果并完成任务，重新打开后界面显示同一任务的结果。条件边、MCP 投递与回执已接入。本机真实 Codex 在空白项目按条件边发送一次消息，发送和接收任务均执行完成。受控会话另验证了显式回复、请求重放、重启恢复和旧版读取。附件、工作项、能力目录、工作流编辑等业务工具归入任务 5。当前正式启动入口仍为 Electron，按任务 8 切换。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495) · [原生节点执行](https://github.com/shenmuegit/mixcat/pull/502) · [条件边协作](https://github.com/shenmuegit/mixcat/issues/503)
 
-任务 4 已接通普通定时采集的到期受理、原生会话执行、结果保存和信息流订阅。Windows 实测在 12:26 到期，独立引擎于 12:26:14 启动采集，首次客户端查询为 12:26:36，12:26:41 保存了一条成果。带技能、插件或 Notion 写入的采集仍由正式工作台处理。[定时采集](https://github.com/shenmuegit/mixcat/issues/504)
+任务 4 已接通普通定时采集的到期受理、原生会话执行、结果保存和信息流订阅。Windows 实测在 12:26 到期，独立引擎于 12:26:14 启动采集，首次客户端查询为 12:26:36，12:26:41 保存了一条成果。技能、插件、Notion 和手动队列处理见任务 5。[定时采集](https://github.com/shenmuegit/mixcat/issues/504)
 
-按当前 `AppCommand.type` 统计，Rust 引擎有 48 个已接通的命令入口。候选桌面只转发其中 8 个。这里统计入口，实际参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [候选桌面桥](../../native/desktop/frontend/engine-workbench.ts)
+按当前 `AppCommand.type` 统计，Rust 引擎已接通 77 个命令入口。候选桌面只转发其中 8 个。这里统计入口，实际参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [候选桌面桥](../../native/desktop/frontend/engine-workbench.ts)
 
 | 当前路径 | 命令 | 实际范围 |
 |---|---|---|
 | 候选桌面和引擎 | `snapshot`、`pause`、`pause_node`、`stop` | 已有项目快照和执行控制 |
 | 候选桌面和引擎 | `start`、`send_message`、`resume`、`resume_node` | 普通 Codex 文本节点，工具范围见[引擎说明](../../native/engine/README.md) |
 | 引擎 | `feed_snapshot`、`list_feed_runs`、`read_feed_history`、`list_feed_results`、`get_feed_entry` | 直接读回运行、历史与成果。候选工作台的信息流仍使用验证数据 |
+| 引擎 | `search_feed_entries`、`update_feed_entry`、`list_feed_collections`、`get_feed_collection`、`list_feed_failures`、`get_feed_execution_comparison` | 条目、采集、失败记录、执行时间对比 |
+| 引擎 | `create_feed_collection`、`edit_feed_collection`、`delete_feed_collection`、`set_feed_schedule`、`pause_feed_schedule`、`resume_feed_schedule` | 创建和维护采集与计划 |
+| 引擎 | `run_feed_collection`、`send_feed_message`、`stop_feed_run`、`cancel_feed_run`、`reconcile_feed_run`、`steer_feed_run`、`continue_feed_queue` | 手动运行、消息、控制、核对及继续 |
+| 引擎 | `load_feed_native_history`、`feed_capabilities`、`respond_feed_native` | 原生会话记录、能力选择和交互 |
+| 引擎 | `connect_feed_notion`、`read_feed_notion`、`search_feed_notion`、`list_feed_notion_pages`、`list_feed_notion_children`、`create_feed_notion_page`、`set_feed_notion_target` | Notion 接入、页面与写入目标 |
 | 引擎 | `create_project`、`create_demo`、`rename_project`、`reset_workflow` | 创建与重开项目、演练项目、改名、确认后重置空闲会话 |
 | 引擎 | `save_node`、`move_node`、`move_nodes`、`delete_node`、`save_group`、`delete_group`、`save_edge`、`save_edge_layout`、`delete_edge` | 节点、分组、布局、关联边及版本冲突 |
 | 引擎 | `connect`、`catalog`、`read_history` | 项目原生会话、能力目录、历史补齐 |
@@ -59,7 +64,7 @@
 | 引擎 | `respond_native`、`steer_node_message`、`retry_task` | 当前项目原生请求、排队消息引导、核对后手动重试 |
 | 引擎 | `delete_project` | 核对目录、未完成任务和原版删除记录后删除。ComfyUI 项目需待宿主接入后核对未决作业 |
 
-[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510) 的进程回归入口为 `content` 和 `business`。画布和文档媒体沿用 `DesktopApi` 的独立接口。任务 5 还需补齐 29 个信息流命令及 ComfyUI 业务。任务 6 继续接通桌面功能、信息流订阅及引擎自动发现。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
+[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510) 的进程回归入口为 `content` 和 `business`。画布和文档媒体沿用 `DesktopApi` 的独立接口。[信息流命令](https://github.com/shenmuegit/mixcat/issues/512) 的回归入口为 `feed_commands`、`feed_process`、`schedule` 与旧版接口对照用例。任务 5 还有独立于 `AppCommand` 的 [ComfyUI 业务](https://github.com/shenmuegit/mixcat/issues/515)。任务 6 继续接通桌面功能、信息流订阅及引擎自动发现。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
 
 ## 1　验证候选桌面宿主
 

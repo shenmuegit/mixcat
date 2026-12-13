@@ -1,8 +1,7 @@
-use super::{database_error, decode, now, run_by_id, Shared};
+use super::{database_error, decode, now, run_by_id, save_run, Shared};
 use crate::{
     mcp::Connection as ToolConnection,
     mcp_transport::{McpHandler, McpServer},
-    native_session::NativeSession,
     paths::{check_path, check_root},
 };
 use mixcat_engine::{codex::CodexEvent, feed_goal, feed_result};
@@ -11,7 +10,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Weak},
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -102,7 +101,7 @@ fn random_id() -> Result<String, String> {
     Ok(data.iter().map(|v| format!("{v:02x}")).collect())
 }
 
-fn paths(root: &Path, c: &Value) -> Result<(PathBuf, PathBuf), String> {
+pub(super) fn paths(root: &Path, c: &Value) -> Result<(PathBuf, PathBuf), String> {
     let id = c["id"].as_str().ok_or("采集编号无效。")?;
     if !crate::mcp::identifier(&c["id"], 128) {
         return Err("采集编号无效。".into());
@@ -150,7 +149,7 @@ fn input(c: &Value, run: &Value, goal: &Path) -> Vec<Value> {
                 .unwrap_or_default()
                 .into(),
         ),
-        text("本轮模式为定时采集。请将文本成果通过 save_feed_result 保存并核对回执。".into()),
+        text(if run["trigger"]=="message"{"本轮模式：沟通目标、调整或暂停计划；必要时澄清需求。普通聊天不自动保存，用户要求立即执行时可使用结果工具。"}else{"本轮模式：采集。请将文本成果经 save_feed_result 保存并核对回执。"}.into()),
         text(feed_goal::instructions(c, goal)),
         text(format!(
             "本轮执行说明（派发时固定）\n{}\n来源偏好\n{}",
@@ -176,38 +175,82 @@ fn input(c: &Value, run: &Value, goal: &Path) -> Vec<Value> {
     parts
 }
 
-fn record(
+pub(super) fn record(
     db: &Connection,
     run: &Value,
     turn: &str,
     item: &Value,
     completed: bool,
 ) -> Result<(), String> {
+    record_at(db, run, turn, item, completed, &now())
+}
+
+pub(super) fn record_at(
+    db: &Connection,
+    run: &Value,
+    turn: &str,
+    item: &Value,
+    completed: bool,
+    at: &str,
+) -> Result<(), String> {
     let Some(id) = item["id"].as_str().filter(|v| !v.is_empty()) else {
         return Ok(());
     };
     let collection = run["collectionId"].as_str().unwrap();
     let thread = run["threadId"].as_str().ok_or("采集缺少会话编号。")?;
-    let task = run["id"].as_str().unwrap();
+    let task = run["id"].as_str();
     let kind = item["type"].as_str().unwrap_or("");
     let row=db.query_row("SELECT body FROM feed_history WHERE collection_id=?1 AND thread_id=?2 AND turn_id=?3 AND item_id=?4",params![collection,thread,turn,id],|r|r.get(0)).optional().map_err(database_error)?;
-    let mut entry = if let Some(row) = row {
-        let entry = decode(row)?;
-        if entry["completed"] == true && !completed {
-            return Ok(());
-        }
-        entry
-    } else if kind == "userMessage" {
-        decode(
-            db.query_row(
+    let mut existing = row.map(decode).transpose()?;
+    if existing.is_none() && kind == "userMessage" && task.is_some() {
+        let client = item["clientId"].as_str().or(task).unwrap();
+        let input = db
+            .query_row(
                 "SELECT body FROM feed_history WHERE id=?1 AND collection_id=?2",
-                params![format!("input:{task}"), collection],
+                params![format!("input:{client}"), collection],
                 |r| r.get(0),
             )
-            .map_err(database_error)?,
-        )?
-    } else {
-        json!({"id":random_id()?,"seq":0,"collectionId":collection,"runId":task,"source":if matches!(kind,"agentMessage"|"reasoning"){"assistant"}else{"system"},"createdAt":now(),"revision":0})
+            .optional()
+            .map_err(database_error)?
+            .map(decode)
+            .transpose()?;
+        if let Some(mut entry) = input.filter(|e| {
+            e["itemId"].is_null()
+                && (e["turnId"].is_null() || e["turnId"] == turn)
+                && (e["threadId"].is_null() || e["threadId"] == thread)
+        }) {
+            entry["runId"] = json!(task);
+            existing = Some(entry);
+            if Some(client) != task {
+                let mut steered = run_by_id(db, client)?;
+                if steered["collectionId"] == collection
+                    && steered["status"] == "steered"
+                    && steered["turnId"] == turn
+                    && steered["threadId"] == thread
+                {
+                    steered["dispatchState"] = json!("acknowledged");
+                    steered["error"] = Value::Null;
+                    steered["completedAt"] = json!(now());
+                    save_run(db, &steered)?;
+                }
+            }
+        }
+    }
+    let mut entry = match existing {
+        Some(entry)
+            if entry["completed"] == true
+                && (!completed
+                    || matches!(
+                        item["status"].as_str(),
+                        Some("inProgress" | "running" | "started")
+                    )) =>
+        {
+            return Ok(())
+        }
+        Some(entry) => entry,
+        None => {
+            json!({"id":random_id()?,"seq":0,"collectionId":collection,"runId":task,"source":match kind{"agentMessage"|"reasoning"=>"assistant","userMessage"=>"unknown",_=>"system"},"createdAt":at,"revision":0})
+        }
     };
     entry["threadId"] = json!(thread);
     entry["turnId"] = json!(turn);
@@ -232,7 +275,7 @@ fn record(
     Ok(())
 }
 
-fn remember_start(run: &mut Value, value: &Value) {
+pub(super) fn remember_start(run: &mut Value, value: &Value) {
     if !run["nativeStartedAt"].is_null() {
         return;
     }
@@ -249,19 +292,16 @@ fn remember_start(run: &mut Value, value: &Value) {
 pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(), String> {
     let collection = c["id"].as_str().ok_or("采集编号无效。")?;
     let id = run["id"].as_str().ok_or("采集运行编号无效。")?;
-    if !c["notion"]["target"].is_null() {
-        return Err("当前采集已配置 Notion，请在正式工作台执行。".into());
+    let runtime = owner.runtime(collection)?;
+    let operation = runtime.operation()?;
+    if owner.run(id)?["status"] != "starting" {
+        return Ok(());
     }
-    let (workspace, goal) = paths(&owner.workbench, c)?;
-    let (tx, rx) = mpsc::channel();
-    let session = NativeSession::connect_at(
-        &owner.workbench,
-        &workspace,
-        &goal.join(".codex"),
-        move |event| {
-            let _ = tx.send(event);
-        },
-    )?;
+    let workspace = runtime.workspace.clone();
+    let goal = runtime.goal.clone();
+    let session = runtime.connect()?;
+    let events = runtime.listen(id, run["threadId"].is_null())?;
+    let rx = &events.rx;
     let tool = FeedTool {
         owner: Arc::downgrade(owner),
         collection: collection.into(),
@@ -271,11 +311,18 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     let secret = token.clone();
     let server = McpServer::start(move |given| (given == secret).then(|| tool.clone()))?;
     let tools = ToolConnection {
-        catalog: "feed".into(),
+        catalog: format!("feed-{id}"),
         config: json!({"url":server.url,"http_headers":{"Authorization":format!("Bearer {token}")},
         "enabled":true,"required":true,"default_tools_approval_mode":"approve","startup_timeout_sec":20,"tool_timeout_sec":30}),
     };
     let mut dispatch = run.clone();
+    dispatch["feedServers"] = runtime.notion.config(c);
+    super::plugins::selected(
+        &session,
+        &workspace,
+        &run["capabilitiesSnapshot"],
+        &mut dispatch["feedServers"],
+    )?;
     if let Some(thread) = run["threadId"].as_str() {
         let state = owner.state.lock().map_err(|_| "信息流状态不可用。")?;
         let previous=state.db()?.query_row(
@@ -293,7 +340,26 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     let prepared = session.prepare_feed(&dispatch, &workspace, &tools)?;
     let thread = &prepared.id;
     let baseline = feed_goal::baseline(&goal).unwrap_or(None);
-    let parts = input(c, run, &goal);
+    runtime.notion.verify_target(&session, c, thread)?;
+    let mut parts = input(c, run, &goal);
+    if let Some(message) = runtime.notion.target_input(c) {
+        parts.insert(2, message);
+    }
+    if ["skills", "plugins"].iter().any(|k| {
+        run["capabilitiesSnapshot"][*k]
+            .as_array()
+            .is_some_and(|s| !s.is_empty())
+    }) {
+        parts.extend(crate::capabilities::inputs(
+            &session,
+            &workspace,
+            &run["capabilitiesSnapshot"],
+        )?);
+    }
+    let mut observed = crate::session_queries::runtime_capabilities(&session, &workspace, thread);
+    observed["id"] = json!(format!("capabilities:{id}"));
+    observed["type"] = json!("runtimeCapabilities");
+    observed["text"] = json!("原生插件、hooks 与 MCP 状态");
     owner.change(id,|db,current|{
         let occupied:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM feed_collections WHERE id<>?1 AND json_extract(body,'$.threadId')=?2 AND json_extract(body,'$.deletedAt') IS NULL)",params![collection,thread],|r|r.get(0)).map_err(database_error)?;
         if occupied || current["status"]!="starting"{return Err("原生会话归属已变化。".into());}
@@ -305,7 +371,8 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
         configuration["id"]=json!(format!("session:{id}"));
         configuration["native"]=prepared.provenance["native"].clone();
         for field in ["requestedModel","resolvedReasoningEffort"]{configuration[field]=prepared.provenance[field].clone();}
-        record(db,current,"",&configuration,true)
+        record(db,current,"",&configuration,true)?;
+        record(db,current,"",&observed,true)
     })?;
     let turn = match session.launch(thread, parts, &run["capabilitiesSnapshot"]["model"]) {
         Ok(turn) => turn,
@@ -321,12 +388,14 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     };
     owner.change(id,|db,current|{
         current["turnId"]=json!(turn);
-        current["status"]=json!("running");
+        if current["status"]=="starting"{current["status"]=json!("running");}
         current["dispatchState"]=json!("acknowledged");
         current["startConfirmedAt"]=json!(now());
         db.execute("UPDATE feed_history SET thread_id=?1,turn_id=?2,body=json_set(body,'$.threadId',?1,'$.turnId',?2) WHERE id=?3 AND collection_id=?4",params![thread,turn,format!("input:{id}"),collection]).map_err(database_error)?;
         Ok(())
     })?;
+    drop(operation);
+    super::actions::interrupt(owner, &owner.run(id)?)?;
     let mut non_retry_error = None;
     loop {
         let event = match non_retry_error.as_ref() {
@@ -337,6 +406,9 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
             }
             None => rx.recv().ok(),
         };
+        if !runtime.owns(id) {
+            return Ok(());
+        }
         let Some(event) = event else { break };
         let (method, p) = match event {
             CodexEvent::Notification { method, params } => (method, params),

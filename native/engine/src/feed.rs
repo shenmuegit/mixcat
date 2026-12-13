@@ -9,12 +9,24 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod actions;
 mod execution;
+mod notion;
+mod plugins;
+mod runtime;
 
+pub fn is_command(command: &Value) -> bool {
+    command["type"]
+        .as_str()
+        .is_some_and(|name| name.starts_with("feed_") || name.contains("_feed_"))
+}
+
+#[derive(Clone)]
 pub struct Feed {
     shared: Arc<Shared>,
 }
 struct Shared {
+    runtimes: Mutex<std::collections::HashMap<String, Arc<runtime::Runtime>>>,
     workbench: PathBuf,
     state: Mutex<State>,
     changed: Condvar,
@@ -24,6 +36,7 @@ struct State {
     store: Option<FeedStore>,
     error: Option<String>,
     login_pending: bool,
+    cleanup_error: Option<String>,
 }
 
 fn database_error(e: rusqlite::Error) -> String {
@@ -98,8 +111,12 @@ impl State {
         self.store.as_ref().ok_or_else(|| "信息流尚未启动。".into())
     }
     fn snapshot(&self) -> Value {
-        self.db().and_then(feed_reads::snapshot).unwrap_or_else(|error|
-            json!({"generation":0,"revision":0,"collections":[],"runsNeedingAttention":[],"unreadCount":0,"storageError":error}))
+        let mut result=self.db().and_then(feed_reads::snapshot).unwrap_or_else(|error|
+            json!({"generation":0,"revision":0,"collections":[],"runsNeedingAttention":[],"unreadCount":0,"storageError":error}));
+        if let Some(error) = &self.cleanup_error {
+            result["cleanupError"] = json!(error);
+        }
+        result
     }
 }
 
@@ -172,16 +189,20 @@ impl Feed {
         let state = match opened {
             Ok(store) => State {
                 login_pending: false,
+                cleanup_error: mixcat_engine::feed_collections::finish_cleanup(store.db(), root)
+                    .err(),
                 store: Some(store),
                 error: None,
             },
             Err(error) => State {
                 login_pending: false,
+                cleanup_error: None,
                 store: None,
                 error: Some(error),
             },
         };
         let shared = Arc::new(Shared {
+            runtimes: Default::default(),
             workbench: root.into(),
             state: Mutex::new(state),
             changed: Condvar::new(),
@@ -217,12 +238,12 @@ impl Feed {
         Self { shared }
     }
 
-    pub fn command(&self, command: &Value) -> Result<Value, String> {
-        let state = self.shared.state.lock().map_err(|_| "信息流状态不可用。")?;
-        if command["type"] == "feed_snapshot" {
-            return Ok(json!({"snapshot":state.snapshot()}));
-        }
-        feed_reads::command(state.db()?, command)
+    pub fn command(
+        &self,
+        command: &Value,
+        account: &crate::native_session::AccountController,
+    ) -> Result<Value, String> {
+        actions::command(&self.shared, command, account)
     }
 
     pub fn subscribe(&self, request: &Value) -> Result<Value, String> {
@@ -264,7 +285,11 @@ impl Shared {
             return Ok(());
         }
         let authenticated = account_available(&self.workbench);
-        let pending = state.store()?.transaction(|tx| admit(tx, authenticated))?;
+        let pending = state.store()?.transaction(|tx| {
+            admit_ready(tx, authenticated, |id| {
+                self.existing(id).is_some_and(|r| r.busy())
+            })
+        })?;
         drop(state);
         self.changed.notify_all();
         for (collection, run) in pending {
@@ -301,7 +326,10 @@ impl Shared {
 
     fn finish_error(&self, run: &Value, error: String) -> Result<(), String> {
         self.change(run["id"].as_str().unwrap(), |_, current| {
-            if current["status"] == "starting" || current["status"] == "running" {
+            if matches!(
+                current["status"].as_str(),
+                Some("starting" | "running" | "stopping")
+            ) {
                 let unsent = current["dispatchState"] == "not_sent" && current["turnId"].is_null();
                 if unsent && !account_available(&self.workbench) {
                     current["status"] = json!("waiting_account");
@@ -320,7 +348,11 @@ impl Shared {
 
 // Claim the head of each free collection under the same transaction as its
 // frozen input. A previous native dispatch with unknown outcome keeps its slot.
-fn admit(tx: &Connection, authenticated: bool) -> Result<Vec<(Value, Value)>, String> {
+fn admit_ready(
+    tx: &Connection,
+    authenticated: bool,
+    busy: impl Fn(&str) -> bool,
+) -> Result<Vec<(Value, Value)>, String> {
     let active=rows(&tx,"SELECT json_object('id',r.collection_id) FROM feed_runs r JOIN feed_collections c ON c.id=r.collection_id WHERE json_extract(c.body,'$.deletedAt') IS NULL AND json_extract(r.body,'$.status') IN ('starting','running','stopping','needs_reconciliation')")?;
     let mut slots = 2usize.saturating_sub(active.len());
     let mut pending = Vec::new();
@@ -328,10 +360,10 @@ fn admit(tx: &Connection, authenticated: bool) -> Result<Vec<(Value, Value)>, St
         if slots==0 {break;}
         if c["queueHeld"]==true || active.iter().any(|item|item["id"]==c["id"]){continue;}
         let id=c["id"].as_str().ok_or("采集编号无效。")?;
+        if busy(id){continue;}
         use rusqlite::OptionalExtension;
         let Some(row)=tx.query_row("SELECT body FROM feed_runs WHERE collection_id=?1 AND json_extract(body,'$.status') IN ('queued','waiting_account') ORDER BY seq LIMIT 1",[id],|row|row.get(0)).optional().map_err(database_error)? else {continue;};
         let mut run=decode(row)?;
-        if !matches!(run["trigger"].as_str(),Some("schedule"|"catchup")) {continue;}
         if !authenticated{
             if run["status"]!="waiting_account"{run["status"]=json!("waiting_account");save_run(&tx,&run)?;}
             continue;
@@ -355,6 +387,9 @@ fn admit(tx: &Connection, authenticated: bool) -> Result<Vec<(Value, Value)>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn admit(db: &Connection, authenticated: bool) -> Result<Vec<(Value, Value)>, String> {
+        admit_ready(db, authenticated, |_| false)
+    }
     fn queue() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE feed_meta(id INTEGER PRIMARY KEY,revision INTEGER);INSERT INTO feed_meta VALUES(1,1);

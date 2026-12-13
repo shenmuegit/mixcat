@@ -510,6 +510,9 @@ fn default_effort(models: &[Value], model: &str) -> Option<String> {
 }
 
 impl NativeSession {
+    pub fn executable(&self) -> &Path {
+        &self.account.executable
+    }
     pub fn rpc(&self, method: &str, params: Value) -> Result<Value, CodexError> {
         self.client.rpc(method, params, RPC_TIMEOUT)
     }
@@ -595,7 +598,17 @@ impl NativeSession {
         home: &Path,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        Self::open(workbench, project, home, false, on_event)
+        Self::open(workbench, project, home, true, on_event)
+    }
+
+    pub fn reject_request(
+        &self,
+        token: &mixcat_engine::codex::CodexServerRequestToken,
+        message: &str,
+    ) {
+        let _ = self
+            .client
+            .reject(token, json!({"code":-32000,"message":message}));
     }
 
     pub fn respond(
@@ -744,18 +757,7 @@ impl NativeSession {
         if !node.is_object() {
             return Err("任务缺少节点配置快照。".into());
         }
-        if feed
-            && ["skills", "plugins"].iter().any(|field| {
-                node[*field]
-                    .as_array()
-                    .is_some_and(|items| !items.is_empty())
-            })
-        {
-            return Err(
-                "当前 Rust 执行入口尚未接入所选技能或插件，请使用现有正式入口执行。".into(),
-            );
-        }
-        if !feed && has_selections(node) {
+        if has_selections(node) {
             crate::capabilities::inputs(self, project, node)?;
         } else {
             self.ensure_account()?;
@@ -806,6 +808,14 @@ impl NativeSession {
         if let Some(connection) = tools {
             let server = if feed { "mixcat_feed" } else { "mixcat" };
             config["mcp_servers"] = json!({(server):connection.config});
+            if feed {
+                if let Some(servers) = task["feedServers"].as_object() {
+                    config["mcp_servers"]
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(servers.clone());
+                }
+            }
         }
         if let Some(effort) = &effort {
             config["model_reasoning_effort"] = json!(effort);
@@ -1087,7 +1097,7 @@ impl Drop for NativeSession {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use std::{
@@ -1102,7 +1112,7 @@ mod tests {
         time::Instant,
     };
 
-    pub(super) static ENVIRONMENT: Mutex<()> = Mutex::new(());
+    pub(crate) static ENVIRONMENT: Mutex<()> = Mutex::new(());
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
     struct Fixture {

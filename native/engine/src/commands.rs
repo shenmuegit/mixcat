@@ -142,25 +142,26 @@ impl Engine {
                     .map_err(|_| "Engine state unavailable")?;
             }
             let previous = state.revision;
-            let reply = if matches!(
-                command["type"].as_str(),
-                Some(
-                    "connect"
-                        | "catalog"
-                        | "read_history"
-                        | "reset_workflow"
-                        | "connect_account"
-                        | "login"
-                        | "cancel_account_login"
-                        | "delete_project"
-                        | "template_setup"
-                        | "configure_template"
-                        | "trust_hooks"
-                        | "respond_native"
-                        | "steer_node_message"
-                        | "retry_task"
-                )
-            ) {
+            let reply = if crate::feed::is_command(command)
+                || matches!(
+                    command["type"].as_str(),
+                    Some(
+                        "connect"
+                            | "catalog"
+                            | "read_history"
+                            | "reset_workflow"
+                            | "connect_account"
+                            | "login"
+                            | "cancel_account_login"
+                            | "delete_project"
+                            | "template_setup"
+                            | "configure_template"
+                            | "trust_hooks"
+                            | "respond_native"
+                            | "steer_node_message"
+                            | "retry_task"
+                    )
+                ) {
                 match state.query(self, command, id) {
                     Ok(receiver) => {
                         state.entries.insert(
@@ -382,6 +383,18 @@ impl Dispatcher {
         command: &Value,
         action_id: &str,
     ) -> Result<std::sync::mpsc::Receiver<Result<Value, String>>, String> {
+        if crate::feed::is_command(command) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (feed, account, command) =
+                (engine.feed.clone(), self.account.clone(), command.clone());
+            std::thread::Builder::new()
+                .name("mixcat-feed-command".into())
+                .spawn(move || {
+                    let _ = tx.send(feed.command(&command, &account));
+                })
+                .map_err(|e| e.to_string())?;
+            return Ok(rx);
+        }
         if matches!(
             command["type"].as_str(),
             Some("connect_account" | "login" | "cancel_account_login")
@@ -523,19 +536,6 @@ impl Dispatcher {
             Some("create_project" | "create_demo")
         ) {
             return self.create(command, engine);
-        }
-        if matches!(
-            command["type"].as_str(),
-            Some(
-                "feed_snapshot"
-                    | "list_feed_runs"
-                    | "list_feed_results"
-                    | "read_feed_history"
-                    | "get_feed_entry"
-            )
-        ) {
-            let feed = engine.feed.command(command)?;
-            return Ok(json!({"snapshot":self.snapshot(None),"feed":feed}));
         }
         if matches!(command["type"].as_str(), Some("get_notes" | "update_note")) {
             let mut reply = crate::notes::command(&self.root, command)?;

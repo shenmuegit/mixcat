@@ -51,7 +51,7 @@ fn read_bodies(
         .collect()
 }
 
-fn with_counts(db: &Connection, mut run: Value) -> Result<Value, String> {
+pub(crate) fn with_counts(db: &Connection, mut run: Value) -> Result<Value, String> {
     let id = run["id"].as_str().ok_or("采集运行编号无效。")?.to_owned();
     let mut counts = json!({"new":0,"duplicate":0,"suppressed":0,"failed":0});
     let mut statement=db.prepare("SELECT json_extract(response,'$.outcome'),count(*) FROM feed_receipts WHERE json_extract(input,'$.actor.runId')=? GROUP BY 1").map_err(|e|e.to_string())?;
@@ -128,7 +128,30 @@ pub fn command(db: &Connection, cmd: &Value) -> Result<Value, String> {
                 .transpose()?;
             reply["entry"] = entry(db, id, cursor)?;
         }
-        "list_feed_runs" | "read_feed_history" | "list_feed_results" => {
+        "get_feed_collection" => {
+            if fields
+                .keys()
+                .any(|key| !["type", "collectionId"].contains(&key.as_str()))
+            {
+                return Err("采集读取命令包含不支持的字段。".into());
+            }
+            reply["collection"] = detail(db, identifier(&cmd["collectionId"])?)?;
+        }
+        "list_feed_collections" => {
+            if fields
+                .keys()
+                .any(|key| !["type", "cursor", "limit"].contains(&key.as_str()))
+            {
+                return Err("采集分页命令包含不支持的字段。".into());
+            }
+            let encoded = fields
+                .get("cursor")
+                .map(|value| string(value, 4096))
+                .transpose()?;
+            let limit = page_limit(fields.get("limit"))?;
+            reply["collectionPage"] = collection_page(db, encoded, limit)?;
+        }
+        "list_feed_runs" | "read_feed_history" | "list_feed_results" | "list_feed_failures" => {
             if fields.keys().any(|key| {
                 !["type", "collectionId", "runId", "cursor", "limit"].contains(&key.as_str())
             }) {
@@ -150,7 +173,8 @@ pub fn command(db: &Connection, cmd: &Value) -> Result<Value, String> {
             let kind = match kind {
                 "list_feed_runs" => "runs",
                 "read_feed_history" => "history",
-                _ => "results",
+                "list_feed_results" => "results",
+                _ => "failures",
             };
             reply[kind] = page(db, kind, collection, run, cursor, limit)?;
         }
@@ -159,10 +183,23 @@ pub fn command(db: &Connection, cmd: &Value) -> Result<Value, String> {
     Ok(reply)
 }
 
+fn page_limit(value: Option<&Value>) -> Result<usize, String> {
+    value
+        .map(|value| {
+            value
+                .as_f64()
+                .filter(|number| number.fract() == 0.0 && (1.0..=200.0).contains(number))
+                .map(|number| number as usize)
+                .ok_or_else(|| "分页大小必须为 1 至 200 的整数。".to_owned())
+        })
+        .transpose()
+        .map(|value| value.unwrap_or(50))
+}
+
 fn string(value: &Value, max: usize) -> Result<&str, String> {
     value
         .as_str()
-        .filter(|s| s.encode_utf16().count() <= max)
+        .filter(|s| s.chars().count() <= max)
         .ok_or_else(|| "文字参数格式无效。".into())
 }
 fn identifier(value: &Value) -> Result<&str, String> {
@@ -206,7 +243,7 @@ fn cursor(scope: &str, position: i64) -> String {
     URL_SAFE_NO_PAD.encode(json!([scope, position]).to_string())
 }
 
-fn entry(db: &Connection, id: &str, encoded: Option<&str>) -> Result<Value, String> {
+pub(crate) fn entry(db: &Connection, id: &str, encoded: Option<&str>) -> Result<Value, String> {
     let mut entry = read_bodies(
         db,
         "SELECT body FROM feed_entries WHERE id=? AND json_extract(body,'$.deletedAt') IS NULL",
@@ -223,7 +260,15 @@ fn entry(db: &Connection, id: &str, encoded: Option<&str>) -> Result<Value, Stri
         entry["answerOrigin"] = Value::Null;
     }
     let before = encoded
-        .map(|s| decode_cursor(s, id))
+        .map(|s| {
+            decode_cursor(s, id).map_err(|error| {
+                if error == "分页游标无效。" {
+                    "发现记录游标无效。".to_owned()
+                } else {
+                    "发现记录游标与条目不匹配。".to_owned()
+                }
+            })
+        })
         .transpose()?
         .unwrap_or(9_007_199_254_740_991);
     let mut statement=db.prepare("SELECT id,collection_id,actor,collected_at FROM feed_discoveries WHERE entry_id=? AND id<? ORDER BY id DESC LIMIT 51").map_err(|e|e.to_string())?;
@@ -306,6 +351,164 @@ fn entry(db: &Connection, id: &str, encoded: Option<&str>) -> Result<Value, Stri
     Ok(entry)
 }
 
+pub fn collection(db: &Connection, id: &str) -> Result<Value, String> {
+    let stored = read_bodies(
+        db,
+        "SELECT body FROM feed_collections WHERE id=? AND json_extract(body,'$.deletedAt') IS NULL",
+        &[&id],
+    )?
+    .into_iter()
+    .next()
+    .ok_or("采集任务不存在。")?;
+    let mut collection = json!({"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":""});
+    for (key, value) in stored.as_object().ok_or("采集任务内容无效。")? {
+        if key != "deletedAt" {
+            collection[key] = value.clone();
+        }
+    }
+    Ok(collection)
+}
+
+fn runs(db: &Connection, id: &str) -> Result<Vec<Value>, String> {
+    read_bodies(
+        db,
+        "SELECT body FROM feed_runs WHERE collection_id=? ORDER BY seq",
+        &[&id],
+    )?
+    .into_iter()
+    .map(|run| with_counts(db, run))
+    .collect()
+}
+
+fn active(run: &Value) -> bool {
+    ["starting", "running", "stopping", "needs_reconciliation"]
+        .contains(&run["status"].as_str().unwrap_or_default())
+}
+
+pub fn detail(db: &Connection, id: &str) -> Result<Value, String> {
+    identifier(&json!(id))?;
+    let collection = collection(db, id)?;
+    let runs = runs(db, id)?;
+    let mut succeeded = false;
+    let mut attention = Vec::new();
+    for run in runs.iter().rev() {
+        match run["status"].as_str().unwrap_or_default() {
+            "steered" if run["dispatchState"] == "unknown" => attention.push(run.clone()),
+            "completed"
+                if ["success", "zero"].contains(&run["outcome"].as_str().unwrap_or_default()) =>
+            {
+                succeeded = true
+            }
+            "needs_reconciliation" | "waiting_account" => attention.push(run.clone()),
+            "failed" if !succeeded => attention.push(run.clone()),
+            _ => {}
+        }
+    }
+    attention.reverse();
+    Ok(
+        json!({"notionBusy":runs.iter().any(|run| active(run) && run["status"] != "needs_reconciliation"),"collection":collection,"activeRun":runs.iter().find(|run| active(run)),
+        "queuedCount":runs.iter().filter(|run| ["queued", "waiting_account"].contains(&run["status"].as_str().unwrap_or_default())).count(),
+        "attention":attention,"requests":[],"runtime":null}),
+    )
+}
+
+fn latest_result(db: &Connection, collection: &str) -> Result<Value, String> {
+    let result = db.query_row("SELECT e.id,json_extract(e.body,'$.title'),coalesce(json_extract(e.body,'$.aiSummary'),json_extract(e.body,'$.body')),d.collected_at FROM feed_discoveries d JOIN feed_entries e ON e.id=d.entry_id WHERE d.collection_id=? AND json_extract(e.body,'$.deletedAt') IS NULL ORDER BY d.id DESC LIMIT 1", [collection], |row| {
+        Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?))
+    }).optional().map_err(|error| error.to_string())?;
+    let Some((id, title, source, at)) = result else {
+        return Ok(Value::Null);
+    };
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut plain = String::new();
+    for event in Parser::new_ext(
+        &source,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+    ) {
+        match event {
+            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::Item)
+            | Event::End(TagEnd::TableCell)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule => plain.push(' '),
+            Event::Text(text) | Event::Code(text) => plain.push_str(&text),
+            _ => {}
+        }
+    }
+    let excerpt = plain
+        .split(crate::feed_entries::whitespace)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(280)
+        .collect::<String>();
+    Ok(json!({"entryId":id,"title":title,"excerpt":excerpt,"collectedAt":at}))
+}
+
+fn collection_page(db: &Connection, encoded: Option<&str>, limit: usize) -> Result<Value, String> {
+    let scope = json!(["collections", false]).to_string();
+    let before = encoded
+        .filter(|encoded| !encoded.is_empty())
+        .map(|encoded| decode_cursor(encoded, &scope))
+        .transpose()?
+        .unwrap_or(9_007_199_254_740_991);
+    let mut statement = db.prepare("SELECT rowid,id FROM feed_collections WHERE rowid<? AND json_extract(body,'$.deletedAt') IS NULL ORDER BY rowid DESC LIMIT ?").map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params![before, (limit + 1) as i64], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let next = if rows.len() > limit {
+        Some(cursor(&scope, rows[limit - 1].0))
+    } else {
+        None
+    };
+    let mut items = Vec::new();
+    for (_, id) in rows.into_iter().take(limit) {
+        let detail = detail(db, &id)?;
+        let collection = &detail["collection"];
+        let runs = runs(db, &id)?;
+        let latest = runs.last().map(|run| {
+            let mut summary = json!({});
+            for key in [
+                "id",
+                "status",
+                "trigger",
+                "counts",
+                "outcome",
+                "error",
+                "createdAt",
+                "completedAt",
+            ] {
+                if let Some(value) = run.get(key) {
+                    summary[key] = value.clone();
+                }
+            }
+            summary
+        });
+        let mut summary = json!({"latestResult":latest_result(db, &id)?,"queuedCount":detail["queuedCount"],"requestCount":0,"attentionCount":detail["attention"].as_array().unwrap().len(),
+            "activeRun":if detail["activeRun"].is_null(){Value::Null}else{json!({"id":detail["activeRun"]["id"],"status":detail["activeRun"]["status"]})},"latestRun":latest});
+        for key in [
+            "id",
+            "name",
+            "instruction",
+            "revision",
+            "schedule",
+            "nextDueAt",
+            "queueHeld",
+        ] {
+            if let Some(value) = collection.get(key) {
+                summary[key] = value.clone();
+            }
+        }
+        items.push(summary);
+    }
+    Ok(json!({"items":items,"revision":revision(db)?,"nextCursor":next}))
+}
+
 fn page(
     db: &Connection,
     kind: &str,
@@ -343,6 +546,7 @@ fn page(
         "history"=>format!("SELECT seq,body FROM feed_history WHERE collection_id=? AND seq<? {} ORDER BY seq DESC LIMIT ?",if run.is_some(){"AND json_extract(body,'$.runId')=?"}else{""}),
         "results"=>format!("SELECT d.id,json_object('discoveryId',d.id,'entryId',d.entry_id,'title',json_extract(e.body,'$.title'),'actor',json(d.actor),'answerOrigin',json(json_extract(e.body,'$.answerOrigin')),'collectedAt',d.collected_at)
 FROM feed_discoveries d JOIN feed_entries e ON e.id=d.entry_id WHERE d.collection_id=? AND d.id<? AND json_extract(e.body,'$.deletedAt') IS NULL {} ORDER BY d.id DESC LIMIT ?",if run.is_some(){"AND coalesce(json_extract(d.actor,'$.runId'),json_extract(e.body,'$.answerOrigin.runId'))=?"}else{""}),
+        "failures"=>format!("SELECT f.seq,f.body FROM feed_source_failures f JOIN feed_runs r ON r.id=f.run_id WHERE r.collection_id=? AND f.seq<? {} ORDER BY f.seq DESC LIMIT ?", if run.is_some(){"AND f.run_id=?"}else{""}),
         _=>return Err("读取分页类别无效。".into()),
     };
     let mut statement = db.prepare(&sql).map_err(|e| e.to_string())?;
@@ -369,6 +573,9 @@ FROM feed_discoveries d JOIN feed_entries e ON e.id=d.entry_id WHERE d.collectio
             if kind == "history" {
                 value["seq"] = json!(seq);
             }
+            if kind == "failures" {
+                value["id"] = json!(seq);
+            }
             Ok(value)
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -385,6 +592,25 @@ mod tests {
         path::Path,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn collection_lists_details_and_failures_match_typescript_on_legacy_rows() {
+        let (root, fixture) = crate::feed_entries::tests::oracle("reads");
+        let store = crate::feed_store::FeedStore::open(&root).unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let result = command(store.db(), &case["command"]);
+            if let Some(error) = case.get("error") {
+                assert_eq!(
+                    result.unwrap_err(),
+                    error.as_str().unwrap(),
+                    "{}",
+                    case["command"]
+                );
+            } else {
+                assert_eq!(result.unwrap(), case["reply"], "{}", case["command"]);
+            }
+        }
+    }
 
     #[test]
     fn read_replies_match_the_existing_typescript_workbench_on_its_database() {
