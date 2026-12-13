@@ -11,7 +11,9 @@ use std::{
     time::Duration,
 };
 
-const FRAME_LIMIT: u64 = 4_100_000;
+// The canvas store accepts scenes of up to 64 MiB. Keep the independent
+// command envelope limit and leave room for the surrounding JSON fields.
+const FRAME_LIMIT: u64 = 65 * 1024 * 1024;
 
 fn authorized(provided: &Value, secret: &str) -> bool {
     let Some(token) = provided.as_str() else {

@@ -12,7 +12,7 @@
 
 ## 任务、命令和更新
 
-连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。附件和工作项上下文由后续迁移批次接入。
+连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。节点输入可以携带已导入本项目的附件和 `work_context` 关联。
 
 `connect_account` 和 `login` 作用于整个工作台。取消时将原命令编号作为 `cancel_account_login.requestId`。使用 `configure_template` 或 `template_setup` 准备内置模板。所选技能和已启用的原生插件随节点输入发送，执行来源记录在任务中。信任项目 Hook 前，用户需查看其来源与命令，`trust_hooks` 再用此次提交的键和内容哈希核对当前原生目录。
 
@@ -31,7 +31,7 @@
 
 引擎为有条件边或授权工具的普通节点提供本机 Mixcat MCP 连接。出边名称按原有边编号与目标节点编号生成。写入时核对来源节点、Thread、Turn 和调用编号。消息、接收任务和双方历史在同一项目事务提交，提交成功才返回受理回执。同一发送节点重复使用相同请求编号和内容会得到原回执。接收方可在发送方结束前开始执行。同一节点的来信按顺序进入原会话，需要明确回复时在反向条件边上提供 `reply_to`。
 
-按节点授权提供 `get_project_context`、`get_delivery`、`read_history`、`complete_task`、`update_workflow`、`request_review` 和 `get_review`。成果文件写入 `.mixcat/artifacts/<任务编号>.json`，执行结束以原生轮次的终态为准。可通过 `get_project_context` 的 `include_capabilities` 查询项目能力目录。附件与工作项材料仍需后续接入。
+按节点授权提供 `get_project_context`、`get_delivery`、`read_history`、`complete_task`、`update_workflow`、`request_review` 和 `get_review`。成果文件写入 `.mixcat/artifacts/<任务编号>.json`，执行结束以原生轮次的终态为准。可通过 `get_project_context` 的 `include_capabilities` 查询项目能力目录。发送附件时保留固定副本，提交核对后根据原始文件、已保存副本、工作项和指定评论验证材料。
 
 运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test mcp_workflow`，用真实本机 HTTP 和受控 Codex 验证发送、重放、回复、成果保存、原版读取和引擎重启后的消息记录。
 
@@ -82,3 +82,9 @@ store.commit(candidate)?;
 ```
 
 `tests/project_snapshot.rs` 启动真实引擎进程，并用原 TypeScript `ProjectStore` 和 `WorkflowEngine` 生成期望结果。测试核对完整 AppReply、schema 1–3 的历史转换、不可用项目、历史消息、核对记录、断开重连和拒绝错误 token。fixture 和 Cargo 产物放入项目内的 `.runtime/`。
+
+## 笔记、工作项和文档
+
+`get_notes` 和 `update_note` 以工作台为单位读写笔记。项目的 `search_project_items`、`get_project_item` 和 `update_project_item` 同时供用户和获授权的节点使用。搜索和读取会扫描项目的 `docs` 目录。编辑文档时提交读取到的修订号与内容摘要。文件与项目状态之间的中断根据原有事务记录恢复。
+
+画布和媒体沿用原桌面协议。向已认证的引擎连接发送带 `canvases` 或 `documentMedia` 字段的请求，值分别是 `CanvasCommand` 和 `DocumentMediaCommand`。项目文档的媒体目录由已登记项目编号确定。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content` 检查旧版创建、Rust 写入、重启和原版读回。

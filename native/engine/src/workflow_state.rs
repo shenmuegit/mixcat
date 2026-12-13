@@ -73,6 +73,7 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
     let node_id = task["nodeId"].as_str().ok_or("任务节点编号不正确。")?;
     validate_node(state, node_id)?;
     validate_definition(&task["nodeSnapshot"])?;
+    let mut fixed = &[][..];
     if !task["incomingMessageId"].is_null() {
         let message = list(state, "messages")
             .iter()
@@ -84,28 +85,30 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
             })
             .ok_or("协作任务缺少已受理的消息记录，需要核对。")?;
         if task["input"] != message["request"]["content"]
-            || !message["workContext"].is_null()
-            || !list(message, "attachments").is_empty()
+            || message["workContext"] != task["workContext"]
             || !task["nativeInput"].is_array()
         {
-            return Err("协作任务的输入或未迁移上下文需要核对。".into());
+            return Err("协作任务的输入或工作关联需要核对。".into());
         }
+        fixed = list(message, "attachments");
+    } else if let Some(review_id) = task["input"]["reviewId"].as_str() {
+        if let Some(review) = list(state, "humanReviews")
+            .iter()
+            .find(|r| r["id"] == review_id && r["nodeId"] == task["nodeId"])
+        {
+            fixed = list(review, "attachments");
+        }
+    }
+    if let Some(parts) = task["nativeInput"].as_array() {
+        crate::attachments::validate_inputs(state, parts, fixed)?;
     }
     if task["nodeSnapshot"]["id"] != node_id
         || !matches!(task["mode"].as_str(), Some("codex" | "demo"))
         || task["mode"] != state["project"]["mode"]
-        || !task["workContext"].is_null()
         || !task["terminal"].is_null()
-        || task["nativeInput"].as_array().is_some_and(|items| {
-            items.is_empty()
-                || items.iter().any(|item| {
-                    item["type"] != "text"
-                        || !item["text"].is_string()
-                        || !item["mixcatAttachment"].is_null()
-                })
-        })
+        || !task["nativeInput"].is_null() && !task["nativeInput"].is_array()
     {
-        return Err("此任务的原生能力或协作上下文尚待迁移，请在原工作台继续。".into());
+        return Err("此任务的执行模式或节点状态与当前项目不符。".into());
     }
     Ok(())
 }
@@ -195,15 +198,7 @@ pub(crate) fn review_ready(state: &Value, dependencies: &[Value]) -> bool {
         {
             return false;
         }
-        // These dependencies need file/material validation before native dispatch.
-        if ["attachments", "sourceFiles", "itemMaterials"]
-            .iter()
-            .any(|field| {
-                review
-                    .get(*field)
-                    .is_some_and(|value| !value.as_array().is_some_and(Vec::is_empty))
-            })
-        {
+        if crate::attachments::validate_review(state, review, "核对事项").is_err() {
             return false;
         }
         let mut next_path = path.clone();
@@ -261,9 +256,10 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
     if !matches!(command["mode"].as_str(), Some("codex" | "demo")) {
         return Err("执行模式不正确。".into());
     }
-    if !command["work_context"].is_null() {
-        return Err("项目工作项引用尚待迁移，请先使用原工作台。".into());
-    }
+    let context = command
+        .get("work_context")
+        .map(|value| crate::items::capture_context(state, value, false))
+        .transpose()?;
     let node_id = command["nodeId"].as_str().ok_or("请选择已有的会话节点。")?;
     validate_node(state, node_id)?;
     if state["project"]["mode"] != command["mode"]
@@ -290,26 +286,12 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
                 .as_array()
                 .filter(|items| !items.is_empty())
                 .ok_or("消息不能为空。")?;
-            if items.iter().any(|item| {
-                item["type"] != "text"
-                    || !item["text"].is_string()
-                    || !item["mixcatAttachment"].is_null()
-            }) {
-                return Err(
-                    "此批迁移仅接入普通文本消息，请先使用原工作台发送附件或能力引用。".into(),
-                );
-            }
+            crate::attachments::validate_inputs(state, items, &[])?;
             command["input"].clone()
         }
         _ => return Err("任务命令不正确。".into()),
     };
-    let instruction = input
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|item| item["text"].as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let instruction = content_text(&input);
     if instruction.trim().is_empty() || instruction.contains('\0') {
         return Err("消息不能为空。".into());
     }
@@ -340,6 +322,9 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
     }
     state["stopRequested"] = json!(false);
     let mut task = task;
+    if let Some(context) = context {
+        task["workContext"] = context;
+    }
     if command["type"] == "send_message" {
         task["nativeInput"] = input;
     }
@@ -353,6 +338,54 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
         .push(conversation);
     update_status(state);
     Ok(id)
+}
+
+fn material_error(state: &Value, task: &Value) -> Option<String> {
+    let id = task["id"].as_str()?;
+    if let Err(error) = validate_task(state, id) {
+        return Some(error);
+    }
+    for dependency in task_dependencies(state, task) {
+        if let Some(review) = list(state, "humanReviews")
+            .iter()
+            .find(|r| r["id"] == dependency["reviewId"] && r["version"] == dependency["version"])
+        {
+            if let Err(reason) = crate::attachments::validate_review(state, review, "核对事项")
+            {
+                return Some(reason);
+            }
+        }
+    }
+    None
+}
+
+// A missing file is a visible, recoverable wait, not an empty scheduling pass.
+pub fn unavailable_materials(state: &Value, admitted: &HashSet<String>) -> Vec<(usize, String)> {
+    list(state, "tasks")
+        .iter()
+        .enumerate()
+        .filter_map(|(index, task)| {
+            if task["status"] != "queued"
+                || !admitted.contains(task["id"].as_str()?)
+                || list(state, "tasks")
+                    .iter()
+                    .any(|other| other["nodeId"] == task["nodeId"] && other["status"] == "running")
+            {
+                return None;
+            }
+            material_error(state, task).map(|reason| (index, reason))
+        })
+        .collect()
+}
+
+pub fn hold_for_materials(state: &mut Value, failures: Vec<(usize, String)>) {
+    for (index, reason) in failures {
+        let task = &mut state["tasks"][index];
+        task["status"] = json!("waiting_review");
+        task["error"] = json!(format!("等待人工核对材料：{reason}"));
+        sync_input(state, index);
+    }
+    update_status(state);
 }
 
 pub fn next_task(state: &Value, admitted: &HashSet<String>) -> Option<String> {
@@ -864,6 +897,13 @@ pub fn control(state: &mut Value, command: &Value) -> Result<(), String> {
 }
 
 fn content_text(value: &Value) -> String {
+    if matches!(value["type"].as_str(), Some("image" | "localImage")) {
+        return value["path"]
+            .as_str()
+            .or_else(|| value["url"].as_str())
+            .unwrap_or("图片")
+            .to_owned();
+    }
     if let Some(text) = value.as_str() {
         return text.into();
     }
@@ -1459,7 +1499,8 @@ pub fn halt_before_turn(state: &mut Value, task_id: &str) -> bool {
             ["pausing", "paused"].contains(&node["status"].as_str().unwrap_or(""))
         });
     let dependencies = task_dependencies(state, task);
-    let waiting = !review_ready(state, &dependencies);
+    let problem = material_error(state, task);
+    let waiting = problem.is_some() || !review_ready(state, &dependencies);
     if !stopped && !paused && !waiting {
         return false;
     }
@@ -1475,6 +1516,8 @@ pub fn halt_before_turn(state: &mut Value, task_id: &str) -> bool {
     if stopped {
         task["finishedAt"] = json!(crate::workflow::now());
         task["error"] = json!("用户在原生轮次启动前停止本轮。");
+    } else if let Some(reason) = problem {
+        task["error"] = json!(format!("等待人工核对材料：{reason}"));
     }
     let node_status = if stopped {
         "idle"

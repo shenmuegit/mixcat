@@ -1,18 +1,24 @@
+mod attachments;
+mod canvases;
 mod capabilities;
 mod commands;
 mod connection;
 mod deletion;
 mod delivery;
 mod demo;
+mod document_media;
+mod documents;
 mod feed;
 mod files;
 mod graph;
 mod history;
+mod items;
 mod mcp;
 mod mcp_reads;
 mod mcp_transport;
 mod native_responses;
 mod native_session;
+mod notes;
 mod paths;
 mod project;
 mod registration;
@@ -21,6 +27,8 @@ mod session_queries;
 mod state;
 mod storage;
 mod templates;
+#[cfg(test)]
+mod test_oracle;
 mod workflow;
 mod workflow_state;
 

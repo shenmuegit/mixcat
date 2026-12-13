@@ -96,6 +96,32 @@ impl Engine {
             .dispatcher
             .lock()
             .map_err(|_| "Engine state unavailable")?;
+        if let Some(command) = request.get("canvases") {
+            return crate::canvases::command(&state.root, command);
+        }
+        if let Some(command) = request.get("documentMedia") {
+            let project = if command["source"]["kind"] == "project" {
+                let id = command["source"]["projectId"]
+                    .as_str()
+                    .ok_or("项目编号格式不正确。")?;
+                let project = state
+                    .projects
+                    .iter()
+                    .find(|p| p.id() == id)
+                    .ok_or("找不到项目。")?;
+                if matches!(project,Project::Owned(owner) if owner.resetting()) {
+                    return Err("项目正在删除或重置，请稍后操作。".into());
+                }
+                Some(Path::new(
+                    project.state()["project"]["root"]
+                        .as_str()
+                        .ok_or("项目目录缺失。")?,
+                ))
+            } else {
+                None
+            };
+            return crate::document_media::command(&state.root, project, command);
+        }
         if let Some(envelope) = request.get("envelope") {
             let (id, command) = Dispatcher::validate(envelope)?;
             state.prune();
@@ -471,6 +497,14 @@ impl Dispatcher {
         };
         self.selected = Some(id);
         self.revision += 1;
+        if !created {
+            let project = self
+                .projects
+                .iter_mut()
+                .find(|p| Some(p.id()) == self.selected.as_deref())
+                .unwrap();
+            Workflow::settle_documents(engine, &self.root, project)?;
+        }
         let mut result = json!({"snapshot":self.snapshot(None)});
         if command["type"] != "create_demo" {
             result["projectCreated"] = json!(created);
@@ -503,6 +537,11 @@ impl Dispatcher {
             let feed = engine.feed.command(command)?;
             return Ok(json!({"snapshot":self.snapshot(None),"feed":feed}));
         }
+        if matches!(command["type"].as_str(), Some("get_notes" | "update_note")) {
+            let mut reply = crate::notes::command(&self.root, command)?;
+            reply["snapshot"] = self.snapshot(None);
+            return Ok(reply);
+        }
         let requested = command
             .get("projectId")
             .map(|value| value.as_str().ok_or("项目编号格式不正确。"))
@@ -514,6 +553,20 @@ impl Dispatcher {
                 .iter_mut()
                 .find(|p| p.id() == id)
                 .ok_or("找不到项目。")?;
+            if matches!(
+                command["type"].as_str(),
+                Some("search_project_items" | "get_project_item" | "update_project_item")
+            ) {
+                let owner = Workflow::own(engine, &self.root, project)?;
+                let version = owner.version;
+                let result = owner.project_items(command);
+                if owner.version != version {
+                    self.revision += 1;
+                }
+                let mut reply = result?;
+                reply["snapshot"] = self.snapshot(requested);
+                return Ok(reply);
+            }
             Workflow::apply(engine, &self.root, project, command, action_id)?;
             self.revision += 1;
         } else if let Some(id) = requested {
@@ -521,6 +574,8 @@ impl Dispatcher {
                 return Err("找不到项目。".into());
             }
             if command["background"] != true {
+                let project = self.projects.iter_mut().find(|p| p.id() == id).unwrap();
+                Workflow::settle_documents(engine, &self.root, project)?;
                 self.selected = Some(id.into());
                 self.revision += 1;
             }

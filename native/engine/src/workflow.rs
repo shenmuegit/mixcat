@@ -1,3 +1,5 @@
+#[path = "content.rs"]
+mod content;
 use crate::{
     commands::Engine,
     mcp::Gateway,
@@ -289,6 +291,9 @@ impl Workflow {
                 .ok_or("项目目录缺失。")?,
         );
         let mut recovered = store.candidate();
+        if crate::documents::has_pending(&root)? {
+            crate::documents::recover(&root, &recovered)?;
+        }
         if state::recover(&mut recovered) {
             store.commit(recovered).map_err(|e| e.to_string())?;
         }
@@ -887,7 +892,19 @@ impl Worker {
                         }
                         let mut next = workflow.store.candidate();
                         if state::notification(&mut next, &method, &params) {
+                            if method == "turn/completed" {
+                                let failures =
+                                    state::unavailable_materials(&next, &workflow.admitted);
+                                if !failures.is_empty() {
+                                    state::hold_for_materials(&mut next, failures);
+                                }
+                            }
                             workflow.commit(next)?;
+                            if method == "turn/completed" {
+                                if let Err(error) = workflow.observe_documents() {
+                                    eprintln!("更新文档索引失败，{error}");
+                                }
+                            }
                         }
                         Ok(())
                     })?;
@@ -938,6 +955,12 @@ impl Worker {
                         .is_none_or(|engine| engine.login_pending()))
             {
                 return Ok(None);
+            }
+            let failures = state::unavailable_materials(workflow.state(), &workflow.admitted);
+            if !failures.is_empty() {
+                let mut next = workflow.store.candidate();
+                state::hold_for_materials(&mut next, failures);
+                workflow.commit(next)?;
             }
             let Some(id) = state::next_task(workflow.state(), &workflow.admitted) else {
                 return Ok(None);

@@ -103,7 +103,7 @@ fn project_context(
         view["attachments"] = incoming
             .and_then(|message| defined(&message["attachments"]))
             .cloned()
-            .unwrap_or(json!([]));
+            .unwrap_or_else(|| json!(crate::attachments::task_files(state, task)));
         view
     });
     let work_context = task.and_then(|task| defined(&task["workContext"]));
