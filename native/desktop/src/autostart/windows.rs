@@ -36,12 +36,21 @@ impl<R: RunValue> WindowsRegistration<R> {
 }
 impl<R: RunValue> Registration for WindowsRegistration<R> {
     fn entry(&self, login: &Login) -> Result<Entry, String> {
-        let expected = login.windows_command()?;
-        Ok(match self.store.read()? {
-            None => Entry::Absent,
-            Some(command) if command == expected => Entry::Enabled,
-            Some(_) => Entry::Different,
-        })
+        let Some(command) = self.store.read()? else {
+            return Ok(Entry::Absent);
+        };
+        let base = login.windows_base()?;
+        let cli = command
+            .strip_prefix(&base)
+            .and_then(|tail| tail.strip_prefix(" --codex \""))
+            .and_then(|path| path.strip_suffix('"'));
+        Ok(
+            if command == base || cli.is_some_and(Login::valid_windows_cli) {
+                Entry::Enabled
+            } else {
+                Entry::Different
+            },
+        )
     }
     fn install(&self, login: &Login) -> Result<(), String> {
         self.store.write(&login.windows_command()?)

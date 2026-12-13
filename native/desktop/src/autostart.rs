@@ -19,6 +19,7 @@ pub fn system() -> Result<macos::LaunchAgent, String> {
 pub struct Login {
     pub engine: PathBuf,
     pub workspace: PathBuf,
+    pub codex: Option<PathBuf>,
 }
 #[derive(PartialEq, Eq)]
 pub enum Entry {
@@ -50,6 +51,8 @@ impl Login {
         }
         let directory = current_exe.parent().ok_or("无法确定引擎安装目录。")?;
         Ok(Self {
+            codex: mixcat_connection::codex_executable()
+                .map(|path| dunce::simplified(&path).to_owned()),
             engine: directory.join(if cfg!(windows) {
                 "mixcat-engine.exe"
             } else {
@@ -58,13 +61,28 @@ impl Login {
             workspace,
         })
     }
-    pub fn arguments(&self) -> Vec<&str> {
-        vec![
+    fn base_arguments(&self) -> [&str; 4] {
+        [
             self.engine.to_str().unwrap_or_default(),
             "--workbench",
             self.workspace.to_str().unwrap_or_default(),
             "--background",
         ]
+    }
+    #[cfg(any(target_os = "macos", test))]
+    pub fn arguments(&self) -> Vec<&str> {
+        let mut args = self.base_arguments().to_vec();
+        if let Some(cli) = &self.codex {
+            args.extend(["--codex", cli.to_str().unwrap_or_default()]);
+        }
+        args
+    }
+    // A new login can lack the desktop's original PATH. Match the installed
+    // engine and workspace independently of the currently discoverable CLI.
+    fn valid_cli(value: &str) -> bool {
+        Path::new(value).is_absolute()
+            && !value.contains(['\r', '\n', '\0'])
+            && Path::new(value).file_name().is_some()
     }
     pub fn enabled(&self, system: &impl Registration) -> Result<bool, String> {
         match system.entry(self)? {
@@ -90,8 +108,8 @@ impl Login {
         }
         Ok(current)
     }
-    pub fn windows_command(&self) -> Result<String, String> {
-        let [exe, flag, workbench, background]: [&str; 4] = self.arguments().try_into().unwrap();
+    fn windows_base(&self) -> Result<String, String> {
+        let [exe, flag, workbench, background] = self.base_arguments();
         if [exe, workbench]
             .iter()
             .any(|p| p.is_empty() || p.contains(['"', '\r', '\n', '\0']))
@@ -99,9 +117,24 @@ impl Login {
             return Err("登录启动路径无效。".into());
         }
         let suffix = "\\".repeat(workbench.len() - workbench.trim_end_matches('\\').len());
-        let command = format!(r#""{exe}" {flag} "{workbench}{suffix}" {background}"#);
+        Ok(format!(
+            r#""{exe}" {flag} "{workbench}{suffix}" {background}"#
+        ))
+    }
+    fn valid_windows_cli(path: &str) -> bool {
+        Self::valid_cli(path) && !path.contains('"') && !path.ends_with('\\')
+    }
+    pub fn windows_command(&self) -> Result<String, String> {
+        let mut command = self.windows_base()?;
+        if let Some(path) = &self.codex {
+            let cli = path.to_str().ok_or("登录启动路径无效。")?;
+            if !Self::valid_windows_cli(cli) {
+                return Err("登录启动路径无效。".into());
+            }
+            command.push_str(&format!(r#" --codex "{cli}""#));
+        }
         if command.encode_utf16().count() > 260 {
-            return Err("登录启动命令过长，请缩短安装或工作区路径。".into());
+            return Err("登录启动命令过长，请缩短安装、工作区或 Codex 路径。".into());
         }
         Ok(command)
     }

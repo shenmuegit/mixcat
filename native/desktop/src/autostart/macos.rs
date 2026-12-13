@@ -50,14 +50,28 @@ impl LaunchAgent {
 
 impl Registration for LaunchAgent {
     fn entry(&self, login: &Login) -> Result<Entry, String> {
-        let expected = Self::document(login)?;
+        let mut owner = login.clone();
+        owner.codex = None;
+        let expected = Self::document(&owner)?;
         let file = match File::open(self.directory.join(FILE_NAME)) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Entry::Absent),
             Err(error) => return Err(format!("无法读取引擎登录启动项：{error}")),
         };
-        let actual =
+        let mut actual =
             Value::from_reader(file).map_err(|error| format!("无法读取引擎登录启动项：{error}"))?;
+        if let Some(args) = actual
+            .as_dictionary_mut()
+            .and_then(|dict| dict.get_mut("ProgramArguments"))
+            .and_then(Value::as_array_mut)
+        {
+            if args.len() == 6
+                && args[4].as_string() == Some("--codex")
+                && args[5].as_string().is_some_and(Login::valid_cli)
+            {
+                args.truncate(4);
+            }
+        }
         Ok(if actual == expected {
             Entry::Enabled
         } else {

@@ -45,6 +45,7 @@ fn installed() -> Login {
             "mixcat-engine"
         }),
         workspace: directory.join("已有工作区"),
+        codex: None,
     }
 }
 #[test]
@@ -104,6 +105,7 @@ fn windows_arguments_keep_executable_and_workspace_paths_separate() {
     let mut item = Login {
         engine: PathBuf::from(r"G:\应用 目录\mixcat-engine.exe"),
         workspace: PathBuf::from(r"G:\会话 空间"),
+        codex: None,
     };
     assert_eq!(
         item.windows_command().unwrap(),
@@ -130,6 +132,36 @@ fn canonical_workspace_is_registered_in_the_format_the_engine_accepts() {
     assert_eq!(
         login.engine,
         PathBuf::from(r"G:\安装目录\mixcat-engine.exe")
+    );
+}
+
+#[test]
+fn desktop_resolves_the_explicit_codex_path_when_recording_login() {
+    let exe = std::env::current_exe().unwrap();
+    if std::env::var_os("MIXCAT_AUTOSTART_TEST_CHILD").is_none() {
+        // Keep other tests' environment intact.
+        let result = std::process::Command::new(&exe)
+            .args([
+                "--exact",
+                "desktop_resolves_the_explicit_codex_path_when_recording_login",
+            ])
+            .env("MIXCAT_AUTOSTART_TEST_CHILD", "1")
+            .env("MIXCAT_CODEX", &exe)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        return;
+    }
+    let login = Login::for_desktop(installed().workspace, &exe).unwrap();
+    let args = login.arguments();
+    assert_eq!(args[4], "--codex");
+    assert_eq!(
+        std::fs::canonicalize(args[5]).unwrap(),
+        exe.canonicalize().unwrap()
     );
 }
 
@@ -182,10 +214,38 @@ mod windows_registration {
             Ok(())
         }
     }
+    #[test]
+    fn login_command_records_the_cli_and_accepts_existing_registrations() {
+        let store = FakeRun::default();
+        let system = WindowsRegistration::new(&store);
+        let mut command = login();
+        command.codex = Some(PathBuf::from(r"G:\工具 目录\codex.exe"));
+        assert!(command.set(&system, true).unwrap());
+        assert_eq!(
+            store.value.borrow().as_deref(),
+            Some(
+                r#""G:\应用 目录\mixcat-engine.exe" --workbench "G:\会话 空间" --background --codex "G:\工具 目录\codex.exe""#
+            )
+        );
+        // A later launch may use a different environment.
+        assert!(login().enabled(&system).unwrap());
+        assert!(!login().set(&system, false).unwrap());
+        assert!(login().set(&system, true).unwrap());
+        assert!(command.enabled(&system).unwrap());
+        assert!(!command.set(&system, false).unwrap());
+        let bad = format!(
+            "{} --codex \"relative.exe\"",
+            login().windows_command().unwrap()
+        );
+        store.value.replace(Some(bad.clone()));
+        assert!(command.set(&system, false).is_err());
+        assert_eq!(store.value.borrow().as_ref(), Some(&bad));
+    }
     fn login() -> Login {
         Login {
             engine: PathBuf::from(r"G:\应用 目录\mixcat-engine.exe"),
             workspace: PathBuf::from(r"G:\会话 空间"),
+            codex: None,
         }
     }
     #[test]
@@ -288,6 +348,28 @@ mod macos_registration {
         assert!(!login.set(&system, false).unwrap());
         assert!(!directory.join("app.mixcat.engine.plist").exists());
         assert_eq!(fs::read(&other).unwrap(), b"another application");
+    }
+
+    #[test]
+    fn launch_agent_records_the_cli_and_can_be_removed_without_it_in_path() {
+        let directory = fixture("cli");
+        let system = LaunchAgent::new(directory.clone()).unwrap();
+        let mut login = installed();
+        let cli = directory.join("工具 目录").join("codex");
+        login.codex = Some(cli.clone());
+        assert!(login.set(&system, true).unwrap());
+        let entry = Value::from_file(directory.join("app.mixcat.engine.plist")).unwrap();
+        let args = entry.as_dictionary().unwrap()["ProgramArguments"]
+            .as_array()
+            .unwrap();
+        assert_eq!(args.len(), 6);
+        assert_eq!(args[4].as_string(), Some("--codex"));
+        assert_eq!(args[5].as_string(), cli.to_str());
+        assert!(installed().enabled(&system).unwrap());
+        assert!(!installed().set(&system, false).unwrap());
+        assert!(installed().set(&system, true).unwrap());
+        assert!(login.enabled(&system).unwrap());
+        assert!(!login.set(&system, false).unwrap());
     }
 
     #[test]

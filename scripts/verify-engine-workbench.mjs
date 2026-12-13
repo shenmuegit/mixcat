@@ -73,7 +73,17 @@ function run(command, args, env, label, timeout = 90_000) {
 
 function startEngine(workbench, env = environment) {
   const errors = openSync(join(session, 'engine.stderr.log'), 'w');
-  const child = spawn(engineBinary, ['--workbench', workbench, ...(background ? ['--background'] : [])], {
+  const args = ['--workbench', workbench];
+  if (background) {
+    // Model a fresh login that cannot inherit the desktop's CLI environment.
+    args.push('--background', '--codex', process.execPath);
+    env = { ...env };
+    for (const key of Object.keys(env)) {
+      if (/^(path|mixcat_codex)$/i.test(key)) delete env[key];
+    }
+    env.PATH = temporary;
+  }
+  const child = spawn(engineBinary, args, {
     cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', errors],
   });
   closeSync(errors);

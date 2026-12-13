@@ -127,8 +127,7 @@ impl AccountController {
     pub fn new(workbench: &Path) -> Self {
         let owner = (|| {
             crate::paths::check_root(workbench)?;
-            let selected = env::var_os("MIXCAT_CODEX").unwrap_or_else(|| "codex".into());
-            let executable = executable_on_path(&selected)
+            let executable = mixcat_connection::codex_executable()
                 .ok_or("无法找到 Codex，请配置 MIXCAT_CODEX 或系统 PATH。")?;
             AccountOwner::shared(workbench, &executable)
         })();
