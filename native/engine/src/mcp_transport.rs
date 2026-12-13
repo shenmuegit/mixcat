@@ -486,7 +486,7 @@ fn dispatch(handler: &impl McpHandler, tools: &[Value], message: Value) -> Value
 mod tests {
     use super::*;
     use std::{
-        io::{Read, Write},
+        io::{BufRead, BufReader, Read, Write},
         net::TcpStream,
         sync::{Arc, Mutex},
         time::Duration,
@@ -545,20 +545,53 @@ mod tests {
         if let Some((before, after)) = replacement {
             headers = headers.replace(before, after);
         }
-        write!(socket, "{headers}\r\n{body}").unwrap();
-        let mut reply = String::new();
-        socket.read_to_string(&mut reply).unwrap();
-        parse_response(&reply)
+        socket
+            .write_all(format!("{headers}\r\n{body}").as_bytes())
+            .unwrap();
+        read_response(socket).unwrap()
     }
 
-    fn parse_response(reply: &str) -> Response {
-        let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
+    // A rejected upload can leave unread request bytes and cause a TCP reset
+    // after the response. Read the entire declared body without waiting for EOF.
+    fn read_response(stream: impl Read) -> std::io::Result<Response> {
+        let mut stream = BufReader::new(stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            if stream.read_line(&mut headers)? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+        }
+        let length = headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .expect("HTTP test responses must declare their length")
+            .1
+            .trim()
+            .parse::<usize>()
+            .unwrap();
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body)?;
         let status = headers.split_whitespace().nth(1).unwrap().parse().unwrap();
-        Response {
+        Ok(Response {
             status,
             headers: headers.to_ascii_lowercase(),
-            body: body.into(),
+            body: String::from_utf8(body).unwrap(),
+        })
+    }
+
+    #[test]
+    fn response_reader_stops_at_content_length_and_rejects_truncation() {
+        let response = b"HTTP/1.1 413 Payload Too Large\r\nContent-Length: 2\r\n\r\n{}";
+        struct Reset;
+        impl Read for Reset {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::ConnectionReset.into())
+            }
         }
+        let stream = (&response[..]).chain(Reset);
+        assert_eq!(read_response(stream).unwrap().body, "{}");
+        assert!(read_response(&response[..response.len() - 1]).is_err());
     }
 
     #[test]
@@ -745,10 +778,10 @@ mod tests {
             .unwrap();
         write!(socket,"POST /mcp HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer valid-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
         boundary.push(' ');
-        write!(socket, "{:x}\r\n{boundary}\r\n0\r\n\r\n", boundary.len()).unwrap();
-        let mut reply = String::new();
-        socket.read_to_string(&mut reply).unwrap();
-        assert_eq!(parse_response(&reply).status, 413);
+        socket
+            .write_all(format!("{:x}\r\n{boundary}\r\n0\r\n\r\n", boundary.len()).as_bytes())
+            .unwrap();
+        assert_eq!(read_response(socket).unwrap().status, 413);
         assert!(calls.lock().unwrap().is_empty());
     }
 
