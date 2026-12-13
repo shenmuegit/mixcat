@@ -94,6 +94,15 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn latest_review<'a>(state: &'a Value, checkpoint: &Value) -> Option<&'a Value> {
+    // The TypeScript reducer keeps the first review on a version tie.
+    list(state, "humanReviews")
+        .iter()
+        .rev()
+        .filter(|review| review["checkpointId"] == *checkpoint)
+        .max_by_key(|review| review["version"].as_u64().unwrap_or(0))
+}
+
 pub(crate) fn dependencies(state: &Value, node_id: &str) -> Vec<Value> {
     let points = list(&state["reviewPolicy"], "checkpoints");
     let mut required: HashSet<String> = points
@@ -123,11 +132,7 @@ pub(crate) fn dependencies(state: &Value, node_id: &str) -> Vec<Value> {
     }
     let mut result: Vec<Value> = points.iter().filter(|point| required.contains(point["id"].as_str().unwrap_or("")))
         .map(|point| {
-            let latest = list(state, "humanReviews").iter()
-                .filter(|review| review["checkpointId"] == point["id"])
-                // Match the TypeScript reducer, which keeps the first review on a version tie.
-                .rev()
-                .max_by_key(|review| review["version"].as_u64().unwrap_or(0))
+            let latest = latest_review(state,&point["id"])
                 .filter(|review| review["checkpointRevision"] == point["revision"]);
             json!({"checkpointId":point["id"],"checkpointRevision":point["revision"],
                 "reviewId":latest.map(|review| &review["id"]),"version":latest.map(|review| &review["version"])})
@@ -160,10 +165,7 @@ pub(crate) fn review_ready(state: &Value, dependencies: &[Value]) -> bool {
         {
             return false;
         }
-        let latest = list(state, "humanReviews")
-            .iter()
-            .filter(|review| review["checkpointId"] == checkpoint)
-            .max_by_key(|review| review["version"].as_u64().unwrap_or(0));
+        let latest = latest_review(state, &dependency["checkpointId"]);
         if review["checkpointId"] != checkpoint
             || review["checkpointRevision"] != dependency["checkpointRevision"]
             || review["version"] != dependency["version"]
@@ -1786,6 +1788,17 @@ mod tests {
         recover(&mut state);
         assert_eq!(state["tasks"], snapshot);
         assert_eq!(next_task(&state, &HashSet::from([first, second])), None);
+    }
+
+    #[test]
+    fn review_gate_uses_the_same_approved_record_when_versions_tie() {
+        let state = json!({"reviewPolicy":{"checkpoints":[{"id":"point","revision":2,"requiredForNodeIds":["n"]}]},
+            "humanReviews":[{"id":"first","checkpointId":"point","checkpointRevision":2,"version":1,"status":"approved","bundleHash":"h",
+             "decision":{"decision":"approved","reviewId":"first","version":1,"bundleHash":"h"}},
+             {"id":"later","checkpointId":"point","checkpointRevision":2,"version":1,"status":"pending"}]});
+        let required = dependencies(&state, "n");
+        assert_eq!(required[0]["reviewId"], "first");
+        assert!(review_ready(&state, &required));
     }
 
     #[test]

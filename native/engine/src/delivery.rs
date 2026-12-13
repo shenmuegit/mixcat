@@ -188,6 +188,14 @@ impl<'a> NativeCall<'a> {
     }
 }
 
+fn terminal_owns(terminal: &Value, call: NativeCall) -> bool {
+    terminal["turnId"] == call.turn_id
+        && (terminal["callId"] == call.call_id
+            || list(terminal, "replayCallIds")
+                .iter()
+                .any(|id| id == call.call_id))
+}
+
 /// Record a final result without finishing the native Turn before its acknowledgement.
 pub fn complete(
     state: &mut Value,
@@ -245,6 +253,16 @@ pub fn complete(
                 "本次执行已提交其他终结动作，不能重复提交不同成果。",
             ));
         }
+        if !terminal_owns(&task["terminal"], call) {
+            let replay = &mut state["tasks"][index]["terminal"]["replayCallIds"];
+            if replay.is_null() {
+                *replay = json!([]);
+            }
+            replay
+                .as_array_mut()
+                .ok_or_else(|| error("STORAGE_UNAVAILABLE", "成果调用记录格式无效。"))?
+                .push(json!(call_id));
+        }
         return Ok(receipt);
     }
     require_active(state, index, source_node, turn_id)?;
@@ -273,6 +291,12 @@ pub fn deliver(
     } = call;
     let mut input = parse(edge, source_node, args)?;
     let source_index = source_index(state, source_node, thread_id, turn_id)?;
+    if terminal_owns(&state["tasks"][source_index]["terminal"], call) {
+        return Err(error(
+            "REQUEST_CONFLICT",
+            "同一次原生调用已经用于提交成果。",
+        ));
+    }
     let messages = list(state, "messages");
     if messages.iter().any(|message| {
         message["fromNodeId"] == source_node
@@ -433,6 +457,29 @@ mod tests {
             args,
             NativeCall::new("source-thread", "source-turn", call).unwrap(),
         )
+    }
+
+    #[test]
+    fn result_call_ids_cannot_be_reused_for_a_prior_message() {
+        let mut project = state();
+        let request = args("first", json!("original"));
+        let sent = send(&mut project, &request, "send").unwrap();
+        let result = json!({"result":"done"});
+        for id in ["finish", "retry-finish"] {
+            let call = NativeCall::new("source-thread", "source-turn", id).unwrap();
+            let receipt = complete(&mut project, "source", &result, call).unwrap();
+            let before = project.clone();
+            assert_eq!(
+                send(&mut project, &request, id).unwrap_err()["code"],
+                "REQUEST_CONFLICT"
+            );
+            assert_eq!(project, before);
+            assert_eq!(
+                complete(&mut project, "source", &result, call).unwrap(),
+                receipt
+            );
+        }
+        assert_eq!(send(&mut project, &request, "send").unwrap(), sent);
     }
 
     #[test]
