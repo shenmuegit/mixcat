@@ -1,0 +1,30 @@
+{
+  "identifier": "workbench",
+  "description": "Bundled Mixcat workbench",
+  "webviews": [
+    "main"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-verification-enabled",
+    "allow-verification-engine-phase",
+    "allow-verification-panel",
+    "allow-complete-verification",
+    "allow-engine-connected",
+    "allow-engine-command",
+    "allow-engine-inspect",
+    "allow-engine-subscribe",
+    "allow-engine-subscribe-feed",
+    "allow-engine-channel",
+    "allow-panel-command",
+    "allow-choose-panel-file",
+    "allow-choose-attachments",
+    "allow-preview-attachment",
+    "allow-desktop-external",
+    "allow-choose-directory",
+    "allow-desktop-theme",
+    "allow-desktop-unsaved",
+    "allow-desktop-feed-unsaved"
+  ]
+}

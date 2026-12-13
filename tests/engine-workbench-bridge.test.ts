@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createEngineWorkbenchApi } from '../native/desktop/frontend/engine-workbench.js';
+import { createDesktopApi } from '../src/renderer/desktop-api.js';
+import type { FeedSnapshot } from '../src/shared/feed.js';
 import type { AppReply, AppUpdate, CommandEnvelope } from '../src/shared/types.js';
 
 const pendingPoll = () => new Promise<AppUpdate | null>(() => {});
@@ -29,7 +30,7 @@ const reply: AppReply = {
 
 test('connected workbench takes project snapshots and receipts from its engine transport', async () => {
   const calls: CommandEnvelope[] = [];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     async command(envelope) { calls.push(envelope); return structuredClone(reply); },
     async inspect(id) { return { id, status: 'succeeded', result: structuredClone(reply) }; },
     poll: pendingPoll,
@@ -41,26 +42,83 @@ test('connected workbench takes project snapshots and receipts from its engine t
   assert.deepEqual(await api.inspect('snapshot-1'), { id: 'snapshot-1', status: 'succeeded', result: reply });
 });
 
-test('connected workbench supplies only an empty feed shell alongside a real project snapshot', async () => {
+test('the real feed, account and project commands use the same request IDs as the workbench', async () => {
   const calls: CommandEnvelope[] = [];
-  const api = createEngineWorkbenchApi({
-    async command(envelope) { calls.push(envelope); return structuredClone(reply); },
+  const feed = { generation: 23, revision: 107, unreadCount: 5, collections: [{ id: 'c', name: '原有采集' }], runsNeedingAttention: [], storageError: null };
+  const api = createDesktopApi({
+    async command(envelope) {
+      calls.push(envelope);
+      return envelope.command.type === 'feed_snapshot' ? { ...reply, feed: { snapshot: feed } } : reply;
+    },
     async inspect(id) { return { id, status: 'unknown' }; },
     poll: pendingPoll,
   });
-  const result = await api.command({ id: 'feed-1', command: { type: 'feed_snapshot' } });
-  assert.deepEqual(calls, [{ id: 'feed-1', command: { type: 'snapshot', background: true } }]);
-  assert.equal(result.snapshot.projects[0].id, 'existing');
-  assert.deepEqual(result.feed?.snapshot, {
-    generation: 7, revision: 11, unreadCount: 0, collections: [], runsNeedingAttention: [], storageError: null,
+  const requests: CommandEnvelope[] = [
+    { id: 'feed-1', command: { type: 'feed_snapshot' } },
+    { id: 'login-1', command: { type: 'login' } },
+    { id: 'notes', command: { type: 'get_notes' } },
+  ];
+  const result = await api.command(requests[0]);
+  assert.deepEqual(result.feed?.snapshot, feed);
+  for (const request of requests.slice(1)) await api.command(request);
+  assert.deepEqual(calls, requests);
+});
+
+test('feed subscriptions resume at the latest real cursor and drop late replies after disposal', async () => {
+  const value: FeedSnapshot = { generation: 19, revision: 17, unreadCount: 4, collections: [], runsNeedingAttention: [], storageError: null };
+  const polls: unknown[] = [], seen: FeedSnapshot[] = [];
+  const held = deferred<FeedSnapshot | null>();
+  const api = createDesktopApi({
+    async command() { return reply; },
+    async inspect(id) { return { id, status: 'unknown' }; },
+    poll: pendingPoll,
+    async pollFeed(cursor) { polls.push(cursor); return polls.length === 1 ? value : held.promise; },
   });
-  await assert.rejects(api.command({ id: 'login-1', command: { type: 'login' } }), /尚未接入该操作/);
-  assert.equal(calls.length, 1);
+  const remove = api.subscribeFeed(next => seen.push(next));
+  try {
+    await until(() => polls.length === 2);
+    assert.deepEqual(polls, [{}, { generation: 19, revision: 17 }]);
+    assert.deepEqual(seen, [value]);
+  } finally { remove(); }
+  held.resolve({ ...value, revision: 18 });
+  await new Promise(done => setTimeout(done, 10));
+  assert.deepEqual(seen, [value]);
+});
+
+test('after a broken connection the subscription is live before resync and retains a newer update', async () => {
+  const resync = deferred<AppReply>(), live = deferred<AppUpdate | null>();
+  const events: string[] = [], seen: AppUpdate[] = [];
+  let attempts = 0;
+  const api = createDesktopApi({
+    async command(envelope) {
+      assert.deepEqual(envelope.command, { type:'snapshot', background:true });
+      events.push('snapshot');
+      return resync.promise;
+    },
+    async inspect(id) { return { id, status: 'unknown' }; },
+    async poll() {
+      events.push('subscribe');
+      if (++attempts === 1) throw Error('closed');
+      return attempts === 2 ? live.promise : pendingPoll();
+    },
+  });
+  const remove = api.subscribe(next => seen.push(next));
+  try {
+    await until(() => attempts >= 2);
+    live.resolve({ kind: 'full', snapshot: { ...reply.snapshot, revision: 14 } });
+    await new Promise(done => setTimeout(done, 30));
+    assert.deepEqual(events.slice(0,3), ['subscribe','subscribe','snapshot']);
+    assert.equal(seen.length, 0);
+    resync.resolve(reply);
+    await until(() => seen.some(u => u.kind === 'full' && u.snapshot.revision === 14));
+    const latest = seen.at(-1);
+    assert.equal(latest?.kind === 'full' && latest.snapshot.revision, 14);
+  } finally { remove(); }
 });
 
 test('the connected workbench forwards task execution and existing controls unchanged', async () => {
   const calls: CommandEnvelope[] = [];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     async command(envelope) { calls.push(envelope); return structuredClone(reply); },
     async inspect(id) { return { id, status: 'unknown' }; },
     poll: pendingPoll,
@@ -81,7 +139,7 @@ test('the connected workbench forwards task execution and existing controls unch
 test('one engine subscription serves all workbench listeners and advances its cursor', async () => {
   const first = deferred<AppUpdate | null>(), second = deferred<AppUpdate | null>();
   const polls: unknown[] = [], delivered: AppUpdate[][] = [[], []];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     async command() { return structuredClone(reply); },
     async inspect(id) { return { id, status: 'unknown' }; },
     poll(cursor) { polls.push(cursor); return polls.length === 1 ? first.promise : second.promise; },
@@ -105,7 +163,7 @@ test('an in-flight update for a previous project cannot replace a newly selected
   const first = deferred<AppUpdate | null>(), second = deferred<AppUpdate | null>();
   const polls: unknown[] = [], delivered: AppUpdate[] = [];
   const selected = { ...reply.snapshot, revision: 12, selected: { project: { id: 'other' } } } as AppReply['snapshot'];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     async command() { return { snapshot: selected }; },
     async inspect(id) { return { id, status: 'unknown' }; },
     poll(cursor) { polls.push(cursor); return polls.length === 1 ? first.promise : second.promise; },
@@ -123,7 +181,7 @@ test('an in-flight update for a previous project cannot replace a newly selected
 test('a late selection reply cannot move the engine subscription back to an older project', async () => {
   const first = deferred<AppReply>(), heldPoll = deferred<AppUpdate | null>();
   const polls: unknown[] = [];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     command(envelope) {
       if (envelope.id === 'select-first') return first.promise;
       return Promise.resolve({ snapshot: { ...reply.snapshot, revision: 13, selected: { project: { id: 'second' } } } as AppReply['snapshot'] });
@@ -144,7 +202,7 @@ test('a late selection reply cannot move the engine subscription back to an olde
 test('a command for another project preserves the workbench subscription selection', async () => {
   const heldPoll = deferred<AppUpdate | null>();
   const polls: unknown[] = [];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     async command(envelope) {
       const projectId = 'projectId' in envelope.command ? envelope.command.projectId : 'selected';
       return { snapshot: { ...reply.snapshot, selected: { project: { id: projectId } } } as AppReply['snapshot'] };
@@ -166,7 +224,7 @@ test('an old project cannot advance the cursor while opening another project', a
     ...reply.snapshot, revision, selected: { project: { id } },
   } as AppReply['snapshot']);
   const polls: { projectId?: string; revision?: number }[] = [];
-  const api = createEngineWorkbenchApi({
+  const api = createDesktopApi({
     async command(envelope) { return envelope.id === 'open-b' ? opening.promise : { snapshot: selection('A', 10) }; },
     async inspect(id) { return { id, status: 'unknown' }; },
     poll(cursor) {
@@ -186,4 +244,71 @@ test('an old project cannot advance the cursor while opening another project', a
     await change;
     await until(() => polls.some(cursor => cursor.projectId === 'B' && cursor.revision === 11));
   } finally { unsubscribe(); }
+});
+
+test('a missing delta baseline is read for that project before merging its later update', async () => {
+  const project = reply.snapshot.projects[0];
+  const selected = { project, nodes: [], tasks: [], handoffs: [], activities: [] };
+  const seen: AppUpdate[] = [];
+  const reads: CommandEnvelope[] = [];
+  let count = 0;
+  const api = createDesktopApi({
+    async command(envelope) {
+      reads.push(envelope);
+      return { snapshot: { ...reply.snapshot, selected, revision: 14 } };
+    },
+    async inspect(id) { return { id, status: 'unknown' }; },
+    async poll() {
+      if (++count > 1) return pendingPoll();
+      return { kind: 'delta', projectId: project.id, generation: 7, baseRevision: 14, revision: 15, projects: [project], selected, entries: [], runtime: null };
+    },
+  });
+  const unsubscribe = api.subscribe(value => seen.push(value));
+  try {
+    await until(() => seen.length === 1);
+    assert.deepEqual(reads.map(r=>r.command), [{type:'snapshot', projectId:'existing', background:true}]);
+    const value = seen[0];
+    assert.equal(value.kind === 'full' && value.snapshot.revision, 15);
+  } finally { unsubscribe(); }
+});
+
+test('desktop storage calls stay separate from command receipts and the feed poll', async () => {
+  const calls: unknown[] = [];
+  const api = createDesktopApi(undefined, async <T>(cmd:string, args?:unknown) => {
+    calls.push([cmd,args]); return null as T;
+  });
+  await api.comfyProviders!({projectId:'p',op:'list'});
+  await api.comfyWorkspace!({projectId:'p',type:'versions'});
+  await api.choosePanelFile('p','n',2);
+  await api.setFeedUnsaved(true);
+  await api.setUnsaved!('p',false);
+  assert.deepEqual(calls, [
+    ['engine_channel',{channel:'comfyProviders',input:{projectId:'p',op:'list'}}],
+    ['engine_channel',{channel:'comfyWorkspace',input:{projectId:'p',type:'versions'}}],
+    ['choose_panel_file',{projectId:'p',nodeId:'n',generation:2}],
+    ['desktop_feed_unsaved',{dirty:true}],
+    ['desktop_unsaved',{projectId:'p',dirty:false}],
+  ]);
+});
+
+test('a command reply cannot consume a live revision before other subscribers see it', async () => {
+  const value = (revision: number): AppReply => ({
+    snapshot: { ...reply.snapshot, revision, selected: { project: reply.snapshot.projects[0], nodes: [], tasks: [], handoffs: [], activities: [] } },
+  });
+  const update = deferred<AppUpdate | null>();
+  const delivered: AppUpdate[] = [];
+  let polls = 0;
+  const api = createDesktopApi({
+    async command(envelope) { return value(envelope.id === 'select' ? 10 : 13); },
+    async inspect(id) { return {id,status:'unknown'}; },
+    poll() { return ++polls === 1 ? update.promise : pendingPoll(); },
+  });
+  await api.command({id:'select', command:{type:'snapshot',projectId:'existing'}});
+  const stop = api.subscribe(item => delivered.push(item));
+  try {
+    await api.command({id:'load',command:{type:'get_notes'}});
+    update.resolve({kind:'full', snapshot:value(13).snapshot});
+    await until(() => polls === 2);
+    assert.deepEqual(delivered, [{kind:'full',snapshot:value(13).snapshot}]);
+  } finally { stop(); }
 });

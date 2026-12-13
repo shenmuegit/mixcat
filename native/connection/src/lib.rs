@@ -114,5 +114,21 @@ impl Endpoint {
     }
 }
 
+/// Keys accepted by both sides of the ComfyUI storage preflight.
+pub fn is_workflow_key(key: &str) -> bool {
+    key.starts_with("Comfy.Workflow.")
+        || [
+            "Comfy.OpenWorkflowsPaths",
+            "Comfy.ActiveWorkflowIndex",
+            "Comfy.PreviousWorkflow",
+            "workflow",
+        ]
+        .iter()
+        .any(|prefix| {
+            key.strip_prefix(prefix)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with(':'))
+        })
+}
+
 #[cfg(test)]
 mod tests;

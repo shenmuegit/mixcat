@@ -19,6 +19,19 @@ tauri-build = "=3.0.0-alpha.4"
 
 [dependencies]
 mixcat-connection = { path = "../connection" }
-serde_json = "1"
-tauri = { version = "=3.0.0-alpha.6", default-features = false, features = ["custom-protocol"] }
-tauri-runtime-cef = "=3.0.0-alpha.7"
+serde_json = { version = "1", features = ["preserve_order"] }
+tauri = { version = "=3.0.0-alpha.6", default-features = false, features = ["custom-protocol", "tray-icon", "unstable", "dynamic-acl"] }
+tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["unstable"] }
+rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
+base64 = "0.22"
+getrandom = "0.3"
+sha2 = "0.10"
+url = "2"
+percent-encoding = "2"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt", "net", "fs", "io-util", "sync"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }

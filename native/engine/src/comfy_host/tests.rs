@@ -112,8 +112,53 @@ fn desktop_callback_can_admit_a_native_submission_and_reopen_its_verified_output
     assert!(!open.to_string().contains("token"));
     let instance = &open["instanceId"];
     let origin = open["request"]["origin"].as_str().unwrap();
-    answer(&open, json!({"ready":true,"instanceId":instance}));
+    let generation = &open["request"]["generationId"];
+    let key = format!("legacy-workflow-backup:{}", generation.as_str().unwrap());
+    let backup = || {
+        slot.current()
+            .unwrap()
+            .service
+            .store
+            .lock()
+            .unwrap()
+            .runtime_record(&key)
+            .unwrap()
+    };
+    let legacy =
+        json!({"local":{"Comfy.OpenWorkflowsPaths:one":"old"},"session":{"workflow":"original"}});
+    let storage = json!({"type":"storage","generation":epoch,"projectId":"project",
+        "instanceId":instance,"generationId":generation,"acquired":legacy});
+    for (field, value) in [
+        ("generation", json!("expired")),
+        ("instanceId", json!("replaced")),
+        ("generationId", json!("other")),
+        ("acquired", json!({"local":{"unrelated":"x"},"session":{}})),
+        ("acquired", json!({"local":{},"session":{"workflow":42}})),
+        ("acquired", json!({"local":{},"session":{},"extra":{}})),
+    ] {
+        let mut invalid = storage.clone();
+        invalid[field] = value;
+        assert!(slot.guest(&invalid).is_err());
+    }
+    let mut empty = storage.clone();
+    empty["acquired"] = json!({"local":{},"session":{}});
+    assert_eq!(slot.guest(&empty).unwrap(), json!({"ok":true}));
+    assert_eq!(backup(), None);
+    assert_eq!(slot.guest(&storage).unwrap(), json!({"ok":true}));
+    answer(&open, json!({"ready":false}));
+    assert!(pending.join().unwrap().is_err());
+    assert_eq!(backup(), Some(legacy.clone()));
+    let pending = read(slot.clone());
+    let retry = next();
+    assert_eq!(retry["request"]["type"], "open_project");
+    assert_eq!(retry["instanceId"], *instance);
+    let mut changed = storage.clone();
+    changed["acquired"]["session"]["workflow"] = json!("new");
+    assert_eq!(slot.guest(&changed).unwrap(), json!({"ok":true}));
+    assert_eq!(backup(), Some(legacy));
+    answer(&retry, json!({"ready":true,"instanceId":instance}));
     let graph = next();
+    assert!(slot.guest(&storage).is_err());
     assert_eq!(graph["request"]["type"], "read_graph");
     let observation = json!({"projectId":"project","instanceId":instance,"workflowId":"graph","tabId":"tab","revision":"r1"});
     let view = json!({"workflow":{"nodes":[]},"observation":observation,"subgraphPath":[],"selectedNodeIds":[]});
@@ -144,6 +189,15 @@ fn desktop_callback_can_admit_a_native_submission_and_reopen_its_verified_output
     assert!(slot.guest(&admit).is_err());
     let replay = slot.request(&request, &json!({"kind":"user"})).unwrap();
     assert_eq!(replay["id"], run["id"]);
+    let checkpoint = json!({"projectId":"project","instanceId":instance,"savedTabs":{"paths":[],"activePath":null},
+        "snapshot":{"tabs":[],"active":null,"local":{"theme":"dark"},"session":{}}});
+    assert!(slot.detach("expired", &checkpoint).is_err());
+    let mut unsaved = checkpoint.clone();
+    unsaved["snapshot"]["tabs"] = json!([{"path":"changed","temporary":false,"modified":true}]);
+    assert!(slot.detach(epoch.as_str().unwrap(), &unsaved).is_err());
+    slot.detach(epoch.as_str().unwrap(), &checkpoint).unwrap();
+    post(json!({"comfyDisconnect":epoch}));
+    assert!(slot.guest(&admit).is_err());
     let directory = root.join(".mixcat/comfy/data/output");
     fs::create_dir_all(&directory).unwrap();
     fs::write(directory.join("fixture.png"), b"first").unwrap();
@@ -157,6 +211,46 @@ fn desktop_callback_can_admit_a_native_submission_and_reopen_its_verified_output
         .build()
         .new_agent();
     agent.get(&url).call().unwrap();
+    // The engine must retain the output even if the editor has no subscriber.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let saved = slot
+            .current()
+            .unwrap()
+            .service
+            .store
+            .lock()
+            .unwrap()
+            .get_run(run["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        if saved["status"] == "succeeded" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{saved}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let epoch = post(json!({"comfyConnect":true}))["generation"].clone();
+    let next = || post(json!({"subscribeComfy":epoch}));
+    let answer = |msg: &Value, result: Value| {
+        assert_eq!(
+            post(
+                json!({"comfyReply":{"type":"comfy_reply","generation":epoch,"projectId":"project","id":msg["id"],"result":result}})
+            ),
+            true
+        )
+    };
+    let pending = read(slot.clone());
+    let reopen = next();
+    assert_eq!(reopen["request"]["type"], "open_project");
+    assert_eq!(reopen["request"]["workspace"], checkpoint["snapshot"]);
+    assert_eq!(&reopen["instanceId"], instance);
+    answer(&reopen, json!({"ready":true,"instanceId":instance}));
+    answer(
+        &next(),
+        json!({"workflow":{"nodes":[]},"observation":observation,"subgraphPath":[],"selectedNodeIds":[]}),
+    );
+    pending.join().unwrap().unwrap();
     let read_run = json!({"type":"read_run","runId":run["id"]});
     let completed = slot.request(&read_run, &json!({"kind":"user"})).unwrap();
     assert_eq!(completed["status"], "succeeded");

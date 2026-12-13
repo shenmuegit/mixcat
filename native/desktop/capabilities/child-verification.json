@@ -1,0 +1,15 @@
+{
+  "identifier": "child-verification",
+  "description": "Local test binary for the bundled child webviews",
+  "webviews": [
+    "probe-left",
+    "probe-main",
+    "probe-right"
+  ],
+  "permissions": [
+    "allow-verification-enabled",
+    "allow-engine-connected",
+    "allow-probe-hello",
+    "allow-probe-echo"
+  ]
+}

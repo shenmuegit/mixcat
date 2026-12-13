@@ -43,7 +43,11 @@ pub(super) fn idle(store: &ComfyStore) -> Result<(), String> {
 impl Workspace {
     fn capture(&self) -> Result<Value, String> {
         let snapshot = self.host.rpc(&json!({"type":"snapshot_workspace"}))?;
-        bounded(&snapshot)?;
+        Self::validate_snapshot(&snapshot)?;
+        Ok(snapshot)
+    }
+    pub(super) fn validate_snapshot(snapshot: &Value) -> Result<(), String> {
+        bounded(snapshot)?;
         for key in ["local", "session"] {
             if !snapshot[key]
                 .as_object()
@@ -71,7 +75,7 @@ impl Workspace {
         if !active.is_null() && !tabs.iter().any(|tab| tab["path"] == active["path"]) {
             return Err("Comfy 活动标签页失效。".into());
         }
-        Ok(snapshot)
+        Ok(())
     }
     fn maintain(self: &Arc<Self>, input: &Value) -> Result<Value, String> {
         let assets = native::assets()?;
@@ -252,7 +256,17 @@ impl Slot {
             true,
         )?);
         *current = Some(workspace.clone());
+        // Opening the candidate waits for the desktop to archive workflow storage.
+        // The maintenance workspace rejects other operations while this call is in flight.
+        drop(current);
         let result = workspace.maintain(input);
+        let mut current = self.workspace.lock().map_err(|_| CLOSED)?;
+        if !current
+            .as_ref()
+            .is_some_and(|value| Arc::ptr_eq(&workspace, value))
+        {
+            return Err(CLOSED.into());
+        }
         workspace.host.close_native(false)?;
         workspace.service.close()?;
         *current = None;

@@ -9,7 +9,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{State, Webview};
+use tauri::{AppHandle, Manager, State, Webview};
 
 const REQUEST_FRAME_LIMIT: u64 = 4_100_000;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
@@ -34,13 +34,7 @@ impl Drop for UpdatePoll {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
+use crate::workbench_protocol::{application, valid_id};
 
 impl EngineConnection {
     /// Rust-only transport for native channels; never registered as a web command.
@@ -48,10 +42,9 @@ impl EngineConnection {
         mixcat_connection::exchange(&self.endpoint()?, request, timeout)
     }
     pub fn from_workspace(workbench: &Path) -> Result<Self, String> {
-        let mut connection = Self::from_environment()?;
-        if connection.endpoint.is_some() {
-            return Ok(connection);
-        }
+        // An inherited test handoff must not select a different workspace.
+        env::remove_var("MIXCAT_ENGINE_READY");
+        let connection = Self::from_environment()?;
         let desktop = env::current_exe().map_err(|_| "Could not locate the bundled engine")?;
         let executable = desktop
             .parent()
@@ -61,14 +54,20 @@ impl EngineConnection {
             } else {
                 "mixcat-engine"
             });
+        connection.discover(workbench, executable)
+    }
+    pub fn discover(mut self, workbench: &Path, executable: PathBuf) -> Result<Self, String> {
         let endpoint =
             mixcat_connection::connect_or_start(workbench, &executable, Duration::from_secs(120))?;
-        connection.endpoint = Some(endpoint);
-        connection.discovery = Some(Arc::new(Discovery {
+        self.endpoint = Some(endpoint);
+        self.discovery = Some(Arc::new(Discovery {
             workbench: workbench.into(),
             executable,
         }));
-        Ok(connection)
+        Ok(self)
+    }
+    pub fn engine_pid(&self) -> Option<u32> {
+        self.endpoint.as_ref().map(|endpoint| endpoint.pid)
     }
     pub fn from_environment() -> Result<Self, String> {
         let value = env::var_os("MIXCAT_ENGINE_READY");
@@ -113,7 +112,7 @@ impl EngineConnection {
     }
 }
 
-fn allow_workbench(webview: &Webview) -> Result<(), String> {
+pub(crate) fn allow_workbench(webview: &Webview) -> Result<(), String> {
     let url = webview
         .url()
         .map_err(|_| "Could not verify the workbench origin")?;
@@ -145,57 +144,16 @@ fn exchange(endpoint: &Endpoint, request: Value, timeout: Duration) -> Result<Va
     mixcat_connection::exchange(endpoint, request, timeout)
 }
 fn project_command(endpoint: &Endpoint, envelope: Value) -> Result<Value, String> {
-    let id = envelope["id"]
-        .as_str()
-        .filter(|id| valid_id(id))
-        .ok_or("Invalid command ID")?;
-    let command = envelope
-        .get("command")
-        .and_then(Value::as_object)
-        .ok_or("Invalid engine command")?;
-    let fields: &[&str] = match command.get("type").and_then(Value::as_str) {
-        Some("snapshot") => &["type", "projectId", "background"],
-        Some("start") => &[
-            "type",
-            "projectId",
-            "nodeId",
-            "mode",
-            "instruction",
-            "work_context",
-        ],
-        Some("send_message") => &[
-            "type",
-            "projectId",
-            "nodeId",
-            "mode",
-            "input",
-            "work_context",
-        ],
-        Some("pause" | "resume" | "stop") => &["type", "projectId"],
-        Some("pause_node" | "resume_node") => &["type", "projectId", "nodeId"],
-        _ => return Err("The connected workbench does not support this operation yet".into()),
+    let id = application(&envelope)?;
+    let deadline = match envelope["command"]["type"].as_str() {
+        Some("template_setup" | "configure_template") => Duration::from_secs(900),
+        Some("snapshot") => IO_TIMEOUT,
+        _ => Duration::from_secs(90),
     };
-    if command.keys().any(|key| !fields.contains(&key.as_str()))
-        || command
-            .get("projectId")
-            .is_some_and(|value| !value.is_string())
-        || ["nodeId", "mode", "instruction"]
-            .iter()
-            .any(|key| command.get(*key).is_some_and(|value| !value.is_string()))
-        || command.get("input").is_some_and(|value| !value.is_array())
-        || command
-            .get("work_context")
-            .is_some_and(|value| !value.is_object())
-        || command
-            .get("background")
-            .is_some_and(|value| !value.is_boolean())
-    {
-        return Err("Invalid workbench command fields".into());
-    }
     let result = exchange(
         endpoint,
         json!({ "id": id, "envelope": envelope }),
-        IO_TIMEOUT,
+        deadline,
     )?;
     if !result["snapshot"]["projects"].is_array() || result["snapshot"].get("selected").is_none() {
         return Err("The engine returned an invalid project snapshot".into());
@@ -275,14 +233,48 @@ pub async fn engine_connected(
 #[tauri::command]
 pub async fn engine_command(
     webview: Webview,
+    app: AppHandle,
     state: State<'_, EngineConnection>,
     envelope: Value,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
     let connection = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || project_command(&connection.endpoint()?, envelope))
-        .await
-        .map_err(|_| "Engine command worker did not finish".to_string())?
+    let background =
+        envelope["command"]["type"] == "snapshot" && envelope["command"]["background"] == true;
+    let navigating = matches!(
+        envelope["command"]["type"].as_str(),
+        Some("create_demo" | "create_project")
+    ) || (envelope["command"]["type"] == "snapshot"
+        && envelope["command"]["projectId"].is_string());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut reply = project_command(&connection.endpoint()?, envelope)?;
+        crate::shell::login(&mut reply, &connection)?;
+        Ok::<_, String>(reply)
+    })
+    .await
+    .map_err(|_| "Engine command worker did not finish".to_string())??;
+    if !background {
+        observe(&app, &result["snapshot"], navigating)?;
+    }
+    Ok(result)
+}
+
+fn observe(app: &AppHandle, snapshot: &Value, navigating: bool) -> Result<(), String> {
+    let workbench = app.state::<std::sync::Mutex<crate::workbench::Workbench>>();
+    let scope = {
+        let mut state = workbench.lock().map_err(|_| "工作台已关闭。")?;
+        if !state.accept_update(snapshot, navigating) {
+            return Ok(());
+        }
+        state.scope.clone()
+    };
+    app.state::<crate::panels::PanelHost>()
+        .observe(app, scope.clone())?;
+    if !app.state::<crate::verification::Verification>().enabled() {
+        app.state::<Arc<crate::comfy::ComfyDesktop>>()
+            .observe(&scope)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -293,26 +285,37 @@ pub async fn engine_inspect(
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
     let connection = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || inspect(&connection.endpoint()?, id))
-        .await
-        .map_err(|_| "Engine receipt worker did not finish".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut receipt = inspect(&connection.endpoint()?, id)?;
+        if let Some(result) = receipt["result"].as_object_mut() {
+            result.shift_remove("authUrl");
+        }
+        Ok::<_, String>(receipt)
+    })
+    .await
+    .map_err(|_| "Engine receipt worker did not finish".to_string())?
 }
 
 #[tauri::command]
 pub async fn engine_subscribe(
     webview: Webview,
+    app: AppHandle,
     state: State<'_, EngineConnection>,
     cursor: Value,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
     let connection = state.inner().clone();
     let poll = state.begin_poll()?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let _poll = poll;
         subscribe(&connection.endpoint()?, cursor)
     })
     .await
-    .map_err(|_| "Engine update worker did not finish".to_string())?
+    .map_err(|_| "Engine update worker did not finish".to_string())??;
+    if result["kind"] == "full" {
+        observe(&app, &result["snapshot"], false)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

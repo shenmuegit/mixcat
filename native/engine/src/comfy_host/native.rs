@@ -11,6 +11,7 @@ pub(super) struct Native {
     alive: Arc<AtomicBool>,
     broker: Arc<Mutex<Option<ComfyBroker>>>,
     editor: Mutex<Option<String>>,
+    monitoring: AtomicBool,
 }
 impl Native {
     pub(super) fn id(&self) -> &str {
@@ -23,6 +24,47 @@ impl Native {
     }
     pub(super) fn runtime(&self) -> &comfy_runtime::ComfyRuntime {
         &self.session.runtime
+    }
+    fn keep_tracking(self: &Arc<Self>, runs: &Arc<ComfyRuns>) -> Result<(), String> {
+        if self.monitoring.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let native = Arc::downgrade(self);
+        let jobs = Arc::downgrade(runs);
+        let worker = std::thread::Builder::new()
+            .name("mixcat-comfy-outputs".into())
+            .spawn(move || loop {
+                {
+                    let (Some(native), Some(runs)) = (native.upgrade(), jobs.upgrade()) else {
+                        return;
+                    };
+                    if !native.alive.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if let Ok(active) = runs.active_operations(Some(native.id())) {
+                        let waiting: Vec<_> = active["runs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter(|run| run["promptId"].is_string())
+                            .filter_map(|run| run["id"].as_str())
+                            .collect();
+                        if waiting.is_empty() {
+                            native.monitoring.store(false, Ordering::Release);
+                            return;
+                        }
+                        for id in waiting {
+                            let _ = runs.reconcile(id);
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            });
+        if let Err(error) = worker {
+            self.monitoring.store(false, Ordering::Release);
+            return Err(error.to_string());
+        }
+        Ok(())
     }
     fn ready(&self, epoch: &str) -> bool {
         self.alive.load(Ordering::Acquire)
@@ -101,6 +143,7 @@ impl Host {
             alive,
             broker,
             editor: Mutex::new(None),
+            monitoring: AtomicBool::new(false),
         });
         *self.native.lock().map_err(|_| CLOSED)? = Some(native);
         Ok(())
@@ -133,11 +176,15 @@ impl Host {
         if !native.ready(&epoch) {
             let selection = native.selected();
             let key = format!("saved-workflow-tabs:{}", text(&selection["generationId"])?);
-            let (tabs, restoring) = {
+            let snapshot_key = format!("detached-workspace:{}", text(&selection["generationId"])?);
+            let (tabs, detached, restoring) = {
                 let service = self.service()?;
                 let store = service.store.lock().map_err(|_| CLOSED)?;
                 (
                     store.runtime_record(&key)?,
+                    store
+                        .runtime_record(&snapshot_key)?
+                        .filter(|v| v.is_object()),
                     store
                         .runtime_record("intent")?
                         .is_some_and(|v| !v.is_null()),
@@ -151,6 +198,8 @@ impl Host {
                 "root":self.root,"generationId":selection["generationId"],"savedTabs":tabs});
             if restoring || self.maintenance && selection["workspace"].is_object() {
                 request["workspace"] = selection["workspace"].clone();
+            } else if let Some(snapshot) = &detached {
+                request["workspace"] = snapshot.clone();
             }
             let result = self.bridge.call_for(
                 &epoch,
@@ -170,6 +219,9 @@ impl Host {
             let store = service.store.lock().map_err(|_| CLOSED)?;
             store.mark_graph_initialized()?;
             let mut records = json!({});
+            if detached.is_some() {
+                records[snapshot_key] = Value::Null;
+            }
             if let Some(mut current) = store.runtime_record("selection")? {
                 if current["generationId"] == selection["generationId"] {
                     current["graphInitialized"] = json!(true);
@@ -178,15 +230,6 @@ impl Host {
             }
             if restoring && !self.maintenance {
                 records["intent"] = Value::Null;
-            }
-            if let Some(legacy) = result.get("legacyBackup").filter(|v| v.is_object()) {
-                let key = format!(
-                    "legacy-workflow-backup:{}",
-                    text(&selection["generationId"])?
-                );
-                if store.runtime_record(&key)?.is_none() {
-                    records[key] = legacy.clone();
-                }
             }
             store.save_runtime_records(&records)?;
             *native.editor.lock().map_err(|_| CLOSED)? = Some(epoch);
@@ -260,7 +303,80 @@ impl Host {
     }
 }
 
+impl Workspace {
+    fn backup_before_load(&self, native: &Native, cmd: &Value) -> Result<Value, String> {
+        let generation = text(&native.selected()["generationId"])?;
+        if cmd["generationId"] != generation {
+            return Err(CLOSED.into());
+        }
+        let acquired = &cmd["acquired"];
+        let invalid = "Comfy 工作流缓存格式不正确。";
+        if !acquired.as_object().is_some_and(|map| map.len() == 2) {
+            return Err(invalid.into());
+        }
+        let mut empty = true;
+        for key in ["local", "session"] {
+            let entries = acquired[key].as_object().ok_or(invalid)?;
+            if !entries
+                .iter()
+                .all(|(k, v)| mixcat_connection::is_workflow_key(k) && v.is_string())
+            {
+                return Err(invalid.into());
+            }
+            empty &= entries.is_empty();
+        }
+        if !empty {
+            let key = format!("legacy-workflow-backup:{generation}");
+            let store = self.service.store.lock().map_err(|_| CLOSED)?;
+            if store.runtime_record(&key)?.is_none() {
+                store.save_runtime_records(&json!({(key):acquired}))?;
+            }
+        }
+        Ok(json!({"ok":true}))
+    }
+}
+
 impl Slot {
+    pub fn detach(&self, epoch: &str, input: &Value) -> Result<(), String> {
+        if self.bridge.generation()? != epoch || input["projectId"] != self.project_id {
+            return Err(CLOSED.into());
+        }
+        let workspace = self
+            .workspace
+            .try_lock()
+            .map_err(|_| BUSY)?
+            .clone()
+            .ok_or(CLOSED)?;
+        let native = workspace.host.running().ok_or(CLOSED)?;
+        if workspace.host.maintenance || workspace.service.pending_mutations() > 0 {
+            return Err(BUSY.into());
+        }
+        if !native.ready(epoch) || input["instanceId"] != native.id() {
+            return Err(CLOSED.into());
+        }
+        let snapshot = &input["snapshot"];
+        Workspace::validate_snapshot(snapshot)?;
+        let paths = snapshot["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tab| &tab["path"])
+            .collect::<Vec<_>>();
+        let saved = json!({"paths":paths,"activePath":snapshot["active"]["path"]});
+        if input["savedTabs"] != saved {
+            return Err("Comfy 工作流标签与快照不一致。".into());
+        }
+        let generation = text(&native.selected()["generationId"])?;
+        let records = json!({(format!("saved-workflow-tabs:{generation}")):saved,(format!("detached-workspace:{generation}")):snapshot});
+        {
+            let store = workspace.service.store.lock().map_err(|_| CLOSED)?;
+            if !store.recoverable_edits()?.is_empty() {
+                return Err(BUSY.into());
+            }
+            store.save_runtime_records(&records)?;
+        }
+        native.keep_tracking(&workspace.runs)
+    }
     pub fn guest(&self, cmd: &Value) -> Result<Value, String> {
         bounded(cmd)?;
         let epoch = self.bridge.generation()?;
@@ -273,12 +389,18 @@ impl Slot {
             .map_err(|_| BUSY)?
             .clone()
             .ok_or(CLOSED)?;
+        let native = workspace.host.running().ok_or(CLOSED)?;
+        if cmd["instanceId"] != native.id() {
+            return Err(CLOSED.into());
+        }
+        if !native.ready(&epoch) {
+            if cmd["type"] == "storage" {
+                return workspace.backup_before_load(&native, cmd);
+            }
+            return Err(CLOSED.into());
+        }
         if workspace.host.maintenance {
             return Err(BUSY.into());
-        }
-        let native = workspace.host.running().ok_or(CLOSED)?;
-        if !native.ready(&epoch) || cmd["instanceId"] != native.id() {
-            return Err(CLOSED.into());
         }
         match cmd["type"].as_str() {
             Some("admit") if cmd["source"]["instanceId"] == native.id() => {

@@ -113,6 +113,26 @@ impl Engine {
         if let Some(command) = request.get("canvases") {
             return crate::canvases::command(&state.root, command);
         }
+        if let Some(input) = request.get("comfyDetach") {
+            let epoch = crate::comfy_store::validation::text(&input["generation"])?;
+            if self.bridge.generation()? != epoch {
+                return Err("Comfy 工作台连接已失效。".into());
+            }
+            let projects = input["projects"]
+                .as_array()
+                .ok_or("Comfy 工作区快照格式不正确。")?;
+            let mut selected = Vec::new();
+            for project in projects {
+                let id = crate::comfy_store::validation::text(&project["projectId"])?;
+                let slot = state.comfy.get(id).cloned().ok_or("Comfy 工作区已失效。")?;
+                selected.push((slot, project));
+            }
+            drop(state);
+            for (slot, project) in selected {
+                slot.detach(epoch, project)?;
+            }
+            return Ok(Value::Null);
+        }
         if let Some(input) = request.get("comfyMaintenance") {
             crate::comfy_store::validation::bounded(input)?;
             let id = crate::comfy_store::validation::text(&input["projectId"])?;
