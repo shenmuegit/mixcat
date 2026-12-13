@@ -29,6 +29,7 @@ fn main() {
         "preview_attachment",
         "desktop_external",
         "choose_directory",
+        "engine_autostart",
         "desktop_theme",
         "desktop_unsaved",
         "desktop_feed_unsaved",

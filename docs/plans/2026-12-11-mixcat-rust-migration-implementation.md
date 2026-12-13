@@ -111,9 +111,9 @@
 
 ## 7　接入当前用户的登录自启动
 
-- [ ] 在 `native/desktop/tests/autostart.rs` 建立启用、停用、登记失败三个用例。在现有设置页 `src/renderer/App.tsx` 增加引擎登录自启动开关。在 `src/shared/types.ts` 的 `DesktopApi` 中约定读取和设置接口 `getEngineAutostart(): Promise<boolean>`、`setEngineAutostart(enabled: boolean): Promise<boolean>`，返回系统实际生效的值。
-- [ ] 在 `native/desktop/src/autostart.rs` 为两个平台接通当前用户的登录启动设置。注册目标是已安装的引擎。登录入口与桌面启动入口使用同一工作区位置，使引擎从系统登录环境启动时能找到已有配置、项目和计划。设置失败时展示真实结果，重新打开设置能读回系统状态。
-- [ ] 运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-desktop --test autostart`，核对系统登记的可执行路径、关闭后的注销结果和设置页回读。提交开关及平台适配。真实系统登录由任务 8 使用已安装的版本验收。
+- [x] 在 `native/desktop/tests/autostart.rs` 建立启用、停用、登记失败三个用例。在现有设置页 `src/renderer/App.tsx` 增加引擎登录自启动开关。在 `src/shared/types.ts` 的 `DesktopApi` 中约定读取和设置接口 `getEngineAutostart(): Promise<boolean>`、`setEngineAutostart(enabled: boolean): Promise<boolean>`，返回系统实际生效的值。
+- [x] 在 `native/desktop/src/autostart.rs` 为两个平台接通当前用户的登录启动设置。注册目标是已安装的引擎。登录入口与桌面启动入口使用同一工作区位置，使引擎从系统登录环境启动时能找到已有配置、项目和计划。设置失败时展示真实结果，重新打开设置能读回系统状态。
+- [x] 运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-desktop --test autostart`，核对系统登记的可执行路径、关闭后的注销结果和设置页回读。提交开关及平台适配。真实系统登录由任务 8 使用已安装的版本验收。
 
 ## 8　同包交付，切换正式入口
 

@@ -23,6 +23,7 @@
     "allow-preview-attachment",
     "allow-desktop-external",
     "allow-choose-directory",
+    "allow-engine-autostart",
     "allow-desktop-theme",
     "allow-desktop-unsaved",
     "allow-desktop-feed-unsaved"

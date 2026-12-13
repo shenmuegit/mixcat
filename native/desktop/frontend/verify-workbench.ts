@@ -18,6 +18,42 @@ async function waitFor<T>(read: () => T | null | false, description: string): Pr
   throw Error(`工作台验证超时：${description}`);
 }
 
+// Runs only against the controlled workbench fixture. Never change the user's
+// login configuration when verifying an installed application.
+export async function verifyStartupSettings() {
+  const open = async (title: string) => {
+    const item = await waitFor(() => [...document.querySelectorAll<HTMLButtonElement>('.settings-navigation button')]
+      .find(button => button.textContent === title) ?? null, title);
+    item.click();
+    await waitFor(() => item.getAttribute('aria-current') === 'page', title + '分区');
+  };
+  const setting = await waitFor(() => document.querySelector<HTMLButtonElement>('button[aria-label="设置"]'), '设置');
+  setting.click();
+  const check = (enabled: boolean) => waitFor(() => {
+    const control = document.querySelector<HTMLInputElement>('.engine-autostart-control input[role="switch"]');
+    return control && !control.disabled && control.checked === enabled && control.offsetWidth > 0 ? control : null;
+  }, enabled ? '读取启动登记' : '读取关闭状态');
+  await open('启动');
+  (await check(false)).click();
+  await check(true);
+  await open('外观');
+  await open('启动');
+  (await check(true)).click();
+  await check(false);
+  const api = window.mixcat;
+  const save = api.setEngineAutostart;
+  try {
+    api.setEngineAutostart = async () => { throw Error('验证写入失败'); };
+    (await check(false)).click();
+    await waitFor(() => document.querySelector('#startup-heading')?.parentElement?.querySelector('[role="alert"]')
+      ?.textContent?.includes('验证写入失败') ?? false, '显示系统写入错误');
+    await check(false);
+  } finally {
+    api.setEngineAutostart = save;
+  }
+  return { enabled: true, reopened: true, disabled: true, writeError: true };
+}
+
 /** Called explicitly by the candidate host after its page has loaded. */
 export async function verifyWorkbench(expected = {
   projectName: 'Rust 工作台验证', nodeId: 'conversation', nodeName: '验证会话',

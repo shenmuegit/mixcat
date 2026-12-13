@@ -346,6 +346,36 @@ body:has(.app-shell-settings) { min-width: 0; }
 .settings-navigation button:hover,
 .settings-navigation button[aria-current=page] { background: var(--theme-subtle); }
 .settings-navigation button[aria-current=page] { font-weight: 600; }
+.engine-autostart-control { display: flex; align-items: center; gap: 12px; font-size: 14px; cursor: pointer; }
+.engine-autostart-control input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--theme-line);
+  border-radius: 12px;
+  background: var(--theme-subtle);
+  cursor: pointer;
+}
+.engine-autostart-control input::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--theme-muted);
+}
+.engine-autostart-control input:checked { background: var(--theme-accent-solid); border-color: var(--theme-accent-solid); }
+.engine-autostart-control input:checked::before { left: 15px; background: white; }
+.engine-autostart-control input:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 3px; }
+.engine-autostart-control input:disabled { opacity: .55; cursor: wait; }
+.engine-autostart-settings > p { margin: 0; }
+.engine-autostart-settings .inline-error { color: var(--theme-danger); }
 .theme-picker {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

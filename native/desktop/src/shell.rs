@@ -21,6 +21,30 @@ use tauri::{
     App, AppHandle, Manager, RunEvent, State, Theme, Webview, WindowEvent,
 };
 
+#[tauri::command]
+pub async fn engine_autostart(
+    webview: Webview,
+    shell: State<'_, Shell>,
+    enabled: Option<bool>,
+) -> Result<bool, String> {
+    allow_workbench(&webview)?;
+    if shell.checking {
+        return Err("验证工作台不能更改系统登录设置。".into());
+    }
+    let root = shell.root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let binary = std::env::current_exe().map_err(|e| e.to_string())?;
+        let login = crate::autostart::Login::for_desktop(root, &binary)?;
+        let system = crate::autostart::system()?;
+        match enabled {
+            None => login.enabled(&system),
+            Some(value) => login.set(&system, value),
+        }
+    })
+    .await
+    .map_err(|_| "无法读取或更改登录启动设置。".to_string())?
+}
+
 pub struct Shell {
     root: PathBuf,
     checking: bool,

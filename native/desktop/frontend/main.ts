@@ -9,7 +9,10 @@ async function openWorkbench() {
   if (!verifying) return;
   let report;
   try {
-    if (fixture) report = await (await import('./verify-workbench')).verifyWorkbench();
+    if (fixture) {
+      const checks = await import('./verify-workbench');
+      report = { ...await checks.verifyWorkbench(), startup: await checks.verifyStartupSettings() };
+    }
     else {
       const phase = await invoke<string | null>('verification_engine_phase');
       report = await (await import('./verify-engine-workbench')).verifyEngineWorkbench(window.mixcat, phase);

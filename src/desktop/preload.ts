@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { CommandEnvelope, AppUpdate, DesktopApi } from '../shared/types.js';
 import type { PanelCommand, PanelSnapshot } from '../shared/panels.js';
 
-const api: DesktopApi = {
+const api: Omit<DesktopApi, 'getEngineAutostart' | 'setEngineAutostart'> = {
   setTheme: theme => ipcRenderer.invoke('mixcat:theme', theme),
   canvases: command => ipcRenderer.invoke('mixcat:canvases', command),
   comfyWorkspace: command => ipcRenderer.invoke('mixcat:comfy-workspace', command),

@@ -182,6 +182,8 @@ export interface CommandReceipt {
   result?: AppReply; error?: string;
 }
 export interface DesktopApi {
+  getEngineAutostart(): Promise<boolean>;
+  setEngineAutostart(enabled: boolean): Promise<boolean>;
   setTheme?(theme: 'light' | 'dark' | 'violet'): Promise<void>;
   canvases?(command: import('./canvases.js').CanvasCommand): Promise<import('./canvases.js').CanvasReply>;
   comfyWorkspace?(command: import('./comfy-workspace.js').ComfyWorkspaceCommand): Promise<import('./comfy-workspace.js').ComfyWorkspaceReply>;
