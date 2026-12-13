@@ -147,12 +147,18 @@ fn native_questions_match_the_originating_request_once() {
         .as_str()
         .is_some_and(|s| s.contains("已经结束")));
     let until = Instant::now() + Duration::from_secs(12);
-    while !project.join("answers.jsonl").exists() {
-        assert!(Instant::now() < until);
+    // appendFileSync creates the file before publishing its first JSONL record.
+    let answer = loop {
+        match fs::read(project.join("answers.jsonl")) {
+            Ok(bytes) if bytes.ends_with(b"\n") => break bytes,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("cannot read native answer: {error}"),
+        }
+        assert!(Instant::now() < until, "native answer did not finish");
         std::thread::sleep(Duration::from_millis(20));
-    }
-    let result: Value =
-        serde_json::from_slice(&fs::read(project.join("answers.jsonl")).unwrap()).unwrap();
+    };
+    let result: Value = serde_json::from_slice(&answer).unwrap();
     assert_eq!(result["answers"]["selection"]["answers"][0], "是");
     fs::write(project.join("release-turn"), "").unwrap();
 }

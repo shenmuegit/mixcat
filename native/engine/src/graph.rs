@@ -29,7 +29,7 @@ fn remove_field(value: &mut Value, key: &str) {
     }
 }
 
-const COMFY_TOOLS: &[&str] = &[
+pub(crate) const COMFY_TOOLS: &[&str] = &[
     "get_comfy_workflow",
     "apply_comfy_workflow",
     "restore_comfy_workflow",

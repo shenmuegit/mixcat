@@ -15,15 +15,20 @@ jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb
 jsonschema = { version = "0.66.0", default-features = false }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 regex = "1"
+ring = "0.17.14"
 rusqlite = { version = "0.37", features = ["bundled"] }
 ryu-js = "=1.0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "net", "sync", "time"] }
+ureq = { version = "3.4.2", features = ["json"] }
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

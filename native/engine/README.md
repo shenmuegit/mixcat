@@ -90,3 +90,13 @@ store.commit(candidate)?;
 画布和媒体沿用原桌面协议。向已认证的引擎连接发送带 `canvases` 或 `documentMedia` 字段的请求，值分别是 `CanvasCommand` 和 `DocumentMediaCommand`。项目文档的媒体目录由已登记项目编号确定。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content` 检查旧版创建、Rust 写入、重启和原版读回。
 
 使用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test feed_commands --test feed_process` 通过独立进程检查主动运行、插队、暂停队列、补齐历史、断线后主动核对以及桌面关闭期间的定时任务。原生响应使用运行和会话绑定的请求键。接收响应前后都核实采集与原生运行的关联。
+
+## ComfyUI 工作区
+
+`comfyWorkspace` 处理已选 ComfyUI 项目的版本、运行、反馈、画布布局和关闭。节点通过 Mixcat MCP 使用原有七项 ComfyUI 工具。读取项目上下文时返回可用连接、最近运行和运行环境状态。工作流文件在项目内捕获并校验，工作流修改与提交都要匹配上次读取的画布状态。相同请求复用已有回执，结果未知时先核对已保存的作业。
+
+`comfyProviders` 仅用于供应商设置。Windows 使用 DPAPI，macOS 使用钥匙串保护本机加密密钥。旧版连接的 `configured` 为 `false` 时，用户需核对原地址和协议，在设置中输入原有 Key。`restore` 只为原连接增加本机密文，同时核对连接版本和凭据版本。旧桌面的密文仍保存在原字段，两个版本号继续关联已受理的任务。引擎会拒绝重复恢复与修改正在使用的连接。对话、运行摘要和通用命令回执不包含密钥。
+
+原生宿主通过 `comfyConnect` 建立画布连接，通过 `subscribeComfy` 接收请求，使用 `comfyReply` 返回对应结果。原生队列和已受理提交用 `comfyGuest` 回到引擎。工作台重连会使旧连接的未完成画布请求失效。引擎继续管理已受理的供应商作业和成果文件。切换运行组合时使用独立的 `comfyMaintenance`，先核对项目状态、已有任务和已保存的工作流。当前内置 ComfyUI 运行清单适用于 Windows x64。
+
+运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test comfy_process` 验证旧项目重开、节点工具、成果回读和删除条件。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --bin mixcat-engine comfy_` 验证版本与回执、原生子进程、画布请求、运行恢复和供应商。测试使用本机受控服务与合成数据。

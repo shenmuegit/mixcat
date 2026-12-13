@@ -7,11 +7,13 @@ use std::{
 
 const INVALID_FILE: &str = "项目数据库及旁文件必须是项目内无链接的普通文件。";
 
-fn one_link(file: &File) -> Result<bool, String> {
+// Volume, file number and link count, read from the open handle.
+pub(crate) fn file_identity(file: &File) -> Result<(u64, u64, u64), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Ok(file.metadata().map_err(|e| e.to_string())?.nlink() == 1)
+        let info = file.metadata().map_err(|e| e.to_string())?;
+        Ok((info.dev() as u64, info.ino(), info.nlink() as u64))
     }
     #[cfg(windows)]
     {
@@ -24,7 +26,12 @@ fn one_link(file: &File) -> Result<bool, String> {
         if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        Ok(unsafe { info.assume_init() }.nNumberOfLinks == 1)
+        let info = unsafe { info.assume_init() };
+        Ok((
+            info.dwVolumeSerialNumber.into(),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            info.nNumberOfLinks.into(),
+        ))
     }
 }
 
@@ -43,7 +50,7 @@ pub(crate) fn checked_file(path: &Path, required: bool) -> Result<Option<File>, 
         .metadata()
         .map_err(|error| error.to_string())?
         .is_file()
-        || !one_link(&file)?
+        || file_identity(&file)?.2 != 1
     {
         return Err(INVALID_FILE.into());
     }

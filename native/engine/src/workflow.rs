@@ -123,7 +123,31 @@ impl Workflow {
         self.resetting
     }
 
-    pub fn release_deletion(&mut self) {
+    pub fn begin_comfy_maintenance(&mut self) -> Result<(), String> {
+        let state = self.state();
+        if self.resetting
+            || self.preparing
+            || self.pending_queries != 0
+            || !self.requests.is_empty()
+            || !matches!(
+                state["project"]["status"].as_str(),
+                Some("idle" | "paused" | "completed")
+            )
+            || state["tasks"].as_array().is_none_or(|tasks| {
+                tasks.iter().any(|t| {
+                    !matches!(
+                        t["status"].as_str(),
+                        Some("completed" | "failed" | "cancelled" | "paused")
+                    )
+                })
+            })
+        {
+            return Err("项目有活动或待核对的工作，请先在 Mixcat 中安全暂停或完成。".into());
+        }
+        self.resetting = true;
+        Ok(())
+    }
+    pub fn finish_exclusive_operation(&mut self) {
         self.resetting = false;
     }
 
@@ -1026,7 +1050,7 @@ impl Worker {
     }
 
     fn tools(&mut self, task: &Value) -> Result<Option<crate::mcp::Connection>, String> {
-        let (node, edges) = self.update(|workflow| {
+        let (node, edges, comfy) = self.update(|workflow| {
             let node = workflow.state()["nodes"]
                 .as_array()
                 .unwrap()
@@ -1040,7 +1064,11 @@ impl Worker {
                 .filter(|edge| edge["sourceNodeId"] == node["id"])
                 .cloned()
                 .collect::<Vec<_>>();
-            Ok((node.clone(), edges))
+            Ok((
+                node.clone(),
+                edges,
+                workflow.state()["project"]["template"] == "comfyui",
+            ))
         })?;
         if edges.is_empty()
             && !node["tools"]
@@ -1062,6 +1090,7 @@ impl Worker {
                 edges,
                 Arc::downgrade(self.session.as_ref().unwrap()),
                 &self.project,
+                comfy,
             )
             .map(Some)
     }

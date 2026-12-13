@@ -115,9 +115,6 @@ impl Dispatcher {
         if !command["confirmedRoot"].is_string() || summary["root"] != command["confirmedRoot"] {
             return Err("请重新确认要永久删除的项目目录。".into());
         }
-        if summary["template"] == "comfyui" {
-            return Err("Comfy 宿主不可用，无法核对项目未决操作。".into());
-        }
         Ok(project.is_none())
     }
 
@@ -189,6 +186,7 @@ impl Dispatcher {
             self.selected = None;
         }
         self.identities.remove(id);
+        self.comfy.remove(id);
         self.latest_resets.remove(id);
         Ok(Some(record))
     }
@@ -197,16 +195,35 @@ impl Dispatcher {
 impl Engine {
     pub(super) fn complete_removal(&self, command: &Value) -> Result<Value, String> {
         let id = command["projectId"].as_str().ok_or("必须指定项目。")?;
+        // The workflow's deletion fence prevents new users of the slot. Drain
+        // the host outside the dispatcher so native callbacks can still finish.
+        let slot = {
+            let mut state = self.dispatcher.lock().map_err(|_| "引擎已关闭。")?;
+            let comfy = state
+                .projects
+                .iter()
+                .any(|p| p.id() == id && p.state()["project"]["template"] == "comfyui");
+            comfy.then(|| state.comfy_slot(id, true)).transpose()
+        };
+        let closed = slot.and_then(|slot| {
+            if let Some(slot) = slot {
+                if std::sync::Arc::strong_count(&slot) > 2 {
+                    return Err("Comfy 仍有活动操作，请等待后重试。".into());
+                }
+                slot.close(true)?;
+            }
+            Ok(())
+        });
         let (root, mut record) = {
             let mut state = self.dispatcher.lock().map_err(|_| "引擎已关闭。")?;
-            let result = state.stage_removal(&self.feed, id, command);
+            let result = closed.and_then(|()| state.stage_removal(&self.feed, id, command));
             state.revision += 1;
             self.changed.notify_all();
             if result.is_err() {
                 if let Some(Project::Owned(owner)) =
                     state.projects.iter_mut().find(|p| p.id() == id)
                 {
-                    owner.release_deletion();
+                    owner.finish_exclusive_operation();
                 }
             }
             let Some(record) = result? else {
