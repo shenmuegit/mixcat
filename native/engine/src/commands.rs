@@ -25,6 +25,8 @@ pub struct Dispatcher {
     pending: HashMap<String, crate::deletion::ProjectDeletion>,
     deleting: std::collections::HashSet<String>,
     projects: Vec<Project>,
+    comfy: HashMap<String, Arc<crate::comfy_host::Slot>>,
+    bridge: Arc<crate::comfy_rpc::Bridge>,
     unavailable: Vec<Value>,
     selected: Option<String>,
     entries: HashMap<String, Entry>,
@@ -37,6 +39,7 @@ pub struct Dispatcher {
 // No native RPC or socket write is awaited with the dispatcher locked.
 pub struct Engine {
     feed: crate::feed::Feed,
+    bridge: Arc<crate::comfy_rpc::Bridge>,
     dispatcher: Mutex<Dispatcher>,
     changed: Condvar,
 }
@@ -48,6 +51,7 @@ impl Engine {
         dispatcher.finish_interrupted(&feed);
         let engine = Arc::new(Self {
             feed,
+            bridge: dispatcher.bridge.clone(),
             dispatcher: Mutex::new(dispatcher),
             changed: Condvar::new(),
         });
@@ -71,6 +75,13 @@ impl Engine {
         self.feed.login_pending()
     }
 
+    pub(crate) fn comfy(&self, id: &str) -> Result<Arc<crate::comfy_host::Slot>, String> {
+        self.dispatcher
+            .lock()
+            .map_err(|_| "引擎已关闭。")?
+            .comfy_slot(id, false)
+    }
+
     fn sync_login(&self, state: &Dispatcher) {
         if !state.account.status()["login"].is_null()
             || state
@@ -89,6 +100,9 @@ impl Engine {
     }
 
     pub fn request(self: &Arc<Self>, request: &Value) -> Result<Value, String> {
+        if let Some(result) = self.bridge.control(request) {
+            return result;
+        }
         if request["subscribeFeed"] == true {
             return self.feed.subscribe(request);
         }
@@ -98,6 +112,62 @@ impl Engine {
             .map_err(|_| "Engine state unavailable")?;
         if let Some(command) = request.get("canvases") {
             return crate::canvases::command(&state.root, command);
+        }
+        if let Some(input) = request.get("comfyMaintenance") {
+            crate::comfy_store::validation::bounded(input)?;
+            let id = crate::comfy_store::validation::text(&input["projectId"])?;
+            let slot = state.comfy_slot(id, false)?;
+            let root = state.root.clone();
+            let project = state
+                .projects
+                .iter_mut()
+                .find(|p| p.id() == id)
+                .ok_or("找不到项目。")?;
+            if input["root"] != project.state()["project"]["root"] {
+                return Err("Comfy 维护属于其他项目。".into());
+            }
+            Workflow::own(self, &root, project)?.begin_comfy_maintenance()?;
+            drop(state);
+            let result = slot.maintain(input);
+            self.update(id, |workflow| {
+                workflow.finish_exclusive_operation();
+                Ok(())
+            })?;
+            return result;
+        }
+        if let Some(guest) = request.get("comfyGuest") {
+            let id = crate::comfy_store::validation::text(&guest["projectId"])?;
+            let slot = state.comfy.get(id).cloned().ok_or("Comfy 工作区已失效。")?;
+            drop(state);
+            return slot.guest(guest);
+        }
+        if let Some(command) = request
+            .get("comfyWorkspace")
+            .or_else(|| request.get("comfyProviders"))
+        {
+            let id = crate::comfy_store::validation::text(&command["projectId"])?;
+            let hiding = command["type"] == "layout"
+                && command.get("bounds") == Some(&Value::Null)
+                && request.get("comfyProviders").is_none();
+            if !hiding && state.selected.as_deref() != Some(id) {
+                return Err("Comfy 工作区已失效，请重新打开项目。".into());
+            }
+            let slot = state.comfy_slot(id, false)?;
+            drop(state);
+            let result = slot.command(command, request.get("comfyProviders").is_some())?;
+            if hiding {
+                return Ok(result);
+            }
+            let state = self.dispatcher.lock().map_err(|_| "引擎已关闭。")?;
+            if state.selected.as_deref() != Some(id)
+                || !state
+                    .comfy
+                    .get(id)
+                    .is_some_and(|current| Arc::ptr_eq(current, &slot))
+            {
+                return Err("Comfy 工作区已切换。".into());
+            }
+            return Ok(result);
         }
         if let Some(command) = request.get("documentMedia") {
             let project = if command["source"]["kind"] == "project" {
@@ -297,6 +367,35 @@ impl Drop for Engine {
 }
 
 impl Dispatcher {
+    fn comfy_slot(
+        &mut self,
+        id: &str,
+        removing: bool,
+    ) -> Result<Arc<crate::comfy_host::Slot>, String> {
+        let project = self
+            .projects
+            .iter()
+            .find(|p| p.id() == id)
+            .ok_or("找不到项目。")?;
+        let summary = &project.state()["project"];
+        if summary["template"] != "comfyui"
+            || (!removing && matches!(project, Project::Owned(owner) if owner.resetting()))
+        {
+            return Err("Comfy 项目未打开。".into());
+        }
+        let root = Path::new(summary["root"].as_str().ok_or("项目目录缺失。")?);
+        if self.identities.get(id) != Some(&crate::deletion::capture_identity(root)?) {
+            return Err("项目目录已变更，请重新打开项目。".into());
+        }
+        Ok(self
+            .comfy
+            .entry(id.into())
+            .or_insert_with(|| {
+                Arc::new(crate::comfy_host::Slot::new(root, id, self.bridge.clone()))
+            })
+            .clone())
+    }
+
     pub fn open(root: &Path) -> Result<Self, String> {
         let generation = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -310,6 +409,8 @@ impl Dispatcher {
             root: root.to_owned(),
             account: Arc::new(AccountController::new(root)),
             projects: catalog.projects,
+            comfy: HashMap::new(),
+            bridge: Arc::default(),
             unavailable: catalog.unavailable,
             selected: None,
             entries: HashMap::new(),

@@ -841,6 +841,18 @@ impl NativeSession {
             params["developerInstructions"]=json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。"));
         }
         if !feed {
+            if node["tools"].as_array().is_some_and(|tools| {
+                tools.iter().any(|tool| {
+                    tool.as_str()
+                        .is_some_and(|name| crate::graph::COMFY_TOOLS.contains(&name))
+                })
+            }) {
+                let instructions = params["developerInstructions"].as_str().unwrap_or_default();
+                params["developerInstructions"] = json!(format!(
+                    "{instructions}\n{}",
+                    include_str!("../comfy-instructions.txt").trim_end()
+                ));
+            }
             if let Some(plan) = node["planId"].as_str() {
                 let instructions = params["developerInstructions"].as_str().unwrap_or_default();
                 params["developerInstructions"]=json!(format!("{instructions}\n当前节点的活动计划目录是 .planning/{plan}/，优先于旧职责文本中的默认计划。自动注入以实际 hook 记录为准。"));

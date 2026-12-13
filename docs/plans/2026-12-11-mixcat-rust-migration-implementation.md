@@ -62,9 +62,9 @@
 | 引擎 | `connect_account`、`login`、`cancel_account_login` | 工作台账号、登录回执和取消，任务执行中禁止切换 |
 | 引擎 | `configure_template`、`template_setup`、`trust_hooks` | 模板能力检查和准备、用户确认的项目 Hook、节点技能与原生插件派发 |
 | 引擎 | `respond_native`、`steer_node_message`、`retry_task` | 当前项目原生请求、排队消息引导、核对后手动重试 |
-| 引擎 | `delete_project` | 核对目录、未完成任务和原版删除记录后删除。ComfyUI 项目需待宿主接入后核对未决作业 |
+| 引擎 | `delete_project` | 核对目录、未完成任务和原版删除记录后删除。ComfyUI 项目同时核对待恢复的编辑、未完成运行和供应商作业 |
 
-[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510) 的进程回归入口为 `content` 和 `business`。画布和文档媒体沿用 `DesktopApi` 的独立接口。[信息流命令](https://github.com/shenmuegit/mixcat/issues/512) 的回归入口为 `feed_commands`、`feed_process`、`schedule` 与旧版接口对照用例。任务 5 还有独立于 `AppCommand` 的 [ComfyUI 业务](https://github.com/shenmuegit/mixcat/issues/515)。任务 6 继续接通桌面功能、信息流订阅及引擎自动发现。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
+[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510) 的进程回归入口为 `content` 和 `business`。画布和文档媒体沿用 `DesktopApi` 的独立接口。[信息流命令](https://github.com/shenmuegit/mixcat/issues/512) 的回归入口为 `feed_commands`、`feed_process`、`schedule` 与旧版接口对照用例。[ComfyUI 业务](https://github.com/shenmuegit/mixcat/issues/515) 使用独立的 `comfyWorkspace`、`comfyProviders` 和节点工具，回归入口为 `comfy_process` 及 `comfy_` 模块。任务 6 继续接通[引擎自动发现和重连](https://github.com/shenmuegit/mixcat/issues/517)、[正式 React 工作台和原生视图](https://github.com/shenmuegit/mixcat/issues/518)。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
 
 ## 1　验证候选桌面宿主
 
@@ -100,8 +100,8 @@
 | 文档、笔记和画布 | `src/core/project-documents.ts`、`document-media.ts`、`notes.ts`、`canvases.ts` | 由 Rust 接手现有文件和数据库读写，包括目前直接由 Electron 主进程调用的画布和媒体接口。用相同命令保存和重开，核对正文、画布和附件引用 |
 | 信息流与 ComfyUI 业务 | `src/core/feed*.ts`、`src/core/comfy*.ts`、`src/desktop/comfy-host.ts` | 补齐既有信息流命令和 ComfyUI 业务。把已受理作业的管理和结果保存与网页视图分开。按现有支持范围验证一次提交、查询和结果回读，对照 `tests/feed-runtime.test.ts`、`tests/comfy-runs.test.ts` |
 
-- [ ] 逐批在 Rust 引擎增加处理及 `native/engine/tests/business.rs` 的回归用例。每完成一批，在任务 2 的清单上关联从新入口得到的结果。特别核对原先绕过 Worker、直接由 Electron 主进程处理的接口。
-- [ ] 运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test business`。比较用户能读到的结果和错误，核实已有项目能从 Rust 引擎打开和继续工作。
+- [x] 逐批在 Rust 引擎增加处理及 `native/engine/tests/business.rs` 的回归用例。每完成一批，在任务 2 的清单上关联从新入口得到的结果。特别核对原先绕过 Worker、直接由 Electron 主进程处理的接口。
+- [x] 运行 `cargo test --manifest-path native/Cargo.toml -p mixcat-engine --test business`。比较用户能读到的结果和错误，核实已有项目能从 Rust 引擎打开和继续工作。
 
 ## 6　接入正式 React 工作台，验证退出和重连
 

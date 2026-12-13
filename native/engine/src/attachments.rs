@@ -273,6 +273,13 @@ pub fn validate_inputs(state: &Value, parts: &[Value], fixed: &[Value]) -> Resul
         }
         match part["type"].as_str() {
             Some("localImage" | "localAudio") if part["mixcatAttachment"].is_object() => {}
+            Some("localImage") if state["project"]["template"] == "comfyui" => {
+                crate::comfy_store::ComfyStore::verify_feedback_image(
+                    root(state)?,
+                    state["project"]["id"].as_str().ok_or("项目编号缺失。")?,
+                    Path::new(part["path"].as_str().ok_or("图片路径缺失。")?),
+                )?;
+            }
             Some("text") if part["text"].is_string() => {}
             Some("image")
                 if part["url"]

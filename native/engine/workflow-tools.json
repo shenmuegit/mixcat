@@ -1093,5 +1093,306 @@
       ],
       "additionalProperties": false
     }
+  },
+  {
+    "name": "get_comfy_workflow",
+    "description": "Read the current native root workflow, observation, subgraph path, selection and unresolved recovery request IDs/before versions. Keep native tabs/subgraphs/selection intact. update_workflow edits the Mixcat collaboration graph, not this graph.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "apply_comfy_workflow",
+    "description": "Apply a native root workflow using its last read observation and stable request_id. Supply exactly one small inline workflow or project-local workflow_path (UTF-8 JSON, up to 8 MiB). The engine captures the file; the host never executes paths or scripts. Read back after editing. Reuse request_id after uncertain delivery.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observation": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "instanceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workflowId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "tabId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "projectId",
+            "instanceId",
+            "workflowId",
+            "tabId",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+        },
+        "workflow": {
+          "type": "object"
+        },
+        "workflow_path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "observation",
+        "request_id"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "workflow"
+          ],
+          "not": {
+            "required": [
+              "workflow_path"
+            ]
+          }
+        },
+        {
+          "required": [
+            "workflow_path"
+          ],
+          "not": {
+            "required": [
+              "workflow"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "restore_comfy_workflow",
+    "description": "Restore a captured version using the current observation and a new stable request_id. To resolve one failed edit, supply its recovery_request_id and its before version; only that explicitly selected edit is resolved after verified restoration.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observation": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "instanceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workflowId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "tabId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "projectId",
+            "instanceId",
+            "workflowId",
+            "tabId",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+        },
+        "version_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "recovery_request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "observation",
+        "request_id",
+        "version_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "inspect_comfy_nodes",
+    "description": "Inspect actual native runtime node input/output definitions. node_types must contain 1–50 exact class types. Reports missing node types explicitly; runtime setup can take time.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "node_types": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "node_types"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "run_comfy_workflow",
+    "description": "Queue the last observed native workflow with a stable request_id. This is an initial queue receipt, not a finished output. Inspect get_comfy_run after uncertainty; never use a new ID to repeat an uncertain paid submission.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observation": {
+          "type": "object",
+          "properties": {
+            "projectId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "instanceId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "workflowId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "tabId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "projectId",
+            "instanceId",
+            "workflowId",
+            "tabId",
+            "revision"
+          ],
+          "additionalProperties": false
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+        }
+      },
+      "required": [
+        "observation",
+        "request_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_comfy_run",
+    "description": "Read current run state and assets. validationWarning identifies invalid output branches even when valid outputs succeed. Recovery may download accepted provider work and take time; timeout does not mean submission failed. assets are final native outputs; recoveredAssets are provider intermediates, not native success.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "stop_comfy_run",
+    "description": "stop_waiting stops waiting; it does not guarantee remote cancellation. cancel_remote requests supported cancellation and reports the actual outcome.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "action": {
+          "enum": [
+            "stop_waiting",
+            "cancel_remote"
+          ]
+        }
+      },
+      "required": [
+        "run_id",
+        "action"
+      ],
+      "additionalProperties": false
+    }
   }
 ]

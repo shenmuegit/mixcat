@@ -19,13 +19,10 @@ pub fn validate_node(state: &Value, node_id: &str) -> Result<(), String> {
         .iter()
         .find(|node| node["id"] == node_id)
         .ok_or("请选择已有的会话节点。")?;
-    if state["project"]["template"] == "comfyui" {
-        return Err("ComfyUI 执行尚待迁移，请先使用原工作台。".into());
-    }
-    validate_definition(node)
+    validate_definition(state, node)
 }
 
-fn validate_definition(node: &Value) -> Result<(), String> {
+fn validate_definition(state: &Value, node: &Value) -> Result<(), String> {
     if !node["tools"].is_null()
         && !node["tools"].as_array().is_some_and(|tools| {
             tools.iter().all(|tool| {
@@ -45,11 +42,13 @@ fn validate_definition(node: &Value) -> Result<(), String> {
                         "update_project_item",
                     ]
                     .contains(&tool)
+                        || (state["project"]["template"] == "comfyui"
+                            && crate::graph::COMFY_TOOLS.contains(&tool))
                 })
             })
         })
     {
-        return Err("节点配置了尚待迁移的工作流工具，请先使用原工作台。".into());
+        return Err("节点包含不适用于当前项目的工具，请核对配置。".into());
     }
     crate::capabilities::selections(node, "skills", "path")?;
     crate::capabilities::selections(node, "plugins", "id")?;
@@ -72,7 +71,7 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
     let task = &state["tasks"][index];
     let node_id = task["nodeId"].as_str().ok_or("任务节点编号不正确。")?;
     validate_node(state, node_id)?;
-    validate_definition(&task["nodeSnapshot"])?;
+    validate_definition(state, &task["nodeSnapshot"])?;
     let mut fixed = &[][..];
     if !task["incomingMessageId"].is_null() {
         let message = list(state, "messages")

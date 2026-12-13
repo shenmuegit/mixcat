@@ -35,6 +35,7 @@ pub struct Gateway {
 #[derive(Clone)]
 struct Binding {
     engine: Weak<Engine>,
+    comfy: bool,
     project: String,
     node: String,
     tools: Vec<String>,
@@ -72,6 +73,7 @@ impl Gateway {
         edges: Vec<Value>,
         session: Weak<crate::native_session::NativeSession>,
         root: &Path,
+        comfy: bool,
     ) -> Result<Connection, String> {
         let id = node["id"].as_str().ok_or("缺少节点编号。")?;
         let tools = node["tools"]
@@ -79,6 +81,7 @@ impl Gateway {
             .into_iter()
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
+            .filter(|tool| comfy || !crate::graph::COMFY_TOOLS.contains(&tool.as_str()))
             .collect::<Vec<_>>();
         let mut identities = self
             .identities
@@ -98,6 +101,7 @@ impl Gateway {
                 token.clone(),
                 Binding {
                     engine,
+                    comfy,
                     project: project.to_owned(),
                     node: id.to_owned(),
                     tools,
@@ -238,6 +242,11 @@ impl McpHandler for Binding {
                 )));
             }
         }
+        if crate::graph::COMFY_TOOLS.contains(&name) {
+            return Ok(response(
+                self.comfy_call(&engine, name, &args, thread, turn, call),
+            ));
+        }
         let wants_catalog = name == "get_project_context" && args["include_capabilities"] == true;
         let selecting = name == "update_workflow"
             && args["operation"] == "save_node"
@@ -353,11 +362,96 @@ impl McpHandler for Binding {
             };
             Ok(self.write(workflow, name, &args, call, capabilities))
         });
-        Ok(response(result.unwrap_or_else(|_| Err(denied()))))
+        let mut result = result.unwrap_or_else(|_| Err(denied()));
+        if name == "get_project_context" && self.comfy {
+            if let Ok(context) = &mut result {
+                match self.comfy_call(&engine, name, &args, thread, turn, call) {
+                    Ok(summary) => context["comfy"] = summary,
+                    Err(error) => return Ok(response(Err(error))),
+                }
+            }
+        }
+        Ok(response(result))
     }
 }
 
 impl Binding {
+    fn comfy_call(
+        &self,
+        engine: &Engine,
+        name: &str,
+        args: &Value,
+        thread: &str,
+        turn: &str,
+        call: &str,
+    ) -> Result<Value, Value> {
+        let writing = !matches!(
+            name,
+            "get_project_context" | "get_comfy_workflow" | "inspect_comfy_nodes" | "get_comfy_run"
+        );
+        if !self.comfy || !self.tools.iter().any(|tool| tool == name) {
+            return Err(denied());
+        }
+        let check = || {
+            engine
+                .update(&self.project, |workflow| {
+                    let state = workflow.state();
+                    if workflow.resetting()
+                        || state["project"]["template"] != "comfyui"
+                        || !state["nodes"].as_array().is_some_and(|nodes| {
+                            nodes.iter().any(|node| {
+                                node["id"] == self.node
+                                    && node["tools"]
+                                        .as_array()
+                                        .is_some_and(|tools| tools.iter().any(|tool| tool == name))
+                            })
+                        })
+                    {
+                        return Ok(Err(denied()));
+                    }
+                    if !writing && thread.is_empty() && turn.is_empty() {
+                        return Ok(Ok(()));
+                    }
+                    let Ok(index) = delivery::source_index(state, &self.node, thread, turn) else {
+                        return Ok(Err(denied()));
+                    };
+                    if writing {
+                        if [thread, turn, call].iter().any(|id| {
+                            !(1..=1000).contains(&id.len())
+                                || !id.bytes().all(|b| b.is_ascii_graphic())
+                        }) {
+                            return Ok(Err(denied()));
+                        }
+                        return Ok(delivery::require_active(state, index, &self.node, turn));
+                    }
+                    Ok(Ok(()))
+                })
+                .unwrap_or_else(|_| Err(denied()))
+        };
+        check()?;
+        let (request, capture) = if name == "get_project_context" {
+            (json!({"type":"summary"}), None)
+        } else {
+            crate::comfy_tools::capture(&self.root, &self.project, name, args)
+                .map_err(|e| invalid(&e))?
+        };
+        check()?;
+        let actor = if writing {
+            json!({"kind":"codex","nodeId":self.node,"threadId":thread,"turnId":turn,"callId":call})
+        } else {
+            json!({"kind":"user"})
+        };
+        let mut output = engine
+            .comfy(&self.project)
+            .and_then(|slot| slot.request(&request, &actor))
+            .map_err(|message| json!({"code":"COMFY_ERROR","message":message}))?;
+        check()?;
+        if let Some(metadata) = capture {
+            output["capture"] = metadata;
+        }
+        Ok(output)
+    }
+
     fn write(
         &self,
         workflow: &mut Workflow,
