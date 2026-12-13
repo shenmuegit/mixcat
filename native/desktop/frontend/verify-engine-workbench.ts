@@ -30,7 +30,10 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
   const frontend = await verifyWorkbench({ projectName: project.name, nodeId: node.id, nodeName: node.name });
   const panels = !phase && await (await import('./verify-panels')).verifyPanels(api, project.id, node.id, project.root);
   let workflow;
-  if (phase) {
+  const notes = phase === 'notes'
+    ? await (await import('./acceptance/notes')).verifyNotes(api, project.id, node.id, project.root)
+    : undefined;
+  if (phase === 'running' || phase === 'completed') {
     let current: AppSnapshot = reply.snapshot;
     const unsubscribe = api.subscribe(update => { if (update.kind === 'full') current = update.snapshot; });
     try {
@@ -58,7 +61,7 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
     } finally { unsubscribe(); }
   }
   let scheduled;
-  if (phase === 'completed') {
+  if (phase === 'completed' || phase === 'background') {
     const value = await api.command({ id:crypto.randomUUID(), command:{ type:'feed_snapshot' } });
     const collection = value.feed?.snapshot.collections.find(item => item.name === '定时验证');
     if (collection) {
@@ -78,7 +81,7 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
       scheduled = { collectionId,runId:run.id,entryId,rendered:true };
     }
   }
-  return { ...frontend, scheduled, panels, source: 'rust-engine', engineProject: {
+  return { ...frontend, scheduled, panels, notes, source: 'rust-engine', engineProject: {
     id: project.id, name: project.name, root: project.root, nodeId: node.id, nodeName: node.name,
     taskIds: selected.tasks.map(task => task.id),
     conversation: (selected.conversation ?? []).map(entry => ({ id: entry.id, text: entry.text })),

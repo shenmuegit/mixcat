@@ -57,7 +57,7 @@ export async function verifyPanels(api: DesktopApi, projectId: string, nodeId: s
     await title('Mixcat Two', 'forward');
     const eventsReceived = events.some(e => e.panels.some(p => p.title === 'Mixcat Two'));
     if (!eventsReceived) throw Error('没有收到网页面板的标题更新。');
-    for (const file of ['panel.html', 'sound.wav']) {
+    for (const file of ['panel.html', 'sound.wav','clip.mp4']) {
       const opened = await api.panel({ ...scope, type: 'open', target: { type: 'file', path: root + '/' + file } });
       const id = opened.activePanelId!;
       ids.push(id);
@@ -72,7 +72,7 @@ export async function verifyPanels(api: DesktopApi, projectId: string, nodeId: s
     if ((await list()).panels.length) throw Error('面板未完全关闭。');
   }
   await verifyCanvasExport(api);
-  return { navigated: true, eventsReceived: true, siblingScript: true, audioMetadata: true, attachment: true, canvasExport: true };
+  return { navigated: true, eventsReceived: true, siblingScript: true, audioMetadata: true, videoPlayback: true, attachment: true, canvasExport: true };
 }
 
 async function verifyCanvasExport(api: DesktopApi) {

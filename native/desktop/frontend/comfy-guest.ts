@@ -2,6 +2,37 @@ import { boundedComfy, comfyText, validateComfyRequest, validateNativeQueue, val
 import { isWorkflowStorageKey, WORKFLOW_STORAGE_PATH } from '../../../src/shared/comfy-workflow-storage.js';
 import { captureWorkspace, restoreSavedTabs } from './comfy-workspace.js';
 export interface ComfyGuestConfig {nonce:string;generation:string;projectId:string;instanceId:string;origin:string;generationId:string;}
+const playbackInstalled=new WeakSet<object>();
+export function installComfyPlayback(page:any,origin:string,preview:(url:string)=>Promise<any>):boolean{
+  const probe=page.document?.createElement('video');
+  if(!probe||typeof probe.canPlayType!=='function'||probe.canPlayType('video/mp4; codecs="avc1.42E01E"')||playbackInstalled.has(page))return false;
+  const media=page.HTMLMediaElement?.prototype,element=page.Element?.prototype,source=page.HTMLSourceElement?.prototype;
+  const descriptor=media&&Object.getOwnPropertyDescriptor(media,'src'),sourceDescriptor=source&&Object.getOwnPropertyDescriptor(source,'src');
+  if(!descriptor?.set||!element?.setAttribute)return false;
+  const nativeAttribute=element.setAttribute,nativeLoad=media.load,state=new WeakMap<object,{url:string}>();
+  const video=(target:any)=>target.tagName==='VIDEO'?target:target.tagName==='SOURCE'&&target.parentElement?.tagName==='VIDEO'?target.parentElement:null;
+  const owned=(value:unknown,extension:string)=>{try{const url=new URL(String(value),origin);const name=url.searchParams.get('filename')??'',folder=url.searchParams.get('subfolder')??'',type=url.searchParams.get('type')??'output';if(url.origin!==origin||!['/view','/api/view'].includes(url.pathname)||url.username||url.password||url.hash||!['output','temp'].includes(type)||['filename','type','subfolder'].some(key=>url.searchParams.getAll(key).length>1)||!name.toLowerCase().endsWith(extension)||!name||name.length>1000||/[\\/:\x00-\x1f\x7f]/.test(name)||folder.startsWith('/')||/[\\:\x00-\x1f\x7f]/.test(folder)||folder.split('/').some(part=>part==='.'||part==='..'))return null;return url;}catch{return null;}};
+  const rewrite=(target:any,value:unknown,set:(value:string)=>void)=>{
+    const owner=video(target),url=owner&&owned(value,'.mp4');
+    if(!url){state.delete(target);set(String(value));return;}
+    const current=state.get(target);if(current?.url===url.href)return;
+    const token={url:url.href};state.set(target,token);
+    // SaveVideo discards its detached video on the first load error. An empty
+    // src would fire that error before the playback copy has been prepared.
+    if(target.getAttribute('src')!==null){
+      target.removeAttribute('src');
+      nativeLoad.call(owner);
+    }
+    void preview(url.href).then(result=>{if(state.get(target)!==token)return;const rewritten=owned(result?.url,'.webm');if(!rewritten||rewritten.searchParams.get('type')!=='temp'||!rewritten.searchParams.get('subfolder')?.startsWith('mixcat-playback-'))throw Error('Comfy 视频预览来源不正确。');if(target.tagName==='SOURCE')nativeAttribute.call(target,'type','video/webm');set(rewritten.href);nativeLoad.call(owner);}).catch(()=>{if(state.get(target)!==token)return;set(url.href);nativeLoad.call(owner);page.console?.warn('Comfy 视频兼容预览准备失败。');});
+  };
+  Object.defineProperty(media,'src',{...descriptor,set(this:any,value:unknown){rewrite(this,value,next=>descriptor.set!.call(this,next));}});
+  if(sourceDescriptor?.set)Object.defineProperty(source,'src',{...sourceDescriptor,set(this:any,value:unknown){rewrite(this,value,next=>sourceDescriptor.set!.call(this,next));}});
+  element.setAttribute=function(this:any,name:string,value:unknown){if(String(name).toLowerCase()==='src'&&video(this))rewrite(this,value,next=>nativeAttribute.call(this,name,next));else nativeAttribute.call(this,name,value);};
+  const scan=(target:any)=>{if(!target)return;if(video(target)){const raw=target.getAttribute?.('src');if(raw&&owned(raw,'.mp4')){const set=target.tagName==='VIDEO'?descriptor.set:sourceDescriptor?.set;rewrite(target,raw,next=>set?set.call(target,next):nativeAttribute.call(target,'src',next));}}for(const child of target.querySelectorAll?.('video,source')??[])scan(child);};
+  const observe=()=>{if(!page.document.documentElement)return;const observer=new page.MutationObserver((records:any[])=>{for(const record of records){if(record.type==='attributes')scan(record.target);for(const node of record.addedNodes??[])scan(node);}});observer.observe(page.document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});for(const node of page.document.querySelectorAll('video'))scan(node);};
+  if(page.MutationObserver){if(page.document.documentElement)observe();else page.document.addEventListener('DOMContentLoaded',observe,{once:true});}
+  playbackInstalled.add(page);return true;
+}
 export function installComfyGuest(configuration:ComfyGuestConfig):boolean {
   configuration={...configuration};
   const page=window as any;
@@ -21,6 +52,7 @@ export function installComfyGuest(configuration:ComfyGuestConfig):boolean {
     return true;
   }
   let connected=false,listening=false,blocked=false,composing=false;
+  installComfyPlayback(page,origin,url=>invoke('preview',{url}));
   const style=()=>{if(!page.document)return;const element=page.document.createElement('style');element.textContent='[data-setting-id="Comfy.Workflow.Persist"], [id="Comfy.Workflow.Persist"] { display: none !important; }';page.document.head?.appendChild(element);};if(page.document?.readyState==='loading')page.document.addEventListener('DOMContentLoaded',style,{once:true});else style();
   let receiver:((message:unknown)=>unknown)|undefined;
   const pending=new Map<string,any>(),local=new Map<string,{resolve:(value:any)=>void;reject:(error:Error)=>void;timer:ReturnType<typeof setTimeout>}>();

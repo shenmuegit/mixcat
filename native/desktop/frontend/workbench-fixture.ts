@@ -23,10 +23,10 @@ const feed: FeedSnapshot = {
 
 /** Trusted candidate data for the renderer verification entry. */
 export function createWorkbenchFixtureApi(): DesktopApi {
-  let projectOpened = false;
+  let projectOpened = false, removed = false;
   const receipts = new Map<string, CommandReceipt>();
   const snapshot = (): AppSnapshot => structuredClone({
-    generation: 1, revision: 0, projects: [project],
+    generation: 1, revision: removed ? 1 : 0, projects: removed ? [] : [project],
     selected: projectOpened ? selected : null, runtime: null, account: null,
   });
 
@@ -41,6 +41,12 @@ export function createWorkbenchFixtureApi(): DesktopApi {
           if (envelope.command.projectId !== project.id) throw Error('验证项目不存在。');
           projectOpened = true;
         }
+        reply = { snapshot: snapshot() };
+      } else if (envelope.command.type === 'delete_project') {
+        if (envelope.command.projectId !== project.id || envelope.command.confirmedRoot !== project.root)
+          throw Error('删除目标与验证项目不匹配。');
+        removed = true;
+        projectOpened = false;
         reply = { snapshot: snapshot() };
       } else if (envelope.command.type === 'feed_snapshot') {
         reply = { snapshot: snapshot(), feed: { snapshot: structuredClone(feed) } };

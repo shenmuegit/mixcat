@@ -33,8 +33,13 @@ export function resetProjectData(root: string, definition: WorkflowDefinition) {
   const ids = new Set(definition.nodes.map(node => node.id)), edgeIds = new Set(definition.edges.map(edge => edge.id));
   if (ids.size !== definition.nodes.length || edgeIds.size !== definition.edges.length || definition.edges.some(edge => !ids.has(edge.sourceNodeId) || !ids.has(edge.targetNodeId))) throw new Error('节点或条件边保留清单不完整。');
   if (process.platform === 'win32') {
-    const running = execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'electron.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($env:MIXCAT_RESET_ROOT,[StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count"], { encoding: 'utf8', windowsHide: true, env: { ...process.env, MIXCAT_RESET_ROOT: root } }).trim();
-    if (running !== '0') throw new Error('目标目录仍有 Electron 进程，请正常退出客户端后再重置。');
+    const running = execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.Name -in @('mixcat-desktop.exe', 'mixcat-engine.exe') -and $_.CommandLine -and $_.CommandLine.IndexOf($env:MIXCAT_RESET_ROOT,[StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count"], { encoding: 'utf8', windowsHide: true, env: { ...process.env, MIXCAT_RESET_ROOT: root } }).trim();
+    if (running !== '0') throw new Error('目标目录仍有 Mixcat 桌面或引擎进程，请先安全暂停或完成任务，并正常退出客户端和引擎后再重置。');
+  } else {
+    const processes = execFileSync('ps', ['-axo', 'command='], { encoding: 'utf8' });
+    if (processes.split('\n').some(command => /(?:^|\/)mixcat-(?:desktop|engine)(?=\s|$)/.test(command) && command.includes(root))) {
+      throw new Error('目标目录仍有 Mixcat 桌面或引擎进程，请先安全暂停或完成任务，并正常退出客户端和引擎后再重置。');
+    }
   }
   const data = insideProject(root, join(root, '.mixcat'));
   const plans = [...new Set(definition.nodes.map(node => node.planId).filter((id): id is string => !!id))];
@@ -44,22 +49,39 @@ export function resetProjectData(root: string, definition: WorkflowDefinition) {
   const catalog = insideProject(root, join(projectDirectory(root, '.runtime', 'client'), 'projects.json'));
   const roots = existsSync(catalog) ? JSON.parse(readFileSync(catalog, 'utf8')) : [];
   if (!Array.isArray(roots) || roots.some(value => typeof value !== 'string')) throw new Error('工作台项目清单格式不正确。');
-  const records = projectDirectory(root, '.runtime', 'implementation', 'project-management-reset');
-  const definitionPath = insideProject(root, join(records, `definition-${randomUUID()}.json`));
-  writeFileSync(definitionPath, JSON.stringify(definition, null, 2), { flag: 'wx', flush: true });
-  const verified = JSON.parse(readFileSync(definitionPath, 'utf8')) as WorkflowDefinition;
-  if (JSON.stringify(verified) !== JSON.stringify(definition)) throw new Error('节点图保留清单校验失败。');
-  for (const target of [data, ...planPaths]) { insideProject(root, target); rmSync(target, { recursive: true, force: true }); }
   const store = new ProjectStore(root);
   try {
+    // Keep the same ownership database in place until the reset finishes.
+    // Rust and the reference engine both acquire this SQLite lock before writing.
+    store.claim();
+    const records = projectDirectory(root, '.runtime', 'implementation', 'project-management-reset');
+    const definitionPath = insideProject(root, join(records, `definition-${randomUUID()}.json`));
+    writeFileSync(definitionPath, JSON.stringify(definition, null, 2), { flag: 'wx', flush: true });
+    const verified = JSON.parse(readFileSync(definitionPath, 'utf8')) as WorkflowDefinition;
+    if (JSON.stringify(verified) !== JSON.stringify(definition)) throw new Error('节点图保留清单校验失败。');
+    // ProjectStore compares the original body and replaces it in one transaction.
+    // Proceed with resource cleanup only after that transaction commits.
+    store.read({ recover: false });
     store.save({ project: { ...definition.project, root, status: 'idle', updatedAt: new Date().toISOString() },
       nodes: definition.nodes.map(node => ({ ...node, tools: [...new Set([...node.tools, ...MANAGEMENT_TOOLS])], threads: {}, status: 'idle' })), edges: definition.edges, edgeLayouts: definition.edgeLayouts,
       tasks: [], handoffs: [], activities: [], conversation: [], messages: [], workflowReceipts: [], reviewPolicy: { revision: 0, checkpoints: [] }, humanReviews: [], runId: null, maxSteps: 12, management: emptyManagement() });
+    for (const entry of readdirSync(data)) {
+      const target = insideProject(root, join(data, entry));
+      if (entry === 'state') {
+        for (const file of readdirSync(target)) {
+          if (!/^(?:workflow|writer)\.sqlite(?:-(?:wal|shm|journal))?$/.test(file)) {
+            rmSync(insideProject(root, join(target, file)), { recursive: true, force: true });
+          }
+        }
+      } else rmSync(target, { recursive: true, force: true });
+    }
+    writeFileSync(insideProject(root, join(data, '.gitignore')), '*\n', { mode: 0o600 });
+    for (const target of planPaths) { insideProject(root, target); rmSync(target, { recursive: true, force: true }); }
+    for (const id of plans) {
+      const directory = projectDirectory(root, '.planning', id);
+      for (const [file, title] of [['task_plan.md', '工作计划'], ['findings.md', '调查发现'], ['progress.md', '执行进展']]) writeFileSync(insideProject(root, join(directory, file)), `# ${title}\n\n本次测试数据已重置。业务进度由项目 Issue 维护，在此引用相关工作项并记录工作记忆。\n`, { flag: 'wx' });
+    }
+    writeFileSync(catalog, JSON.stringify([...new Set([...roots.filter(value => value.toLowerCase() !== definition.project.root.toLowerCase()), root])], null, 2), { flush: true });
+    return { root, projectId: definition.project.id, definitionPath, nodes: definition.nodes.length, edges: definition.edges.length };
   } finally { store.close(); }
-  for (const id of plans) {
-    const directory = projectDirectory(root, '.planning', id);
-    for (const [file, title] of [['task_plan.md', '工作计划'], ['findings.md', '调查发现'], ['progress.md', '执行进展']]) writeFileSync(insideProject(root, join(directory, file)), `# ${title}\n\n本次测试数据已重置。业务进度由项目 Issue 维护，在此引用相关工作项并记录工作记忆。\n`, { flag: 'wx' });
-  }
-  writeFileSync(catalog, JSON.stringify([...new Set([...roots.filter(value => value.toLowerCase() !== definition.project.root.toLowerCase()), root])], null, 2), { flush: true });
-  return { root, projectId: definition.project.id, definitionPath, nodes: definition.nodes.length, edges: definition.edges.length };
 }

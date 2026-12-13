@@ -1,4 +1,4 @@
-name: Tauri workbench candidate
+name: Mixcat desktop
 
 on:
   pull_request:
@@ -6,6 +6,10 @@ on:
     paths:
       - .github/workflows/tauri-workbench.yml
       - native/**
+      - scripts/native-build.mjs
+      - scripts/build.mjs
+      - scripts/package-desktop.mjs
+      - scripts/verify-installed-desktop.mjs
       - scripts/verify-rust-desktop.mjs
       - scripts/verify-engine-workbench.mjs
       - scripts/desktop-binaries.ts
@@ -51,10 +55,9 @@ jobs:
       run:
         shell: pwsh
     env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       CARGO_TERM_COLOR: never
     steps:
-      - name: Check out candidate
+      - name: Check out Mixcat
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -98,9 +101,9 @@ jobs:
           & (Join-Path $ninjaBin $(if ($IsWindows) { 'ninja.exe' } else { 'ninja' })) --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Build Release candidate
+      - name: Build release installer
         id: build
-        run: node scripts/verify-rust-desktop.mjs build
+        run: npm run package:desktop
 
       - name: Record Windows native dependencies
         if: runner.os == 'Windows' && steps.build.outcome == 'success'
@@ -143,9 +146,9 @@ jobs:
           if (@($inventory | Where-Object { -not $_.exists }).Count) { Write-Output 'CEF runtime files are missing; see windows-native-dependencies.json.' }
           $inventory | ForEach-Object { $_.imports | Where-Object { -not $_.apiSetContract -and -not $_.paths.Count } } | Format-Table
 
-      - name: Verify one real workbench
+      - name: Install and open the packaged workbench
         id: frontend
-        run: node scripts/verify-rust-desktop.mjs frontend
+        run: node scripts/verify-installed-desktop.mjs --install
 
       - name: Open a stored project through the independent engine
         env:
@@ -154,7 +157,7 @@ jobs:
         run: |
           node --import tsx --test tests/desktop-binaries.test.ts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop --test autostart
+          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop --test autostart --test workspace_launch
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/verify-engine-workbench.mjs
           $code = $LASTEXITCODE
@@ -168,6 +171,14 @@ jobs:
           $code = $LASTEXITCODE
           $summary = Get-ChildItem -LiteralPath .runtime/migration-task1/engine-workbench -Filter summary.json -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if ($summary) { Copy-Item -LiteralPath $summary.FullName -Destination .runtime/migration-task1/evidence/lifecycle.json }
+          exit $code
+
+      - name: Run the installed engine before the first desktop launch
+        run: |
+          node scripts/verify-engine-workbench.mjs background
+          $code = $LASTEXITCODE
+          $summary = Get-ChildItem -LiteralPath .runtime/migration-task1/engine-workbench -Filter summary.json -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($summary) { Copy-Item -LiteralPath $summary.FullName -Destination .runtime/migration-task1/evidence/background.json }
           exit $code
 
       - name: Summarize macOS application crash

@@ -1,7 +1,7 @@
 import { mkdirSync,readFileSync,writeFileSync,renameSync,linkSync } from 'node:fs';
 import {createHash} from 'node:crypto';
 import { join,resolve } from 'node:path';
-import { importAttachment,panelFilePath,readAttachmentPreview,safeDownloadName } from '../../../../src/desktop/panel-files.js';
+import { importAttachment,panelFilePath,readAttachmentPreview,safeDownloadName } from '../../../../tests/fixtures/legacy-desktop/panel-files.js';
 const [mode,folder]=process.argv.slice(2);const root=resolve(folder,'project');
 if(mode==='prepare'){
   mkdirSync(root,{recursive:true});const external=resolve(folder,'external');mkdirSync(external,{recursive:true});

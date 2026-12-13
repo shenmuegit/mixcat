@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ComfyStore } from '../../../src/core/comfy-store.js';
 import { ComfyRuns } from '../../../src/core/comfy-runs.js';
-import { ComfyBroker } from '../../../src/desktop/comfy-broker.js';
+import { ComfyBroker } from '../../../tests/fixtures/legacy-desktop/comfy-broker.js';
 
 const [_mode, directory] = process.argv.slice(2);
 const root = join(directory, 'typescript'); mkdirSync(root, { recursive: true });

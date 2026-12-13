@@ -64,12 +64,20 @@ pub fn allowed(entry: &Entry, label: &str, uri: &str) -> bool {
             .is_ok_and(|url| parts(&url).is_some_and(|(id, _)| entry.panel["id"] == id))
 }
 pub fn player(mime: &str, title: &str, media_url: &str) -> Vec<u8> {
+    let media_url = playback_url(mime, media_url);
     let element = if mime.starts_with("audio/") {
         "audio"
     } else {
         "video"
     };
     format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><style>html,body{{margin:0;height:100%;background:#151515;display:grid;place-items:center}}video{{width:100%;height:100%;object-fit:contain}}audio{{width:min(90vw,640px)}}</style><{element} controls preload=\"metadata\" src=\"{}\"></{element}>",policy::escape_html(&media_url)).into_bytes()
+}
+pub fn playback_url(mime: &str, url: &str) -> String {
+    if mime == "video/mp4" {
+        format!("{url}?compatible")
+    } else {
+        url.into()
+    }
 }
 
 pub fn error(status: u16) -> tauri::http::Response<Vec<u8>> {
@@ -139,7 +147,7 @@ pub fn response(
     } else if mime.is_some_and(|mime| mime.starts_with("video/") || mime.starts_with("audio/")) {
         return tauri::http::Response::builder()
             .status(307)
-            .header("Location", media_url)
+            .header("Location", playback_url(mime.unwrap(), &media_url))
             .header("Cache-Control", "no-store")
             .header("Content-Length", "0")
             .body(Vec::new())

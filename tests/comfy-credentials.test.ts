@@ -3,8 +3,8 @@ import test from 'node:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { projectDirectory } from '../src/core/paths.js';
-import { ProviderVault, type CredentialCrypto, type ProviderVaultGuard } from '../src/desktop/provider-vault.js';
-import { ProviderSettingsService, type ProviderSettingsContext } from '../src/desktop/provider-settings.js';
+import { ProviderVault, type CredentialCrypto, type ProviderVaultGuard } from './fixtures/legacy-desktop/provider-vault.js';
+import { ProviderSettingsService, type ProviderSettingsContext } from './fixtures/legacy-desktop/provider-settings.js';
 import type { AppSnapshot } from '../src/shared/types.js';
 
 const key = 'FAKE_TASK4_BYOK_DO_NOT_USE_71cbea';

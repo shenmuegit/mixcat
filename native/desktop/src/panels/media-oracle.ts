@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { mediaFileResponse } from '../../../../src/desktop/panel-media.js';
+import { mediaFileResponse } from '../../../../tests/fixtures/legacy-desktop/panel-media.js';
 
 const root = process.argv[2];
 const path = join(root, 'media.bin');

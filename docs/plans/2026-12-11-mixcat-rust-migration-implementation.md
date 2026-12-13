@@ -12,7 +12,7 @@
 
 先做任务 1 的宿主验证。任务 2–5 实现独立引擎，可以与宿主选型分别推进。任务 6 用正式工作台连通两端，任务 7 接入登录启动，任务 8 完成双平台交付。新增路径、接口名和提交顺序为实施安排，产品目标以规格为准。
 
-| 工作面 | 现有入口 | 拟落点 |
+| 工作面 | 迁移前入口 | 迁移后入口 |
 | --- | --- | --- |
 | 前端及桌面接口 | `src/renderer/main.tsx`、`src/renderer/App.tsx`、`src/shared/types.ts`、`src/desktop/preload.ts` | 沿用 React 入口与 `DesktopApi`，新增 `src/renderer/desktop-api.ts` 对接 Rust 宿主 |
 | 桌面宿主 | `src/desktop/main.ts`、`src/desktop/panels.ts`、`src/desktop/comfy-host.ts` | `native/desktop/`（`mixcat-desktop`），负责窗口、现有网页面板、系统交互和引擎连接 |
@@ -33,21 +33,21 @@
 
 ## 实施进度
 
-截至 2026-12-13，迁移已推进到任务 5 的项目与会话管理。双平台工作台验证通过后，后续宿主采用 Tauri 3 + CEF。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
+正式桌面入口使用 Tauri 3 + CEF。运行、构建及安装包通过同一 Rust 桌面宿主加载 React + TypeScript。使用同一个持续运行的 Rust 引擎，关闭再重开工作台，可以重新读取旧版创建的项目。[宿主选型与实测](https://github.com/shenmuegit/mixcat/issues/488#issuecomment-7617728021) · [工作台接入独立引擎](https://github.com/shenmuegit/mixcat/pull/492)
 
 任务 2 的迁移清单已按公开入口逐项列出当前实现、测试及 Rust 去向。[77 项业务命令](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617933377) · [18 项桌面接口与 21 个 IPC 名称](https://github.com/shenmuegit/mixcat/issues/489#issuecomment-7617934434)
 
-任务 3 已接通普通文本节点的原生派发、暂停、继续、停止、历史保存与更新订阅。Windows 工作台实测在执行中正常退出，引擎收到受控结果并完成任务，重新打开后界面显示同一任务的结果。条件边、MCP 投递与回执已接入。本机真实 Codex 在空白项目按条件边发送一次消息，发送和接收任务均执行完成。受控会话另验证了显式回复、请求重放、重启恢复和旧版读取。附件、工作项、能力目录、工作流编辑等业务工具归入任务 5。当前正式启动入口仍为 Electron，按任务 8 切换。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495) · [原生节点执行](https://github.com/shenmuegit/mixcat/pull/502) · [条件边协作](https://github.com/shenmuegit/mixcat/issues/503)
+任务 3 已接通普通文本节点的原生派发、暂停、继续、停止、历史保存与更新订阅。Windows 工作台实测在执行中正常退出，引擎收到受控结果并完成任务，重新打开后界面显示同一任务的结果。条件边、MCP 投递与回执已接入。本机真实 Codex 在空白项目按条件边发送一次消息，发送和接收任务均执行完成。受控会话另验证了显式回复、请求重放、重启恢复和旧版读取。附件、工作项、能力目录、工作流编辑等业务工具归入任务 5。[Codex 通信](https://github.com/shenmuegit/mixcat/pull/493) · [项目写入](https://github.com/shenmuegit/mixcat/pull/495) · [原生节点执行](https://github.com/shenmuegit/mixcat/pull/502) · [条件边协作](https://github.com/shenmuegit/mixcat/issues/503)
 
 任务 4 已接通普通定时采集的到期受理、原生会话执行、结果保存和信息流订阅。Windows 实测在 12:26 到期，独立引擎于 12:26:14 启动采集，首次客户端查询为 12:26:36，12:26:41 保存了一条成果。技能、插件、Notion 和手动队列处理见任务 5。[定时采集](https://github.com/shenmuegit/mixcat/issues/504)
 
-按当前 `AppCommand.type` 统计，Rust 引擎已接通 77 个命令入口。候选桌面只转发其中 8 个。这里统计入口，实际参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [候选桌面桥](../../native/desktop/frontend/engine-workbench.ts)
+按当前 `AppCommand.type` 统计，Rust 引擎已接通 77 个命令入口。React 工作台通过 DesktopApi 转发这些命令，参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [工作台适配器](../../src/renderer/desktop-api.ts)
 
 | 当前路径 | 命令 | 实际范围 |
 |---|---|---|
-| 候选桌面和引擎 | `snapshot`、`pause`、`pause_node`、`stop` | 已有项目快照和执行控制 |
-| 候选桌面和引擎 | `start`、`send_message`、`resume`、`resume_node` | 普通 Codex 文本节点，工具范围见[引擎说明](../../native/engine/README.md) |
-| 引擎 | `feed_snapshot`、`list_feed_runs`、`read_feed_history`、`list_feed_results`、`get_feed_entry` | 直接读回运行、历史与成果。候选工作台的信息流仍使用验证数据 |
+| 引擎 | `snapshot`、`pause`、`pause_node`、`stop` | 已有项目快照和执行控制 |
+| 引擎 | `start`、`send_message`、`resume`、`resume_node` | 普通 Codex 文本节点，工具范围见[引擎说明](../../native/engine/README.md) |
+| 引擎 | `feed_snapshot`、`list_feed_runs`、`read_feed_history`、`list_feed_results`、`get_feed_entry` | 直接读回运行、历史与成果。工作台通过引擎订阅信息流更新 |
 | 引擎 | `search_feed_entries`、`update_feed_entry`、`list_feed_collections`、`get_feed_collection`、`list_feed_failures`、`get_feed_execution_comparison` | 条目、采集、失败记录、执行时间对比 |
 | 引擎 | `create_feed_collection`、`edit_feed_collection`、`delete_feed_collection`、`set_feed_schedule`、`pause_feed_schedule`、`resume_feed_schedule` | 创建和维护采集与计划 |
 | 引擎 | `run_feed_collection`、`send_feed_message`、`stop_feed_run`、`cancel_feed_run`、`reconcile_feed_run`、`steer_feed_run`、`continue_feed_queue` | 手动运行、消息、控制、核对及继续 |
@@ -64,7 +64,7 @@
 | 引擎 | `respond_native`、`steer_node_message`、`retry_task` | 当前项目原生请求、排队消息引导、核对后手动重试 |
 | 引擎 | `delete_project` | 核对目录、未完成任务和原版删除记录后删除。ComfyUI 项目同时核对待恢复的编辑、未完成运行和供应商作业 |
 
-[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510) 的进程回归入口为 `content` 和 `business`。画布和文档媒体沿用 `DesktopApi` 的独立接口。[信息流命令](https://github.com/shenmuegit/mixcat/issues/512) 的回归入口为 `feed_commands`、`feed_process`、`schedule` 与旧版接口对照用例。[ComfyUI 业务](https://github.com/shenmuegit/mixcat/issues/515) 使用独立的 `comfyWorkspace`、`comfyProviders` 和节点工具，回归入口为 `comfy_process` 及 `comfy_` 模块。任务 6 继续接通[引擎自动发现和重连](https://github.com/shenmuegit/mixcat/issues/517)、[正式 React 工作台和原生视图](https://github.com/shenmuegit/mixcat/issues/518)。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
+[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510) 的进程回归入口为 `content` 和 `business`。画布和文档媒体沿用 `DesktopApi` 的独立接口。[信息流命令](https://github.com/shenmuegit/mixcat/issues/512) 的回归入口为 `feed_commands`、`feed_process`、`schedule` 与旧版接口对照用例。[ComfyUI 业务](https://github.com/shenmuegit/mixcat/issues/515) 使用独立的 `comfyWorkspace`、`comfyProviders` 和节点工具，回归入口为 `comfy_process` 及 `comfy_` 模块。任务 6 接通[引擎自动发现和重连](https://github.com/shenmuegit/mixcat/issues/517)、[正式 React 工作台和原生视图](https://github.com/shenmuegit/mixcat/issues/518)。任务 7 在设置页接入[引擎登录自启动](https://github.com/shenmuegit/mixcat/issues/520)。任务 8 的[安装包和正式入口](https://github.com/shenmuegit/mixcat/issues/522)由同一套构建脚本生成，安装路径及验收方式见[安装与构建](../../README.md)。
 
 ## 1　验证候选桌面宿主
 
@@ -117,7 +117,11 @@
 
 ## 8　同包交付，切换正式入口
 
-- [ ] 在 `package.json` 增加 `npm run package:desktop`，分别生成 Windows 和 macOS 候选包。每个平台用一个安装包交付桌面程序、独立引擎、选定版本的 Chromium 及前端资源。安装后从实际安装路径启动任务 6 的工作台核对任务进度，记录桌面程序、引擎路径及 Chromium 版本。
+- [x] 在 `package.json` 接入 `npm run package:desktop`。Windows 生成 NSIS 安装程序，macOS 生成 DMG。每个平台用一个安装包交付桌面程序、独立引擎、选定版本的 Chromium 及前端资源。[双平台检查](../../.github/workflows/tauri-workbench.yml)从新安装目录启动任务 6 的工作台，核对任务进度，并在 `installation.json` 记录桌面程序、引擎路径及 Chromium 版本。两端出包和实测结论以 [#522](https://github.com/shenmuegit/mixcat/issues/522) 对应提交的检查结果为准。
 - [ ] 在两个平台分别验证真实用户登录。开启引擎自启动，退出并重新登录系统，保持工作台关闭直至已配置的任务到期，再打开工作台核对执行结果。关闭自启动，再次登录，确认引擎未随登录启动，随后手动打开工作台验证正常连接。
-- [ ] 将现有桌面验收脚本接到新宿主，更新 `scripts/dev.ps1`、`scripts/build.mjs`、`scripts/start.mjs`、ComfyUI 维护入口、`package.json` 和锁文件，移除正式运行和打包链中的 Electron 和旧业务 Worker。执行 `npm run typecheck`、`npm test`、`cargo test --manifest-path native/Cargo.toml --workspace`、`npm run build`，重新出包并从最终安装产物复验。
-- [ ] 切换前先用现有项目的副本演练新版本读写与原版重开。安全暂停或完成正在执行的工作，再交接数据写入权。若需回切，先停止候选写入方，核对并保存切换后已受理的任务与新增记录。按仓库流程从最终合并提交构建、重启实际客户端，核对进程路径、启动时间、`desktop ready` 日志和工作台显示的进度。
+- [x] 将现有桌面验收脚本接到新宿主，更新 `scripts/dev.ps1`、`scripts/build.mjs`、`scripts/start.mjs`、ComfyUI 维护入口、`package.json` 和锁文件，移除正式运行和打包链中的 Electron 和旧业务 Worker。执行 `npm run typecheck`、`npm test`、`cargo test --manifest-path native/Cargo.toml --workspace`、`npm run build`，重新出包并从最终安装产物复验。
+- [x] 用现有项目的副本演练新版本读写与原版重开。Windows 安装版引擎读入并改名后，原 TypeScript 读取器核对了同一组 7 个节点、11 条边和更新的项目名称。原数据库摘要一致。
+
+切换时，安全暂停或完成正在执行的工作，再交接数据写入权。若需回切，先停止候选写入方，核对并保存切换后已受理的任务与新增记录。按仓库流程从最终合并提交构建、重启实际客户端，核对进程路径、启动时间、`desktop ready` 日志和工作台显示的进度。
+
+安装版的 `lifecycle` 验证从工作台发送消息后退出，核对同一引擎执行工作流和到期采集。`background` 验证只启动引擎，待数据库已有定时成果后才首次打开工作台，核对进程与成果编号。Windows 两项均已通过。真实用户重新登录仍需在两个系统上分别核实。

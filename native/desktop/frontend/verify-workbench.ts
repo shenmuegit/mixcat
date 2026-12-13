@@ -51,7 +51,21 @@ export async function verifyStartupSettings() {
   } finally {
     api.setEngineAutostart = save;
   }
-  return { enabled: true, reopened: true, disabled: true, writeError: true };
+  const click = async (selector: string) => (await waitFor(() => document.querySelector<HTMLButtonElement>(selector), selector)).click();
+  const projects = '.icon-rail button[aria-label="项目"]';
+  await click(projects);
+  await waitFor(() => !document.querySelector('.settings-page'), '关闭设置');
+  if (!document.querySelector('.project-card-more')) await click(projects);
+  for (const confirm of [false,true]) {
+    await click('.project-card-more');
+    await click('#project-operations-menu .danger-button');
+    const path = await waitFor(() => document.querySelector('.project-action-dialog code'), '确认项目路径');
+    if (path.textContent !== 'verification-project') throw Error('项目删除确认目录错误。');
+    await click('.project-action-dialog ' + (confirm ? '.danger-button' : '.secondary'));
+    await waitFor(() => !document.querySelector('.project-action-dialog'), '关闭项目操作');
+    await waitFor(() => !!document.querySelector(confirm ? '.empty-workspace' : '.project-card'), '确认项目列表变更');
+  }
+  return { enabled: true, reopened: true, disabled: true, writeError: true, deleteCancelled: true, deleteConfirmed: true };
 }
 
 /** Called explicitly by the candidate host after its page has loaded. */

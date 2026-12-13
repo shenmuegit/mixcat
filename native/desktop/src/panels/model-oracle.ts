@@ -7,7 +7,7 @@ import {EventEmitter} from 'node:events';
 export const dialog={}; export const session={fromPath(){return{setPermissionCheckHandler(){},setPermissionRequestHandler(){},on(){},protocol:{handle(){}}}}};
 export class WebContentsView {constructor(){this.webContents=new EventEmitter();Object.assign(this.webContents,{isDestroyed:()=>false,close(){},getURL:()=>this.url||'',getTitle:()=>'',isLoading:()=>true,canGoBack:()=>false,canGoForward:()=>false,loadURL:url=>{this.url=url;return Promise.resolve();},setWindowOpenHandler(){},goBack(){},goForward(){},reload(){}});}setVisible(){}setBounds(){}}
 `};return next(url,context);}});
-const {PanelHost}=await import('../../../../src/desktop/panels.js');
+const {PanelHost}=await import('../../../../tests/fixtures/legacy-desktop/panels.js');
 const {EventEmitter}=await import('node:events');
 const root=resolve(process.argv[2]);for(const name of ['a','b'])mkdirSync(join(root,name),{recursive:true});writeFileSync(join(root,'a','readme.txt'),'test');
 const window=Object.assign(new EventEmitter(),{webContents:new EventEmitter(),contentView:{addChildView(){},removeChildView(){}},getContentBounds:()=>({width:800,height:600})});

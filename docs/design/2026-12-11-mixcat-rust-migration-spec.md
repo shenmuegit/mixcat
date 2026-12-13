@@ -4,7 +4,7 @@
 
 ## 架构选择
 
-Mixcat 的主要目标平台是 Windows 和 macOS。当前 Electron 主进程启动业务 Worker，并在桌面应用退出时通知它关闭。[现有桌面入口](../../src/desktop/main.ts)
+Mixcat 的主要目标平台是 Windows 和 macOS。迁移前，Electron 主进程启动业务 Worker，并在桌面应用退出时通知它关闭。[迁移前的桌面入口](https://github.com/shenmuegit/mixcat/blob/187c46c/src/desktop/main.ts)
 
 为了让已配置的任务在工作台关闭后继续执行，迁移采用独立的 Rust 核心引擎。桌面客户端和引擎分别运行在各自的进程中，每个平台的安装包同时交付两者。
 

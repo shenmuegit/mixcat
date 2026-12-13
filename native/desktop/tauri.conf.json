@@ -1,7 +1,7 @@
 {
   "productName": "Mixcat",
   "version": "0.1.0",
-  "identifier": "app.mixcat.rust-candidate",
+  "identifier": "app.mixcat.desktop",
   "build": {
     "frontendDist": "../../.runtime/migration-task1/frontend-dist"
   },
@@ -13,6 +13,7 @@
   },
   "bundle": {
     "active": true,
+    "useLocalToolsDir": true,
     "targets": "all",
     "icon": [
       "icons/icon.ico",

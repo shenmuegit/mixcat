@@ -3,7 +3,7 @@
   <h3>让 Codex 会话在同一张画布上协作。</h3>
   <p>面向项目协作、资料整理与信息采集的本地桌面工作台。</p>
   <p>
-    <a href="#快速开始"><img src="https://img.shields.io/badge/Windows-Desktop-0078D4?style=flat-square" alt="Windows 桌面客户端"></a>
+    <a href="#快速开始"><img src="https://img.shields.io/badge/Windows%20%7C%20macOS-Desktop-0078D4?style=flat-square" alt="Windows 和 macOS 桌面客户端"></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-%3E%3D24-417E38?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white" alt="Node.js 24 或更高版本"></a>
     <a href="https://github.com/openai/codex"><img src="https://img.shields.io/badge/Codex-app--server-20271C?style=flat-square" alt="基于 Codex app-server"></a>
   </p>
@@ -20,33 +20,19 @@
 Mixcat 是一个独立的 Codex 桌面工作台。把项目组织成卡片，把会话连接成工作流：每个节点保留自己的原生 Codex 会话、模型配置和历史，Agent 通过 MCP 交接工作、回复与回流，你也可以随时直接与任意节点对话。
 
 > [!NOTE]
-> 当前为 **Windows 源码运行的开发预览版**，界面以中文为主。安装与启动方式见下方；具体实现和历史验收证据见[交付记录](docs/design/2026-10-20-delivery-status.md)。
+> Mixcat 面向 Windows 和 macOS，使用独立 Rust 引擎与内置 Chromium 的 Tauri 工作台。界面沿用 React 和 TypeScript。架构见[迁移规格](docs/design/2026-12-11-mixcat-rust-migration-spec.md)。
 
 ## 快速开始
 
-准备好以下环境：
+在 Windows 上运行安装程序，或在 macOS 上打开磁盘映像并把 Mixcat 拖到“应用程序”。启动时请选择工作台目录。升级已有工作台时选择含 `.runtime/client/projects.json` 的原目录。工作台目录与每张项目卡片指向的目录可以不同。
 
-- Windows、PowerShell 与 Git。
-- **Node.js 24+**，并安装 npm。
-- 支持 `app-server` 的 Codex CLI，以及可用的 Codex 账号。
-- 仓库与项目目录放在 **非 C 盘**，使用普通目录；启动器不接受符号链接或目录联接，项目目录须已存在。
-
-在非 C 盘的目录中执行：
-
-```powershell
-git clone https://github.com/shenmuegit/mixcat.git
-cd mixcat
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 install
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 start
-```
-
-`start` 会构建并打开 Electron 客户端。启动器自动查找 Node.js 和 `codex.exe`；需要指定可执行文件时，设置 `MIXCAT_NODE`、`MIXCAT_CODEX` 为对应的绝对路径。
+工作台和项目均使用本机普通目录。Windows 上请选择非 C 盘的目录。原生工作流需要支持 `app-server` 的 Codex CLI 和可用的 Codex 账号。需要指定 Codex 可执行文件时，设置 `MIXCAT_CODEX` 为其绝对路径。
 
 1. 打开左下角 **设置**，确认 Codex 已登录；需要登录时点击 **登录 Codex**。
 2. 点击 **新建项目**，选择已有的项目目录与工作流模板，按提示准备所需能力。
 3. 打开项目，选择一个节点，发送第一条消息。后续可编辑节点、模型、技能、插件与交接条件。
 
-关闭窗口后，Mixcat 留在系统托盘运行；从托盘选择退出才会结束应用。Codex 原生协议和登录接口可能随 CLI 版本变化，兼容性说明见[账号与会话文档](docs/design/2026-10-20-settings-and-node-deletion.md)。
+关闭窗口会把工作台隐藏到托盘。选择“退出 Mixcat”后，独立引擎继续处理已受理的工作和到期的计划。再次打开同一工作台可查看进度。在“设置 → 启动”中可以开启或关闭当前用户登录时自动启动引擎。Codex 原生协议和登录接口可能随 CLI 版本变化，兼容性说明见[账号与会话文档](docs/design/2026-10-20-settings-and-node-deletion.md)。
 
 ## 为什么使用 Mixcat？
 
@@ -74,27 +60,43 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 start
 
 在侧边栏打开 **信息流 → 新建采集**，通过对话明确关注的主题、目标与执行计划。每个采集保留独立会话，可从结果卡片查看完整正文，继续追问或调整目标。
 
-支持带时区的每日、每周计划，也可不设周期。定时采集在 Mixcat 或托盘进程运行时执行；重新打开后，会把错过的执行合并为补跑工作。使用方式见[信息流文档](docs/design/2026-10-29-personal-information-feed.md)。
+支持带时区的每日、每周计划，也可不设周期。定时采集由独立引擎执行。引擎重启后会合并补跑错过的计划。使用方式见[信息流文档](docs/design/2026-10-29-personal-information-feed.md)。
 
 ## 开发
 
-客户端使用 **Electron、React、TypeScript 和 React Flow**，工作流进程对接 Codex `app-server`、本地持久化与 MCP。使用现有启动器运行检查，临时文件、缓存和构建数据会留在仓库内：
+源码开发需要 Git、Node.js 24 或更高版本、npm、Rust 1.95 或更高版本、CMake、Ninja 和 Python 3。Windows 使用 MSVC 和 Windows SDK，macOS 使用 Xcode 命令行工具。请在有相应编译环境的终端中执行以下命令。
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 test
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 typecheck
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1 build
+```sh
+git clone https://github.com/shenmuegit/mixcat.git
+cd mixcat
+npm ci
+npm run typecheck
+npm run build
+npm start
 ```
+
+Windows 也可以使用 `./scripts/dev.ps1 install` 与 `./scripts/dev.ps1 start`。源码启动时使用仓库根目录作为工作台。桌面程序从同一安装目录启动 `mixcat-engine`，再次打开时自动重连。
+
+```sh
+npm test
+cargo test --locked --manifest-path native/Cargo.toml --workspace
+node scripts/verify-desktop.mjs
+npm run package:desktop
+```
+
+安装包输出在 `.runtime/migration-task1/target/release/bundle/`。两端都内置锁定的 Chromium、桌面程序、引擎、前端及 ComfyUI 维护资源。桌面用单独的 FFmpeg 程序生成 MP4 的临时播放副本，保留源文件。构建时核对[发行文件](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)的 SHA-256，随安装包附带上游许可和构建说明。
 
 测试覆盖工作流、消息交接、持久化、账号与原生协议。完整功能及验收范围见[设计文档索引](docs/design/README.md)。
 
 ## 本地数据
 
+升级前请先保存草稿，确认旧版正在执行的任务已完成或已安全暂停，然后退出旧版。旧版加密的 ComfyUI 供应商连接需要在设置中核对原地址并重新输入原密钥。已受理的任务可通过原编号继续核对。
+
 | 位置 | 内容 |
 | --- | --- |
-| 仓库内 `.runtime/client/` | 工作台项目索引、桌面配置、账号数据、信息流、缓存与日志 |
-| 仓库内 `.mixcat/notes/` | 独立笔记 |
-| 仓库内 `.mixcat/canvases/` | 独立画布与素材 |
+| 工作台目录内 `.runtime/client/` | 工作台项目索引、桌面配置、账号数据、信息流、缓存与日志 |
+| 工作台目录内 `.mixcat/notes/` | 独立笔记 |
+| 工作台目录内 `.mixcat/canvases/` | 独立画布与素材 |
 | 各项目目录内 `.mixcat/` | 项目状态、会话历史、附件与原生 Codex 会话数据 |
 
 这些目录可能包含登录凭据和私有项目内容，备份时保留所需数据，公开提交或分享源码时排除。

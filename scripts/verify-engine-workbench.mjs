@@ -10,6 +10,7 @@ import { bundledEngine } from './desktop-binaries.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const lifecycle = process.argv[2] === 'lifecycle';
+const background = process.argv[2] === 'background';
 const scratch = projectDirectory(root, '.runtime', 'migration-task1');
 const session = mkdtempSync(join(projectDirectory(scratch, 'engine-workbench'), 'run-'));
 const temporary = projectDirectory(session, 'temporary');
@@ -72,10 +73,14 @@ function run(command, args, env, label, timeout = 90_000) {
 
 function startEngine(workbench, env = environment) {
   const errors = openSync(join(session, 'engine.stderr.log'), 'w');
-  const child = spawn(engineBinary, ['--workbench', workbench], {
+  const child = spawn(engineBinary, ['--workbench', workbench, ...(background ? ['--background'] : [])], {
     cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', errors],
   });
   closeSync(errors);
+  if (background) return { child, ready: new Promise((done, fail) => {
+    child.once('spawn', done);
+    child.once('error', fail);
+  }) };
   const ready = new Promise((done, fail) => {
     let buffer = '';
     let finished = false;
@@ -218,16 +223,56 @@ async function verifyLifecycle(ready, expected, scheduled) {
     turnId: started.turnId, completedWhileClosed: true, collection, launches };
 }
 
+// The login command runs without a stdout handoff. Observe the committed
+// scheduled run before launching the first desktop that can discover it.
+async function verifyBackground(workbench, scheduled) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const due = Date.parse(scheduled.at);
+  assert.ok(due > Date.now(), 'Engine must start before the schedule is due');
+  const db = new DatabaseSync(insideProject(session, join(workbench, '.runtime/client/feed/feed.sqlite')), { readOnly: true });
+  let completed;
+  try {
+    const runs = db.prepare('SELECT body FROM feed_runs WHERE collection_id = ?');
+    while (Date.now() <= due + 60_000) {
+      assert.equal(engine.child.exitCode, null, 'Background engine exited before the first desktop launch');
+      assert.equal(engine.child.signalCode, null);
+      if (Date.now() >= due) {
+        completed = runs.all(scheduled.collectionId).map(row => JSON.parse(row.body))
+          .find(run => run.trigger === 'schedule' && run.status === 'completed');
+        if (completed) break;
+      }
+      await new Promise(done => setTimeout(done, 500));
+    }
+  } finally {
+    db.close();
+  }
+  assert.ok(completed && Date.parse(completed.createdAt) >= due, 'No completed schedule before first launch');
+  const firstLaunch = new Date().toISOString();
+  const report = join(session, 'background.json');
+  await run(desktopBinary, [], {
+    ...environment, MIXCAT_VERIFY_WORKBENCH: workbench, MIXCAT_VERIFY_ENGINE_BINARY: engineBinary,
+    MIXCAT_VERIFY_REPORT: report, MIXCAT_VERIFY_ENGINE_PHASE: 'background',
+    MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
+  }, 'desktop-background');
+  const result = JSON.parse(readFileSync(report, 'utf8'));
+  assert.equal(result.ok, true);
+  assert.equal(result.enginePid, engine.child.pid);
+  assert.equal(result.frontend.scheduled?.runId, completed.id);
+  assert.equal(result.frontend.scheduled?.collectionId, scheduled.collectionId);
+  assert.equal(result.frontend.scheduled?.rendered, true);
+  summary.background = { dueAt: scheduled.at, completedAt: completed.completedAt, firstLaunch, ...result };
+}
+
 const summary = { ok: false, platform: process.platform, source: 'rust-engine', launches: [] };
 const panelPages = [];
 let engine;
 let panels;
-try {
+async function verify() {
   const workbench = projectDirectory(session, 'workbench');
   await run(process.execPath, ['--import', 'tsx', 'native/engine/tests/generate-project.ts', workbench], environment, 'generate-project');
   const expected = JSON.parse(readFileSync(join(workbench, 'expected.json'), 'utf8')).snapshot.selected;
   const projectRoot = insideProject(workbench, expected.project.root);
-  if (!lifecycle) {
+  if (!lifecycle && !background) {
     panels = createServer((request,response) => {
       if (request.url === '/one' || request.url === '/two') panelPages.push(request.url);
       response.writeHead(200, { 'Content-Type': 'text/html' });
@@ -241,15 +286,16 @@ try {
     wav.write('RIFF',0); wav.writeUInt32LE(8036,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16);
     wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28);
     wav.writeUInt16LE(1,32); wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
+    copyFileSync(insideProject(root,join(root,'tests','fixtures','comfy-preview.mp4')),insideProject(workbench,join(projectRoot,'clip.mp4')));
     const source = insideProject(workbench, join(projectRoot,'sound.wav'));
     writeFileSync(source, wav);
     const { tsImport } = await import('tsx/esm/api');
-    const { importAttachment } = await tsImport('../src/desktop/panel-files.ts', import.meta.url);
+    const { importAttachment } = await tsImport('../tests/fixtures/legacy-desktop/panel-files.ts', import.meta.url);
     environment.MIXCAT_VERIFY_AUDIO = importAttachment(projectRoot, source, expected.nodes[0].id).mixcatAttachment.artifact_id;
   }
   let scheduled;
-  if (lifecycle) {
-    await run(process.execPath, ['--import','tsx','native/engine/tests/feed-process.ts',workbench,'lifecycle'],environment,'schedule');
+  if (lifecycle || background) {
+    await run(process.execPath, ['--import','tsx','native/engine/tests/feed-process.ts',workbench,process.argv[2]],environment,'schedule');
     scheduled = JSON.parse(readFileSync(join(session,'schedule.stdout.log'),'utf8'));
   }
   const hostHome = projectDirectory(workbench, 'host-codex');
@@ -259,6 +305,7 @@ try {
   }
   engine = startEngine(workbench, { ...environment, MIXCAT_CODEX: process.execPath, MIXCAT_HOST_CODEX_HOME: hostHome });
   const ready = await engine.ready;
+  if (background) return verifyBackground(workbench, scheduled);
   // The token is passed to the native host only, never to a page or evidence file.
   for (const phase of (lifecycle ? [] : ['open', 'reopen'])) {
     const reportPath = join(session, phase + '.json');
@@ -266,6 +313,7 @@ try {
       ...environment,
       MIXCAT_ENGINE_READY: JSON.stringify(ready),
       MIXCAT_VERIFY_PANEL_PORT: phase === 'open' ? String(panels.address().port) : '',
+      ...(phase === 'reopen' ? { MIXCAT_VERIFY_ENGINE_PHASE:'notes' } : {}),
       MIXCAT_VERIFY_REPORT: reportPath,
       MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
     }, 'desktop-' + phase);
@@ -273,9 +321,11 @@ try {
     const frontend = report.frontend;
     assert.equal(report.ok, true);
     assert.equal(frontend.source, 'rust-engine');
+    if (phase === 'reopen') assert.ok(frontend.notes, 'Missing notes and shared document checks');
     if (phase === 'open') {
       assert.equal(frontend.panels?.audioMetadata, true);
       assert.equal(frontend.panels?.attachment, true);
+      assert.equal(frontend.panels?.videoPlayback,true);
       const folder = insideProject(session,join(session,'.mixcat','canvases','exports'));
       const files = readdirSync(folder);
       const asset = extension => {
@@ -300,6 +350,9 @@ try {
   }
   if (!lifecycle) assert.equal(summary.launches[0].chromiumVersion, summary.launches[1].chromiumVersion);
   summary.lifecycle = await verifyLifecycle(ready, expected, scheduled);
+}
+try {
+  await verify();
   summary.ok = true;
 } catch (error) {
   summary.error = error instanceof Error ? error.message : String(error);

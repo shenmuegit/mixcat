@@ -3,7 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { closeSync, ftruncateSync, mkdtempSync, openSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { projectDirectory } from '../src/core/paths.js';
-import { mediaFileResponse } from '../src/desktop/panel-media.js';
+import { mediaFileResponse } from './fixtures/legacy-desktop/panel-media.js';
 
 const policy = "default-src 'self'";
 

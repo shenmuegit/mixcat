@@ -143,8 +143,8 @@ impl Surface for Browser {
                 FrameEventKind::RendererTerminated => {
                     page.fail("Comfy 页面进程已退出，请重新打开画布。")
                 }
-                FrameEventKind::NavigationFailed { .. } if event.is_main => {
-                    page.fail("Comfy 页面加载失败，请重新打开画布。")
+                FrameEventKind::NavigationFailed { url } if event.is_main => {
+                    page.navigation_failed(&url)
                 }
                 _ => {}
             }

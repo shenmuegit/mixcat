@@ -7,9 +7,9 @@ import '../src/core/feed-runtime.js';
 import { projectDirectory } from '../src/core/paths.js';
 import { FeedStore } from '../src/core/feed-store.js';
 import { FeedCollections } from '../src/core/feed-collections.js';
-import type { CoreWorkerRequest } from '../src/shared/worker.js';
+import type { CoreWorkerRequest } from './fixtures/legacy-desktop/worker-protocol.js';
 
-// Exercise the actual worker message handler at Electron's parentPort boundary.
+// Preserve the retired worker's parentPort contract as a migration oracle.
 test('internal power resume awaits initialization and remains independent of project commands', async () => {
   const root = mkdtempSync(resolve(projectDirectory(process.cwd(), '.runtime', 'tests'), 'feed-worker-'));
   const store = new FeedStore(root), collections = new FeedCollections(store);
@@ -25,7 +25,7 @@ test('internal power resume awaits initialization and remains independent of pro
   const oldArgs = process.argv, oldPort = (process as any).parentPort;
   process.argv = [oldArgs[0], 'worker.ts', root, 'fixture', root]; (process as any).parentPort = port;
   try {
-    await import('../src/core/worker.js');
+    await import('./fixtures/legacy-desktop/core-worker.js');
     const early = await send({ id: 'early-power', systemEvent: 'power-resume' }); assert.equal(early.result, true); assert.equal(early.error, undefined);
     await wait(message => message.type === 'ready');
     const first = await send({ id: 'query-first', envelope: { id: 'query-first', command: { type: 'list_feed_runs', collectionId: c.id } } });

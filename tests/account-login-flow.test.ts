@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { WorkflowEngine } from '../src/core/engine.js';
 import { projectDirectory } from '../src/core/paths.js';
-import { openAccountLoginUrl } from '../src/desktop/policy.js';
+import { openAccountLoginUrl } from './fixtures/legacy-desktop/policy.js';
 import { accountFixture } from './account-fixture.js';
 import { deferred, until } from './runtime-fixture.js';
 
