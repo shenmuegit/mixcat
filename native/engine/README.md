@@ -4,7 +4,7 @@
 
 ## 任务、命令和更新
 
-连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。带有尚未接入的节点工具、计划、技能或插件的请求会得到明确错误。附件、工作项上下文和条件边协作由后续迁移批次接入。
+连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。带有尚未接入的节点工具、计划、技能或插件的请求会得到明确错误。附件和工作项上下文由后续迁移批次接入。
 
 以下请求分别用于发送消息和等待该项目的下一次更新。订阅携带上次收到的 generation 和 revision，返回完整 `AppUpdate`，十秒内无变化时返回 `null`。客户端可用最新版本继续等待。断开客户端连接只结束该连接的读取。原生执行中断且结果无法确认时，引擎将任务置为 `needs_reconciliation`，等待核对。
 
@@ -14,6 +14,14 @@
 ```
 
 运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test workflow` 验证已有项目执行、控制、重连和原版重新读取。测试使用工作台内的临时项目、测试账号和受控 stdio 子进程。
+
+## 条件边与节点消息
+
+引擎为有条件边或授权工具的普通节点提供本机 Mixcat MCP 连接。出边名称按原有边编号与目标节点编号生成。写入时核对来源节点、Thread、Turn 和调用编号。消息、接收任务和双方历史在同一项目事务提交，提交成功才返回受理回执。同一发送节点重复使用相同请求编号和内容会得到原回执。接收方可在发送方结束前开始执行。同一节点的来信按顺序进入原会话，需要明确回复时在反向条件边上提供 `reply_to`。
+
+按节点授权提供 `get_project_context`、`get_delivery`、`read_history` 和 `complete_task`。成果文件写入 `.mixcat/artifacts/<任务编号>.json`，执行结束以原生轮次的终态为准。请求原生能力目录、发送附件或引用工作项会提示尚待接入。
+
+运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test mcp_workflow`，用真实本机 HTTP 和受控 Codex 验证发送、重放、回复、成果保存、原版读取和引擎重启后的消息记录。
 
 ## 项目写入库
 

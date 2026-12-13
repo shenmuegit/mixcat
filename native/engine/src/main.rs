@@ -1,7 +1,11 @@
 mod commands;
 mod connection;
+mod delivery;
 mod files;
 mod history;
+mod mcp;
+mod mcp_reads;
+mod mcp_transport;
 mod native_session;
 mod paths;
 mod project;

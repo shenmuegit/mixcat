@@ -7,6 +7,9 @@ async function serve() {
   let sequence = 0;
   let authenticated = false;
   const active = new Map();
+  const collaboration = existsSync('enable-edge-test');
+  const edgeTest = collaboration ? await import('./edge-session.mjs') : null;
+  const endpoints = new Map();
   const input = createInterface({ input: process.stdin });
   input.on('close', () => process.exit(0));
   input.on('line', line => {
@@ -22,6 +25,15 @@ async function serve() {
     if (method === 'model/list') return reply({data: [], nextCursor: null});
     if (method === 'thread/start' || method === 'thread/resume') {
       if (!authenticated) return write({id, error: {code: -32000, message: 'Login required'}});
+      if (collaboration) {
+        const endpoint = params.config.mcp_servers?.mixcat;
+        if (!endpoint?.enabled || !endpoint?.required || !endpoint.http_headers?.Authorization) {
+          return write({id, error: {code: -32000, message: 'Missing MCP endpoint'}});
+        }
+        const threadId = params.threadId ?? 'thread-new';
+        endpoints.set(threadId, endpoint);
+        return reply({thread:{id:threadId},model:'fixture'});
+      }
       if (existsSync('hold-thread')) {
         appendFileSync('thread-pending', method);
         const gate = setInterval(() => {
@@ -47,6 +59,14 @@ async function serve() {
     notify('turn/started', {threadId, turn});
     if (existsSync('exit-before-reply')) return process.exit(3);
     reply({turn});
+    if (collaboration) {
+      const { run } = edgeTest;
+      run(endpoints.get(threadId), threadId, turnId, params.input, notify).catch(error => {
+        appendFileSync('edge-failure', String(error.message));
+        notify('turn/completed', {threadId, turn: {...turn,status:'failed'}});
+      });
+      return;
+    }
     if (existsSync('disconnect-native')) return setTimeout(() => process.exit(3), 200);
     const timer = setInterval(() => {
       if (existsSync('release-turn')) finish('completed');
