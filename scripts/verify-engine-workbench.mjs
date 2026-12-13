@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { openSync, closeSync, copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { openSync, closeSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
+import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
 import { bundledEngine } from './desktop-binaries.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const lifecycle = process.argv[2] === 'lifecycle';
 const scratch = projectDirectory(root, '.runtime', 'migration-task1');
 const session = mkdtempSync(join(projectDirectory(scratch, 'engine-workbench'), 'run-'));
 const temporary = projectDirectory(session, 'temporary');
@@ -94,7 +96,7 @@ function startEngine(workbench, env = environment) {
   return { child, ready };
 }
 
-function readProject(ready, projectId) {
+function readCommand(ready, command) {
   return new Promise((done, fail) => {
     const [host, port] = ready.address.split(':');
     const socket = createConnection({ host, port: Number(port) });
@@ -108,7 +110,7 @@ function readProject(ready, projectId) {
     socket.setTimeout(10_000, () => finish(Error('The background snapshot exceeded its deadline.')));
     socket.once('error', () => finish(Error('Could not read the continuing engine.')));
     socket.once('connect', () => socket.write(JSON.stringify({ token: ready.token, id,
-      envelope: { id, command: { type: 'snapshot', projectId, background: true } },
+      envelope: { id, command },
     }) + '\n'));
     socket.on('data', chunk => {
       buffer += chunk.toString('utf8');
@@ -116,21 +118,48 @@ function readProject(ready, projectId) {
       if (newline < 0) return;
       try {
         const reply = JSON.parse(buffer.slice(0, newline));
-        if (reply.id !== id || reply.error || !reply.result?.snapshot?.selected) throw Error('Invalid background snapshot.');
-        finish(null, reply.result.snapshot.selected);
+        if (reply.id !== id || reply.error || !reply.result?.snapshot) throw Error('Invalid background snapshot.');
+        finish(null, reply.result);
       } catch { finish(Error('The continuing engine did not return the project.')); }
     });
     socket.once('end', () => finish(Error('The background snapshot ended without a reply.')));
   });
 }
 
-async function verifyLifecycle(ready, expected) {
+async function readProject(ready, projectId) {
+  return (await readCommand(ready,{ type:'snapshot', projectId, background:true })).snapshot.selected;
+}
+
+async function scheduledResult(ready, scheduled, closedAt) {
+  const due = Date.parse(scheduled.at);
+  assert(due > closedAt, 'The desktop must be closed before the scheduled trigger');
+  const deadline = due + 60_000;
+  while (Date.now() <= deadline) {
+    if (Date.now() >= due) {
+      const {feed} = await readCommand(ready, {type:'list_feed_runs', collectionId:scheduled.collectionId});
+      const completed = feed.runs.items.find(run=>run.trigger==='schedule' && run.status==='completed');
+      if (completed) {
+        assert(Date.parse(completed.createdAt) >= closedAt);
+        const results = await readCommand(ready, {type:'list_feed_results', collectionId:scheduled.collectionId, runId:completed.id});
+        assert.equal(results.feed.results.items.length, 1);
+        return { collectionId:scheduled.collectionId, runId:completed.id, entryId:results.feed.results.items[0].entryId,
+          dueAt:scheduled.at, closedAt:new Date(closedAt).toISOString(), completedAt:completed.completedAt };
+      }
+    }
+    await new Promise(done=>setTimeout(done, Math.max(100,Math.min(1000, due-Date.now()))));
+  }
+  throw Error('The scheduled collection did not complete while the workbench was closed.');
+}
+
+async function verifyLifecycle(ready, expected, scheduled) {
   const launches = [];
+  let collection;
   for (const phase of ['running', 'completed']) {
     const reportPath = join(session, 'workflow-' + phase + '.json');
     await run(desktopBinary, [], {
       ...environment,
-      MIXCAT_ENGINE_READY: JSON.stringify(ready),
+      ...(lifecycle ? { MIXCAT_VERIFY_WORKBENCH: ready.workbench, MIXCAT_VERIFY_ENGINE_BINARY: engineBinary }
+        : { MIXCAT_ENGINE_READY: JSON.stringify(ready) }),
       MIXCAT_VERIFY_REPORT: reportPath,
       MIXCAT_VERIFY_ENGINE_PHASE: phase,
       MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
@@ -141,9 +170,11 @@ async function verifyLifecycle(ready, expected) {
     assert.equal(report.frontend.workflow.phase, phase);
     assert.equal(report.frontend.workflow.threadId, 'thread-existing');
     assert.equal(report.frontend.workflow.turnId, 'turn-1');
+    if (lifecycle) assert.equal(report.enginePid, engine.child.pid);
     assert.equal(engine.child.exitCode, null);
     launches.push(report);
     if (phase === 'running') {
+      const closedAt = Date.now();
       const before = await readProject(ready, expected.project.id);
       const task = before.tasks.find(task => task.id === report.frontend.workflow.taskId);
       assert.equal(task.status, 'running');
@@ -160,23 +191,56 @@ async function verifyLifecycle(ready, expected) {
         await new Promise(done => setTimeout(done, 100));
       }
       assert.equal(completed, true, 'the same task finishes while no desktop is running');
+      if (scheduled) collection = await scheduledResult(ready, scheduled, closedAt);
     }
   }
   const started = launches[0].frontend.workflow, restored = launches[1].frontend.workflow;
   assert.equal(restored.taskId, started.taskId);
   assert.equal(restored.output, '独立引擎执行完成');
   assert.equal(launches[0].chromiumVersion, launches[1].chromiumVersion);
+  if (collection) {
+    const visible = launches[1].frontend.scheduled;
+    assert.equal(visible?.runId, collection.runId);
+    assert.equal(visible.entryId, collection.entryId);
+    assert.equal(visible.collectionId, collection.collectionId);
+    assert.equal(visible.rendered,true);
+  }
   return { enginePid: engine.child.pid, taskId: started.taskId, threadId: started.threadId,
-    turnId: started.turnId, completedWhileClosed: true, launches };
+    turnId: started.turnId, completedWhileClosed: true, collection, launches };
 }
 
 const summary = { ok: false, platform: process.platform, source: 'rust-engine', launches: [] };
 let engine;
+let panels;
 try {
   const workbench = projectDirectory(session, 'workbench');
   await run(process.execPath, ['--import', 'tsx', 'native/engine/tests/generate-project.ts', workbench], environment, 'generate-project');
   const expected = JSON.parse(readFileSync(join(workbench, 'expected.json'), 'utf8')).snapshot.selected;
   const projectRoot = insideProject(workbench, expected.project.root);
+  if (!lifecycle) {
+    panels = createServer((request,response) => {
+      response.writeHead(200, { 'Content-Type': 'text/html' });
+      response.end('<title>Mixcat ' + (request.url === '/one' ? 'One' : 'Two') + '</title><p>panel</p>');
+    });
+    await new Promise((done,fail) => panels.once('error',fail).listen(0,'127.0.0.1',done));
+    writeFileSync(insideProject(workbench, join(projectRoot,'panel.html')), '<body><script src="./sibling.js"></script>');
+    writeFileSync(insideProject(workbench, join(projectRoot,'sibling.js')), 'document.body.dataset.proof="Mixcat";');
+    // One second of silence in a PCM WAV file.
+    const wav = Buffer.alloc(8044,128);
+    wav.write('RIFF',0); wav.writeUInt32LE(8036,4); wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16);
+    wav.writeUInt16LE(1,20); wav.writeUInt16LE(1,22); wav.writeUInt32LE(8000,24); wav.writeUInt32LE(8000,28);
+    wav.writeUInt16LE(1,32); wav.writeUInt16LE(8,34); wav.write('data',36); wav.writeUInt32LE(8000,40);
+    const source = insideProject(workbench, join(projectRoot,'sound.wav'));
+    writeFileSync(source, wav);
+    const { tsImport } = await import('tsx/esm/api');
+    const { importAttachment } = await tsImport('../src/desktop/panel-files.ts', import.meta.url);
+    environment.MIXCAT_VERIFY_AUDIO = importAttachment(projectRoot, source, expected.nodes[0].id).mixcatAttachment.artifact_id;
+  }
+  let scheduled;
+  if (lifecycle) {
+    await run(process.execPath, ['--import','tsx','native/engine/tests/feed-process.ts',workbench,'lifecycle'],environment,'schedule');
+    scheduled = JSON.parse(readFileSync(join(session,'schedule.stdout.log'),'utf8'));
+  }
   const hostHome = projectDirectory(workbench, 'host-codex');
   writeFileSync(join(hostHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'fixture-access', account_id: 'fixture-account' } }));
   for (const directory of [workbench, projectRoot]) {
@@ -185,11 +249,12 @@ try {
   engine = startEngine(workbench, { ...environment, MIXCAT_CODEX: process.execPath, MIXCAT_HOST_CODEX_HOME: hostHome });
   const ready = await engine.ready;
   // The token is passed to the native host only, never to a page or evidence file.
-  for (const phase of ['open', 'reopen']) {
+  for (const phase of (lifecycle ? [] : ['open', 'reopen'])) {
     const reportPath = join(session, phase + '.json');
     await run(desktopBinary, [], {
       ...environment,
       MIXCAT_ENGINE_READY: JSON.stringify(ready),
+      MIXCAT_VERIFY_PANEL_PORT: phase === 'open' ? String(panels.address().port) : '',
       MIXCAT_VERIFY_REPORT: reportPath,
       MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
     }, 'desktop-' + phase);
@@ -197,6 +262,20 @@ try {
     const frontend = report.frontend;
     assert.equal(report.ok, true);
     assert.equal(frontend.source, 'rust-engine');
+    if (phase === 'open') {
+      assert.equal(frontend.panels?.audioMetadata, true);
+      assert.equal(frontend.panels?.attachment, true);
+      const folder = insideProject(session,join(session,'.mixcat','canvases','exports'));
+      const files = readdirSync(folder);
+      const asset = extension => {
+        const file = files.find(name => name.endsWith(extension));
+        assert.ok(file, 'Missing completed canvas export ' + extension);
+        return readFileSync(insideProject(folder, join(folder, file)));
+      };
+      assert.equal(JSON.parse(asset('.excalidraw')).type,'excalidraw');
+      assert.equal(asset('.png').readUInt32BE(0),0x89504e47);
+      assert.match(asset('.svg').toString(), /<svg/);
+    }
     assert.equal(frontend.engineProject.id, expected.project.id);
     assert.equal(frontend.engineProject.name, expected.project.name);
     assert.equal(frontend.engineProject.root, expected.project.root);
@@ -208,13 +287,14 @@ try {
     assert.equal(engine.child.exitCode, null);
     summary.launches.push({ phase, exitCode: 0, engineStillRunning: true, ...report });
   }
-  assert.equal(summary.launches[0].chromiumVersion, summary.launches[1].chromiumVersion);
-  summary.lifecycle = await verifyLifecycle(ready, expected);
+  if (!lifecycle) assert.equal(summary.launches[0].chromiumVersion, summary.launches[1].chromiumVersion);
+  summary.lifecycle = await verifyLifecycle(ready, expected, scheduled);
   summary.ok = true;
 } catch (error) {
   summary.error = error instanceof Error ? error.message : String(error);
   process.exitCode = 1;
 } finally {
+  panels?.close();
   if (engine?.child.pid && engine.child.exitCode === null) {
     const stopped = new Promise(resolveExit => engine.child.once('exit', resolveExit));
     if (engine.child.kill()) await stopped;

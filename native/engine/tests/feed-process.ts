@@ -26,7 +26,7 @@ try {
       initial.capabilitiesSnapshot={model:'fixture',reasoningEffort:'high',skills:[],plugins:[]};
     }
     service.saveRun(initial);
-    const at=new Date((Math.floor(Date.now()/60000)+(live?2:-1))*60000).toISOString();
+    const at=new Date((Math.floor(Date.now()/60000)+(live?2:mode==='lifecycle'?3:-1))*60000).toISOString();
     collection.schedule={frequency:'daily',timeZone:'UTC',time:at.slice(11,16),enabled:true};
     collection.scheduleRevision=1;
     collection.nextDueAt=at;

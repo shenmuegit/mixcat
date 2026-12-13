@@ -10,6 +10,9 @@ on:
       - scripts/verify-engine-workbench.mjs
       - scripts/desktop-binaries.ts
       - tests/desktop-binaries.test.ts
+      - scripts/build-comfy-guest.mjs
+      - tests/desktop-commands.test.ts
+      - tests/comfy-restore.test.ts
       - tests/engine-workbench-bridge.test.ts
       - scripts/tauri-cef-runtime.ts
       - tests/rust-workbench-bridge.test.ts
@@ -151,12 +154,20 @@ jobs:
         run: |
           node --import tsx --test tests/desktop-binaries.test.ts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop engine_connection
+          cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/verify-engine-workbench.mjs
           $code = $LASTEXITCODE
           $summary = Get-ChildItem -LiteralPath .runtime/migration-task1/engine-workbench -Filter summary.json -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if ($summary) { Copy-Item -LiteralPath $summary.FullName -Destination .runtime/migration-task1/evidence/engine-workbench.json }
+          exit $code
+
+      - name: Submit in React, exit and recover the scheduled run
+        run: |
+          node scripts/verify-rust-desktop.mjs lifecycle
+          $code = $LASTEXITCODE
+          $summary = Get-ChildItem -LiteralPath .runtime/migration-task1/engine-workbench -Filter summary.json -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if ($summary) { Copy-Item -LiteralPath $summary.FullName -Destination .runtime/migration-task1/evidence/lifecycle.json }
           exit $code
 
       - name: Summarize macOS application crash

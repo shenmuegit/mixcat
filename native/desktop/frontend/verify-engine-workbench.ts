@@ -28,6 +28,7 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
   if (receipt.status !== 'succeeded' || receipt.result?.snapshot.selected?.project.id !== project.id)
     throw Error('独立引擎没有确认项目快照的读取回执。');
   const frontend = await verifyWorkbench({ projectName: project.name, nodeId: node.id, nodeName: node.name });
+  const panels = !phase && await (await import('./verify-panels')).verifyPanels(api, project.id, node.id, project.root);
   let workflow;
   if (phase) {
     let current: AppSnapshot = reply.snapshot;
@@ -56,7 +57,28 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
       };
     } finally { unsubscribe(); }
   }
-  return { ...frontend, source: 'rust-engine', engineProject: {
+  let scheduled;
+  if (phase === 'completed') {
+    const value = await api.command({ id:crypto.randomUUID(), command:{ type:'feed_snapshot' } });
+    const collection = value.feed?.snapshot.collections.find(item => item.name === '定时验证');
+    if (collection) {
+      const collectionId = collection.id;
+      const runs = await api.command({ id:crypto.randomUUID(), command:{ type:'list_feed_runs',collectionId } });
+      const run = runs.feed?.runs?.items.find(item => item.trigger === 'schedule' && item.status === 'completed');
+      if (!run) throw Error('未找到工作台关闭期间完成的定时采集。');
+      const results = await api.command({ id:crypto.randomUUID(), command:{ type:'list_feed_results',collectionId,runId:run.id } });
+      const entryId = results.feed?.results?.items[0]?.entryId;
+      if (!entryId) throw Error('未能回读同一条定时采集的成果。');
+      const feed = await waitFor(() => document.querySelector<HTMLButtonElement>('.rail-section[aria-label="信息流"]'), '信息流入口');
+      feed.click();
+      const card = await waitFor(() => [...document.querySelectorAll<HTMLButtonElement>('.feed-home button')]
+        .find(item => item.offsetWidth > 0 && item.textContent?.includes(collection.name)) ?? null, '信息流采集记录');
+      card.click();
+      await waitFor(() => document.querySelector('.feed-detail-page')?.textContent?.includes('已保存'), '定时任务的原生回复');
+      scheduled = { collectionId,runId:run.id,entryId,rendered:true };
+    }
+  }
+  return { ...frontend, scheduled, panels, source: 'rust-engine', engineProject: {
     id: project.id, name: project.name, root: project.root, nodeId: node.id, nodeName: node.name,
     taskIds: selected.tasks.map(task => task.id),
     conversation: (selected.conversation ?? []).map(entry => ({ id: entry.id, text: entry.text })),

@@ -105,9 +105,9 @@
 
 ## 6　接入正式 React 工作台，验证退出和重连
 
-- [ ] 在任务 1 的宿主选型确定后，用 `src/renderer/desktop-api.ts` 替代验证适配器，在 React 挂载前提供 `window.mixcat`。以 `src/desktop/preload.ts` 和 `DesktopApi` 为对照，从真实宿主实现命令、命令状态查询、快照订阅和现有桌面能力。文件选择、托盘、网页面板和 ComfyUI 页面交互归桌面侧，任务及调度归引擎侧。
-- [ ] 在 `native/desktop/src/engine_connection.rs` 接通引擎的其余接口。工作台打开时连接运行中的引擎，需要时启动引擎。关闭客户端时解除订阅并释放桌面资源。重连时先订阅并暂存到达的更新，再读取快照，用 `src/shared/snapshots.ts` 的 `mergeUpdate` 按版本合并。遇到缺失的更新就重新读取该项目状态。
-- [ ] 扩展 `node scripts/verify-rust-desktop.mjs lifecycle`。从 React 工作台启动一条实际工作流，记录任务和引擎进程标识。在执行中退出桌面宿主，观察后台继续处理，重新打开后在页面核对同一任务的最新进度。另一项定时计划在窗口关闭期间到期，重新打开后核对引擎保存的同一条运行记录。两端通过后提交正式桥接。
+- [x] 在任务 1 的宿主选型确定后，用 `src/renderer/desktop-api.ts` 替代验证适配器，在 React 挂载前提供 `window.mixcat`。以 `src/desktop/preload.ts` 和 `DesktopApi` 为对照，从真实宿主实现命令、命令状态查询、快照订阅和现有桌面能力。文件选择、托盘、网页面板和 ComfyUI 页面交互归桌面侧，任务及调度归引擎侧。
+- [x] 在 `native/desktop/src/engine_connection.rs` 接通引擎的其余接口。工作台打开时连接运行中的引擎，需要时启动引擎。关闭客户端时解除订阅并释放桌面资源。重连时先订阅并暂存到达的更新，再读取快照，用 `src/shared/snapshots.ts` 的 `mergeUpdate` 按版本合并。遇到缺失的更新就重新读取该项目状态。
+- [x] 扩展 `node scripts/verify-rust-desktop.mjs lifecycle`。从 React 工作台启动一条实际工作流，记录任务和引擎进程标识。在执行中退出桌面宿主，观察后台继续处理，重新打开后在页面核对同一任务的最新进度。另一项定时计划在窗口关闭期间到期，重新打开后核对引擎保存的同一条运行记录。两端通过后提交正式桥接。
 
 ## 7　接入当前用户的登录自启动
 

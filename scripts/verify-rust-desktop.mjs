@@ -126,4 +126,5 @@ async function verifyFrontend() {
 if (!['darwin', 'win32'].includes(process.platform)) throw Error('Use Windows or macOS for this candidate.');
 if (process.argv[2] === 'build') await buildCandidate();
 else if (process.argv[2] === 'frontend') await verifyFrontend();
-else throw Error('Usage: node scripts/verify-rust-desktop.mjs build|frontend');
+else if (process.argv[2] === 'lifecycle') await import('./verify-engine-workbench.mjs');
+else throw Error('Usage: node scripts/verify-rust-desktop.mjs build|frontend|lifecycle');

@@ -1,12 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod comfy;
+mod engine_channels;
 mod engine_connection;
+mod panels;
+mod shell;
 mod verification;
+mod workbench;
+mod workbench_protocol;
 
 use std::{
     env, fs,
     path::{Component, Path, PathBuf},
 };
+use tauri::Manager;
 use tauri::{
     utils::config::AppDirectoriesOverride, webview::PageLoadEvent, RunEvent, WebviewUrl,
     WebviewWindowBuilder,
@@ -73,7 +80,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let requested_profile = env::var_os("MIXCAT_CEF_PROFILE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| workspace.join(".runtime/client/cef-candidate"));
+        .unwrap_or_else(|| workspace.join(".runtime/client/cef"));
     let profile = project_directory(&workspace, &requested_profile)?;
     let temporary = project_directory(&workspace, &profile.join("temporary"))?;
     for name in ["TEMP", "TMP", "TMPDIR"] {
@@ -102,9 +109,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => None,
     };
+    let download_root = report
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or(&workspace)
+        .to_path_buf();
     let verification = Verification::new(report);
-    let engine = if verification.enabled() {
-        engine_connection::EngineConnection::from_environment()?
+    let checking = verification.enabled();
+    let engine = if checking {
+        let connection = engine_connection::EngineConnection::from_environment()?;
+        if let Some(path) = env::var_os("MIXCAT_VERIFY_WORKBENCH") {
+            let workbench = project_directory(&workspace, &PathBuf::from(path))?;
+            let executable = PathBuf::from(
+                env::var_os("MIXCAT_VERIFY_ENGINE_BINARY").ok_or("Missing lifecycle engine")?,
+            )
+            .canonicalize()?;
+            let name = if cfg!(windows) {
+                "mixcat-engine.exe"
+            } else {
+                "mixcat-engine"
+            };
+            if !executable.starts_with(&workspace)
+                || executable.file_name() != Some(std::ffi::OsStr::new(name))
+            {
+                return Err("Verification engine must be in the project".into());
+            }
+            connection.discover(&workbench, executable)?
+        } else {
+            connection
+        }
     } else {
         engine_connection::EngineConnection::from_workspace(&workspace)?
     };
@@ -119,17 +152,45 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .log_file(profile.join("cef.log")),
         )
         .manage(verification)
+        .manage(shell::Shell::new(workspace, checking))
         .manage(engine)
+        .manage(panels::PanelHost::default())
+        .register_asynchronous_uri_scheme_protocol("mixcat-preview", panels::preview_protocol)
+        .manage(std::sync::Mutex::new(workbench::Workbench::default()))
         .invoke_handler(tauri::generate_handler![
             verification::verification_enabled,
             verification::verification_engine_phase,
+            verification::verification_panel,
             verification::complete_verification,
             engine_connection::engine_connected,
             engine_connection::engine_command,
             engine_connection::engine_inspect,
             engine_connection::engine_subscribe,
+            engine_channels::engine_subscribe_feed,
+            engine_channels::engine_channel,
+            comfy::comfy_guest,
+            shell::desktop_theme,
+            shell::desktop_unsaved,
+            shell::desktop_feed_unsaved,
+            shell::desktop_external,
+            shell::choose_directory,
+            panels::panel_command,
+            panels::choose_panel_file,
+            panels::choose_attachments,
+            panels::preview_attachment,
         ])
         .setup(move |app| {
+            let bridge = comfy::desktop(
+                app.handle().clone(),
+                app.state::<engine_connection::EngineConnection>()
+                    .inner()
+                    .clone(),
+            );
+            app.manage(bridge.clone());
+            if !checking {
+                shell::install(app)?;
+                bridge.start()?;
+            }
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Mixcat")
@@ -137,10 +198,39 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .min_inner_size(1100.0, 720.0)
                     .data_directory(profile.join("workbench"))
                     .use_https_scheme(true)
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .on_download(move |view, event| {
+                        if checking
+                            && matches!(
+                                &event,
+                                tauri::webview::DownloadEvent::Finished { success: true, .. }
+                            )
+                        {
+                            view.state::<verification::Verification>().export_finished();
+                        }
+                        if let tauri::webview::DownloadEvent::Requested { destination, .. } = event
+                        {
+                            let Ok(target) = panels::files::download_target(
+                                &download_root,
+                                ".mixcat/canvases/exports",
+                                destination,
+                            ) else {
+                                return false;
+                            };
+                            *destination = target;
+                        }
+                        true
+                    })
                     .on_navigation(|url| {
                         url.scheme() == "https" && url.host_str() == Some("tauri.localhost")
                     })
-                    .on_page_load(move |_, page| {
+                    .on_page_load(move |view, page| {
+                        if page.event() == PageLoadEvent::Started {
+                            let app = view.app_handle();
+                            if let Err(error) = app.state::<panels::PanelHost>().unbind(app) {
+                                eprintln!("Could not reset panel bindings: {error}");
+                            }
+                        }
                         if page.event() == PageLoadEvent::Finished
                             && page.url().host_str() == Some("tauri.localhost")
                         {
@@ -158,6 +248,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         })
         .build(context)?
         .run(|app, event| {
+            shell::handle_event(app, &event);
             if matches!(event, RunEvent::MainEventsCleared) {
                 verification::finish_pending(app);
             }
