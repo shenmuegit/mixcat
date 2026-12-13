@@ -119,6 +119,8 @@ test('project fields retain invalid input and attach errors to the affected fiel
   })()`), '14px/20px');
   assert.equal(await f.evaluate('getComputedStyle(document.querySelector(".template-choice small")).fontVariantNumeric'), 'tabular-nums');
   await f.screenshot('project-form-initial.png');
+  assert.equal(await f.evaluate(`document.querySelector(${JSON.stringify(directory)}).placeholder`), '');
+  assert.doesNotMatch(await f.evaluate('document.querySelector(".project-create-form").innerText'), /创建后检查此模板需要的能力|全部已有时直接进入项目/);
   await f.fill(directory, 'C:/mixcat-issue-342-validation');
   await f.fill(name, invalidName);
   assert.equal(await f.evaluate(`document.querySelector(${JSON.stringify(name)}).value`), invalidName);

@@ -104,7 +104,7 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
           <label htmlFor={directoryId}>项目目录</label>
           <div className="input-with-button">
             <input id={directoryId} ref={directory} required value={root} onChange={event => changeDirectory(event.target.value)}
-              placeholder="选择已有的非 C 盘项目目录" aria-invalid={directoryError ? true : undefined} aria-describedby={directoryError ? `${directoryErrorId} ${directoryHintId}` : directoryHintId} />
+              aria-invalid={directoryError ? true : undefined} aria-describedby={directoryError ? `${directoryErrorId} ${directoryHintId}` : directoryHintId} />
             <button type="button" className="button secondary" onClick={chooseDirectory} disabled={choosing || busy}>{choosing ? '选择中…' : '浏览'}</button>
           </div>
           {directoryError && <p id={directoryErrorId} className="project-create-error" role="alert">{directoryError}</p>}
@@ -121,7 +121,6 @@ function CreateProject({ execute, busy, onClose, onCreated }: { execute: Execute
               <input type="radio" name="template" value={item.id} checked={template === item.id} onChange={() => setTemplate(item.id)} />
             </label>
           )}</div>
-          <p className="field-note">创建后检查此模板需要的能力。全部已有时直接进入项目。</p>
         </fieldset>
       </div>
       {formError && <p className="inline-error" role="alert">{formError}</p>}

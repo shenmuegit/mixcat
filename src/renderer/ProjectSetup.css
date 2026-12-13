@@ -272,10 +272,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.template-choices > .field-note {
-  margin-top: 8px;
-}
-
 .template-progress {
   display: grid;
   gap: 8px;
