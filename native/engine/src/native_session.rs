@@ -19,14 +19,19 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_REQUIRED: &str = "请先在设置中连接并登录客户端 Codex 账号。";
 const ACCOUNT_ERROR: &str = "读取 Codex 登录凭据失败，请在设置中重新登录。";
 
+mod account;
+pub use account::AccountController;
+
 struct Credentials {
     value: Value,
     fingerprint: String,
     account_id: String,
+    label: Value,
 }
 
 struct AccountState {
     client: Option<Arc<CodexClient>>,
+    connected: bool,
     events: Option<thread::JoinHandle<()>>,
     stopping: Arc<AtomicBool>,
 }
@@ -36,6 +41,14 @@ struct AccountOwner {
     executable: PathBuf,
     state: Mutex<AccountState>,
     rejected_host: Arc<Mutex<Option<String>>>,
+    status: Mutex<Value>,
+    changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    reading: Mutex<()>,
+    login: Mutex<Option<account::LoginAttempt>>,
+    weak: OnceLock<Weak<AccountOwner>>,
+    auth_revision: Mutex<u64>,
+    closed: AtomicBool,
+    connecting: Mutex<()>,
 }
 
 struct AccountRecord {
@@ -88,6 +101,11 @@ fn read_credentials(path: &Path, account: &Value) -> Result<Credentials, String>
         value: json!({"accessToken":access,"chatgptAccountId":account_id,"chatgptPlanType":account.get("planType").filter(|value| value.is_string()).cloned().unwrap_or(Value::Null)}),
         fingerprint: format!("{:x}", Sha256::digest(access.as_bytes())),
         account_id: account_id.into(),
+        label: account
+            .get("email")
+            .filter(|value| value.is_string())
+            .cloned()
+            .unwrap_or(json!("Codex 已登录")),
     })
 }
 
@@ -163,11 +181,23 @@ impl AccountOwner {
             executable: executable.into(),
             state: Mutex::new(AccountState {
                 client: None,
+                connected: false,
                 events: None,
                 stopping: Arc::new(AtomicBool::new(false)),
             }),
             rejected_host: Arc::clone(&rejected_host),
+            status: Mutex::new(
+                json!({"connected":false,"authenticated":false,"accountLabel":null,"error":null,"mode":"codex"}),
+            ),
+            changed: Mutex::new(None),
+            reading: Mutex::new(()),
+            login: Mutex::new(None),
+            weak: OnceLock::new(),
+            auth_revision: Mutex::new(0),
+            closed: AtomicBool::new(false),
+            connecting: Mutex::new(()),
         });
+        let _ = owner.weak.set(Arc::downgrade(&owner));
         owners.insert(
             key,
             AccountRecord {
@@ -178,57 +208,187 @@ impl AccountOwner {
         Ok(owner)
     }
 
-    fn credentials(&self, refresh: bool, rejected: Option<&str>) -> Result<Credentials, String> {
+    fn account_client(&self) -> Result<Arc<CodexClient>, String> {
+        let _connecting = self.connecting.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
+            return Err("客户端账号连接已关闭。".into());
+        }
         let mut state = self.state.lock().unwrap();
-        let (path, own) = auth_source(&self.workbench)?;
-        let mut account = Value::Null;
-        if own {
-            if state.client.is_none() {
-                let client = Arc::new(CodexClient::with_server_requests(CodexOptions {
-                    executable: self.executable.clone(),
-                    cwd: self.workbench.clone(),
-                    home: self.workbench.join(".runtime/client/account"),
-                }));
-                client.connect().map_err(|_| ACCOUNT_ERROR)?;
-                let events = client.take_events().ok_or(ACCOUNT_ERROR)?;
-                let native = Arc::clone(&client);
-                let stopping = Arc::clone(&state.stopping);
-                let worker = thread::Builder::new()
-                    .name("mixcat-account-events".into())
-                    .spawn(move || {
-                        while !stopping.load(Ordering::Acquire) {
-                            let event = match events.recv_timeout(Duration::from_millis(100)) {
-                                Ok(event) => event,
-                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                            };
-                            match event {
-                                CodexEvent::ServerRequest { method, token, .. }
-                                    if method == "currentTime/read" =>
-                                {
-                                    let _ = native.respond(&token, current_time());
+        if state.connected {
+            return Ok(Arc::clone(state.client.as_ref().unwrap()));
+        }
+        let old = state.client.take();
+        let old_events = state.events.take();
+        let stopping = Arc::clone(&state.stopping);
+        drop(state);
+        if let Some(old) = old {
+            old.close().map_err(|_| "旧账号连接关闭失败，请重试。")?;
+        }
+        if let Some(events) = old_events {
+            if events.thread().id() != thread::current().id() {
+                events.join().map_err(|_| "账号事件处理异常退出。")?;
+            }
+        }
+        if self.closed.load(Ordering::Acquire) {
+            return Err("客户端账号连接已关闭。".into());
+        }
+        let client = Arc::new(CodexClient::with_server_requests(CodexOptions {
+            executable: self.executable.clone(),
+            cwd: self.workbench.clone(),
+            home: self.workbench.join(".runtime/client/account"),
+        }));
+        if client.connect().is_err() {
+            self.publish(|status| {
+                status["connected"] = json!(false);
+                status["authenticated"] = json!(false);
+                status["error"] = json!("Codex 账号连接失败，请重试连接。");
+            });
+            return Err("Codex 账号连接失败，请重试连接。".into());
+        }
+        let events = client.take_events().ok_or(ACCOUNT_ERROR)?;
+        let native = Arc::clone(&client);
+        let owner = self.weak.get().unwrap().clone();
+        let mut state = self.state.lock().unwrap();
+        if self.closed.load(Ordering::Acquire) {
+            drop(state);
+            let _ = client.close();
+            return Err("客户端账号连接已关闭。".into());
+        }
+        state.client = Some(Arc::clone(&client));
+        state.connected = true;
+        let worker = thread::Builder::new()
+            .name("mixcat-account-events".into())
+            .spawn(move || {
+                while !stopping.load(Ordering::Acquire) {
+                    let event = match events.recv_timeout(Duration::from_millis(100)) {
+                        Ok(event) => event,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    match event {
+                        CodexEvent::ServerRequest { method, token, .. }
+                            if method == "currentTime/read" =>
+                        {
+                            let _ = native.respond(&token, current_time());
+                        }
+                        CodexEvent::ServerRequest { token, .. } => {
+                            let _ = native.reject(
+                                &token,
+                                json!({"code":-32601,"message":"账号连接不执行项目请求。"}),
+                            );
+                        }
+                        CodexEvent::Disconnected { .. } => {
+                            if let Some(owner) = owner.upgrade() {
+                                owner.account_disconnected(&native);
+                            }
+                            break;
+                        }
+                        CodexEvent::Notification { method, params } => {
+                            if let Some(owner) = owner.upgrade() {
+                                if owner.current_account_client(&native) {
+                                    owner.account_notification(&method, &params);
                                 }
-                                CodexEvent::ServerRequest { token, .. } => {
-                                    let _ = native.reject(
-                                        &token,
-                                        json!({"code":-32601,"message":"账号连接不执行项目请求。"}),
-                                    );
-                                }
-                                CodexEvent::Disconnected { .. } => break,
-                                _ => {}
                             }
                         }
-                    })
-                    .map_err(|_| ACCOUNT_ERROR)?;
-                state.client = Some(client);
-                state.events = Some(worker);
-            }
-            let result = state
+                    }
+                }
+            })
+            .map_err(|_| ACCOUNT_ERROR)?;
+        state.events = Some(worker);
+        drop(state);
+        self.publish(|status| {
+            status["connected"] = json!(true);
+            status["error"] = Value::Null;
+        });
+        Ok(client)
+    }
+
+    fn current_account_client(&self, client: &Arc<CodexClient>) -> bool {
+        let state = self.state.lock().unwrap();
+        !self.closed.load(Ordering::Acquire)
+            && state.connected
+            && state
                 .client
                 .as_ref()
-                .unwrap()
+                .is_some_and(|current| Arc::ptr_eq(current, client))
+    }
+
+    fn account_disconnected(&self, client: &Arc<CodexClient>) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if self.closed.load(Ordering::Acquire)
+                || !state
+                    .client
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, client))
+            {
+                return;
+            }
+            state.connected = false;
+        }
+        *self.auth_revision.lock().unwrap() += 1;
+        *self.login.lock().unwrap() = None;
+        self.publish(|status| {
+            status["connected"] = json!(false);
+            status["authenticated"] = json!(false);
+            status["accountLabel"] = Value::Null;
+            status["error"] = json!("Codex 账号连接已断开，请重试连接。");
+            status.as_object_mut().unwrap().remove("login");
+        });
+    }
+
+    fn credentials(&self, refresh: bool, rejected: Option<&str>) -> Result<Credentials, String> {
+        let _reading = self.reading.lock().unwrap();
+        loop {
+            if self.closed.load(Ordering::Acquire) {
+                return Err("客户端账号连接已关闭。".into());
+            }
+            let revision = *self.auth_revision.lock().unwrap();
+            let result = self.read_account(refresh, rejected);
+            let current = self.auth_revision.lock().unwrap();
+            if self.closed.load(Ordering::Acquire) {
+                return Err("客户端账号连接已关闭。".into());
+            }
+            if *current != revision {
+                continue;
+            }
+            let changed = self.update_status(|status| match &result {
+                Ok(credentials) => {
+                    status["connected"] = json!(true);
+                    status["authenticated"] = json!(true);
+                    status["accountLabel"] = credentials.label.clone();
+                    status["error"] = Value::Null;
+                }
+                Err(error) => {
+                    status["authenticated"] = json!(false);
+                    status["accountLabel"] = Value::Null;
+                    status["error"] = if error == LOGIN_REQUIRED {
+                        Value::Null
+                    } else {
+                        json!("读取 Codex 账号失败，请重试连接或重新登录。")
+                    };
+                }
+            });
+            drop(current);
+            drop(_reading);
+            if changed {
+                self.notify_changed();
+            }
+            return result;
+        }
+    }
+
+    fn read_account(&self, refresh: bool, rejected: Option<&str>) -> Result<Credentials, String> {
+        let (path, own) = auth_source(&self.workbench)?;
+        let mut account = Value::Null;
+        if own || !path.try_exists().map_err(|_| ACCOUNT_ERROR)? {
+            let client = self.account_client()?;
+            let result = client
                 .rpc("account/read", json!({"refreshToken":refresh}), RPC_TIMEOUT)
                 .map_err(|_| ACCOUNT_ERROR)?;
+            if !self.current_account_client(&client) {
+                return Err("客户端账号连接已关闭或更换。".into());
+            }
             account = result["account"].clone();
             if !account.is_object() {
                 return Err(LOGIN_REQUIRED.into());
@@ -243,20 +403,57 @@ impl AccountOwner {
             *rejected_host = Some(credentials.fingerprint);
             return Err("Codex 登录凭据已失效，请在设置中重新登录。".into());
         }
+        drop(rejected_host);
         Ok(credentials)
+    }
+
+    fn publish(&self, update: impl FnOnce(&mut Value)) {
+        if self.update_status(update) {
+            self.notify_changed();
+        }
+    }
+
+    fn update_status(&self, update: impl FnOnce(&mut Value)) -> bool {
+        let mut status = self.status.lock().unwrap();
+        let before = status.clone();
+        update(&mut status);
+        *status != before
+    }
+
+    fn notify_changed(&self) {
+        let callback = self.changed.lock().unwrap().clone();
+        if let Some(callback) = callback {
+            callback();
+        }
+    }
+
+    fn close(&self) -> Result<(), String> {
+        self.closed.store(true, Ordering::Release);
+        let (client, events) = {
+            let mut state = self.state.lock().unwrap();
+            state.stopping.store(true, Ordering::Release);
+            (state.client.clone(), state.events.take())
+        };
+        let result = client
+            .as_ref()
+            .map(|client| {
+                client
+                    .close()
+                    .map_err(|_| "客户端账号连接关闭失败。".to_owned())
+            })
+            .unwrap_or(Ok(()));
+        if let Some(events) = events {
+            if events.thread().id() != thread::current().id() {
+                events.join().map_err(|_| "账号事件处理异常退出。")?;
+            }
+        }
+        result
     }
 }
 
 impl Drop for AccountOwner {
     fn drop(&mut self) {
-        let state = self.state.get_mut().unwrap();
-        state.stopping.store(true, Ordering::Release);
-        if let Some(client) = &state.client {
-            let _ = client.close();
-        }
-        if let Some(events) = state.events.take() {
-            let _ = events.join();
-        }
+        let _ = self.close();
     }
 }
 
@@ -270,6 +467,7 @@ pub struct NativeSession {
     client: Arc<CodexClient>,
     account: Arc<AccountOwner>,
     project: PathBuf,
+    root: PathBuf,
     injected: Arc<Mutex<SessionAccount>>,
     account_operation: Mutex<()>,
     efforts: Mutex<HashMap<String, Option<String>>>,
@@ -314,6 +512,14 @@ fn default_effort(models: &[Value], model: &str) -> Option<String> {
 impl NativeSession {
     pub fn rpc(&self, method: &str, params: Value) -> Result<Value, CodexError> {
         self.client.rpc(method, params, RPC_TIMEOUT)
+    }
+    pub fn rpc_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, CodexError> {
+        self.client.rpc(method, params, timeout)
     }
     fn model_catalog(&self) -> Result<Vec<Value>, String> {
         let mut models = Vec::new();
@@ -374,13 +580,37 @@ impl NativeSession {
         project: &Path,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        Self::connect_at(workbench, project, &project.join(".mixcat/codex"), on_event)
+        Self::open(
+            workbench,
+            project,
+            &project.join(".mixcat/codex"),
+            true,
+            on_event,
+        )
     }
 
     pub fn connect_at(
         workbench: &Path,
         project: &Path,
         home: &Path,
+        on_event: impl Fn(CodexEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::open(workbench, project, home, false, on_event)
+    }
+
+    pub fn respond(
+        &self,
+        token: &mixcat_engine::codex::CodexServerRequestToken,
+        result: Value,
+    ) -> Result<(), CodexError> {
+        self.client.respond(token, result)
+    }
+
+    fn open(
+        workbench: &Path,
+        project: &Path,
+        home: &Path,
+        interactive: bool,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
         crate::paths::check_root(workbench)?;
@@ -413,7 +643,12 @@ impl NativeSession {
                     Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
-                if let CodexEvent::ServerRequest { ref params, .. } = event {
+                if let CodexEvent::ServerRequest { ref params,ref method, .. } = event {
+                    if interactive && (matches!(method.as_str(),"item/commandExecution/requestApproval"|"item/fileChange/requestApproval"|"execCommandApproval"|"applyPatchApproval"|"item/tool/requestUserInput"|"item/permissions/requestApproval") ||
+                        method=="mcpServer/elicitation/request" && matches!(params["mode"].as_str(),Some("url"|"form"|"openai/form"|"openaiForm"))){
+                        on_event(event);
+                        continue;
+                    }
                     let thread_id = params["threadId"].clone();
                     let turn_id = params["turnId"].clone();
                     if let Err(message) = Self::answer_request(&native, &account_owner, &account_state, event) {
@@ -433,6 +668,7 @@ impl NativeSession {
             client,
             account,
             project: project_identity,
+            root: project.to_owned(),
             injected,
             account_operation: Mutex::new(()),
             efforts: Mutex::new(HashMap::new()),
@@ -508,16 +744,22 @@ impl NativeSession {
         if !node.is_object() {
             return Err("任务缺少节点配置快照。".into());
         }
-        if ["skills", "plugins"].iter().any(|field| {
-            node[*field]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-        }) {
+        if feed
+            && ["skills", "plugins"].iter().any(|field| {
+                node[*field]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty())
+            })
+        {
             return Err(
                 "当前 Rust 执行入口尚未接入所选技能或插件，请使用现有正式入口执行。".into(),
             );
         }
-        self.ensure_account()?;
+        if !feed && has_selections(node) {
+            crate::capabilities::inputs(self, project, node)?;
+        } else {
+            self.ensure_account()?;
+        }
         let mut effort = node["reasoningEffort"]
             .as_str()
             .filter(|value| !value.is_empty())
@@ -656,11 +898,12 @@ impl NativeSession {
         self.ensure_account()?;
         let native = self.client.info();
         let actual_model = result["model"].as_str();
+        let selections = crate::capabilities::provenance(project, node);
         let provenance = json!({
             "requestedModel":model,"actualModel":actual_model,
             "requestedReasoningEffort":requested_effort,"resolvedReasoningEffort":effort,
             "native":{"executable":native.executable,"version":native.version,"initialize":native.initialize},
-            "skills":[],"plugins":[]
+            "skills":selections["skills"],"plugins":selections["plugins"]
         });
         let configuration = result.get("sandbox").filter(|sandbox| !sandbox.is_null()).map(|sandbox| {
             let policy = result["approvalPolicy"].as_str().unwrap_or("原生默认");
@@ -702,6 +945,21 @@ impl NativeSession {
                 json!({"type":"text","text":format!("{}\n\n输入交接内容：\n{}",task["instruction"].as_str().unwrap_or(""),serde_json::to_string_pretty(&task["input"]).unwrap()),"text_elements":[]}),
             ]
         };
+        if !continuing && task["retryOfTaskId"].is_string() {
+            input.push(json!({"type":"text","text":crate::workflow_state::RETRY_INSTRUCTION,"text_elements":[]}));
+        }
+        if has_selections(&task["nodeSnapshot"]) {
+            let selected = crate::capabilities::inputs(self, &self.root, &task["nodeSnapshot"])
+                .map_err(|e| dispatch_error(&e, "not-sent"))?;
+            for item in selected {
+                if !input
+                    .iter()
+                    .any(|part| part["type"] == item["type"] && part["path"] == item["path"])
+                {
+                    input.push(item);
+                }
+            }
+        }
         for part in &mut input {
             let Some(part) = part.as_object_mut() else {
                 return Err(dispatch_error("消息内容块格式不正确。", "not-sent"));
@@ -816,6 +1074,12 @@ impl NativeSession {
     }
 }
 
+fn has_selections(node: &Value) -> bool {
+    ["skills", "plugins"]
+        .iter()
+        .any(|key| node[*key].as_array().is_some_and(|v| !v.is_empty()))
+}
+
 impl Drop for NativeSession {
     fn drop(&mut self) {
         let _ = self.close();
@@ -838,7 +1102,7 @@ mod tests {
         time::Instant,
     };
 
-    static ENVIRONMENT: Mutex<()> = Mutex::new(());
+    pub(super) static ENVIRONMENT: Mutex<()> = Mutex::new(());
     static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 
     struct Fixture {
@@ -1177,10 +1441,21 @@ createInterface({input:process.stdin}).on('line',line=>{
         let input = turn["params"]["input"][0]["text"].as_str().unwrap();
         assert!(input.contains("不要从头重做"));
         assert!(!input.contains("original user input"));
-        let before = calls.len();
         task["nodeSnapshot"]["skills"] = json!([{"name":"some-skill","path":"somewhere"}]);
-        assert!(session.prepare(&task, &fixture.project, None).is_err());
-        assert_eq!(fixture.calls(&fixture.project).len(), before);
+        let prepared = session.prepare(&task, &fixture.project, None).unwrap();
+        session.start_turn(&task, &prepared.id).unwrap();
+        let calls = fixture.calls(&fixture.project);
+        let input = &calls
+            .iter()
+            .rev()
+            .find(|call| call["method"] == "turn/start")
+            .unwrap()["params"]["input"];
+        assert_eq!(input.as_array().unwrap().len(), 2);
+        assert_eq!(
+            input[1],
+            json!({"type":"skill","name":"some-skill","path":"somewhere"})
+        );
+        assert!(!input.to_string().contains("original user input"));
         session.close().unwrap();
     }
 

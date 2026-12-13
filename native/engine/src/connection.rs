@@ -71,7 +71,7 @@ pub fn serve(dispatcher: Dispatcher) -> Result<(), String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let dispatcher = Arc::new(Engine::new(dispatcher));
+    let dispatcher = Engine::new(dispatcher);
     let active = Arc::new(AtomicUsize::new(0));
     // The launching user's inherited stdout pipe is the only secret handoff.
     println!(

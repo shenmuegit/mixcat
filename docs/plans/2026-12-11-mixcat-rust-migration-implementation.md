@@ -41,7 +41,7 @@
 
 任务 4 已接通普通定时采集的到期受理、原生会话执行、结果保存和信息流订阅。Windows 实测在 12:26 到期，独立引擎于 12:26:14 启动采集，首次客户端查询为 12:26:36，12:26:41 保存了一条成果。带技能、插件或 Notion 写入的采集仍由正式工作台处理。[定时采集](https://github.com/shenmuegit/mixcat/issues/504)
 
-按当前 `AppCommand.type` 统计，Rust 引擎有 33 个已接通的命令入口。候选桌面只转发其中 8 个。这里统计入口，实际参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [候选桌面桥](../../native/desktop/frontend/engine-workbench.ts)
+按当前 `AppCommand.type` 统计，Rust 引擎有 43 个已接通的命令入口。候选桌面只转发其中 8 个。这里统计入口，实际参数范围见下表。[命令定义](../../src/shared/types.ts) · [引擎分派](../../native/engine/src/commands.rs) · [候选桌面桥](../../native/desktop/frontend/engine-workbench.ts)
 
 | 当前路径 | 命令 | 实际范围 |
 |---|---|---|
@@ -52,8 +52,12 @@
 | 引擎 | `save_node`、`move_node`、`move_nodes`、`delete_node`、`save_group`、`delete_group`、`save_edge`、`save_edge_layout`、`delete_edge` | 节点、分组、布局、关联边及版本冲突 |
 | 引擎 | `connect`、`catalog`、`read_history` | 项目原生会话、能力目录、历史补齐 |
 | 引擎 | `save_review_policy`、`decide_review`、`withdraw_review`、`cancel_review_task` | 人工核对和回答续接。附件及工作项材料需后续接通 |
+| 引擎 | `connect_account`、`login`、`cancel_account_login` | 工作台账号、登录回执和取消，任务执行中禁止切换 |
+| 引擎 | `configure_template`、`template_setup`、`trust_hooks` | 模板能力检查和准备、用户确认的项目 Hook、节点技能与原生插件派发 |
+| 引擎 | `respond_native`、`steer_node_message`、`retry_task` | 当前项目原生请求、排队消息引导、核对后手动重试 |
+| 引擎 | `delete_project` | 核对目录、未完成任务和原版删除记录后删除。ComfyUI 项目需待宿主接入后核对未决作业 |
 
-[任务 5 的首批公开入口](https://github.com/shenmuegit/mixcat/issues/507) 已通过原版对照和独立进程测试。任务 5 尚需迁移其余 44 个命令入口并补齐部分支持的参数。任务 6 继续接通桌面功能、信息流订阅及引擎自动发现。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
+[项目和会话管理](https://github.com/shenmuegit/mixcat/issues/507) 与[账号、交互和项目删除](https://github.com/shenmuegit/mixcat/issues/508) 的回归入口为 `business`、`controls`、`project_deletion`。任务 5 尚需迁移其余 34 个命令入口并补齐部分支持的参数，下一批为[工作项、文档、笔记、画布及附件](https://github.com/shenmuegit/mixcat/issues/510)。任务 6 继续接通桌面功能、信息流订阅及引擎自动发现。任务 7 和 8 负责登录自启动、双平台安装包和正式启动入口。
 
 ## 1　验证候选桌面宿主
 

@@ -178,27 +178,14 @@ impl Project {
                 ] {
                     result.remove(key);
                 }
-                let can_show_user = (task["status"] == "queued"
+                if (task["status"] == "queued"
                     || task["status"] == "needs_reconciliation" && !task["steering"].is_null())
-                    && task["nativeInput"]
-                        .as_array()
-                        .is_some_and(|items| !items.is_empty())
-                    && task["incomingMessageId"].is_null()
-                    && !state["handoffs"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|item| item["id"] == task["id"])
-                    && state["conversation"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|entry| {
-                            entry["id"] == format!("input:{}", task["id"].as_str().unwrap())
-                                && entry["source"]["kind"] == "user"
-                        });
-                if can_show_user {
+                    && crate::workflow_state::controls::is_user_message(state, task)
+                {
                     result.insert("userMessage".into(), json!(true));
+                    if matches!(self,Self::Owned(owner) if owner.can_steer(task)) {
+                        result.insert("canSteer".into(), json!(true));
+                    }
                 }
                 Value::Object(result)
             })
@@ -303,7 +290,7 @@ impl Project {
             "edges":state.get("edges").cloned().unwrap_or_else(|| json!([])),
             "groups":state.get("groups").cloned().unwrap_or_else(|| json!([])),
             "edgeLayouts":state.get("edgeLayouts").cloned().unwrap_or_else(|| json!({})),
-            "conversation":conversation,"requests":[]
+            "conversation":conversation,"requests":match self {Self::Owned(owner)=>owner.pending_requests(), _=>Vec::new()}
         });
         if let Some(progress) = state.get("templateSetup") {
             let mut progress = progress.clone();

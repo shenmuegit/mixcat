@@ -12,7 +12,11 @@
 
 ## 任务、命令和更新
 
-连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。带有尚未接入的节点工具、技能或插件的请求会得到明确错误。附件和工作项上下文由后续迁移批次接入。
+连接可以发送 `snapshot`、`start`、`send_message`、`pause`、`resume`、`pause_node`、`resume_node` 和 `stop`。写命令受理后通过 `inspectId` 获取当时的回执，使用 `snapshot` 或订阅读取后续执行状态。附件和工作项上下文由后续迁移批次接入。
+
+`connect_account` 和 `login` 作用于整个工作台。取消时将原命令编号作为 `cancel_account_login.requestId`。使用 `configure_template` 或 `template_setup` 准备内置模板。所选技能和已启用的原生插件随节点输入发送，执行来源记录在任务中。信任项目 Hook 前，用户需查看其来源与命令，`trust_hooks` 再用此次提交的键和内容哈希核对当前原生目录。
+
+待处理的原生请求见 `selected.requests`，`respond_native` 只接受原请求的 `requestKey` 和对应的回答。队列中带 `canSteer` 的用户消息可通过 `steer_node_message` 引导当前轮次。结果未知时先核对原生历史。`retry_task` 需要明确确认，并保留旧尝试。使用 `delete_project` 时传入列表中显示的完整 `confirmedRoot`。引擎先核对目录和未完成操作，再依据项目索引的提交状态恢复中断的删除。
 
 以下请求分别用于发送消息和等待该项目的下一次更新。订阅携带上次收到的 generation 和 revision，返回完整 `AppUpdate`，十秒内无变化时返回 `null`。客户端可用最新版本继续等待。断开客户端连接只结束该连接的读取。原生执行中断且结果无法确认时，引擎将任务置为 `needs_reconciliation`，等待核对。
 

@@ -1,5 +1,6 @@
+mod removal;
 use crate::{
-    native_session::account_available,
+    native_session::{account_available, AccountController},
     project::{load_projects, Project},
     registration,
     workflow::Workflow,
@@ -19,6 +20,10 @@ struct Entry {
 }
 pub struct Dispatcher {
     root: PathBuf,
+    account: Arc<AccountController>,
+    identities: HashMap<String, crate::deletion::DirectoryIdentity>,
+    pending: HashMap<String, crate::deletion::ProjectDeletion>,
+    deleting: std::collections::HashSet<String>,
     projects: Vec<Project>,
     unavailable: Vec<Value>,
     selected: Option<String>,
@@ -37,11 +42,49 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(dispatcher: Dispatcher) -> Self {
-        Self {
-            feed: crate::feed::Feed::open(&dispatcher.root),
+    pub fn new(mut dispatcher: Dispatcher) -> Arc<Self> {
+        let account = Arc::clone(&dispatcher.account);
+        let feed = crate::feed::Feed::open(&dispatcher.root);
+        dispatcher.finish_interrupted(&feed);
+        let engine = Arc::new(Self {
+            feed,
             dispatcher: Mutex::new(dispatcher),
             changed: Condvar::new(),
+        });
+        let weak = Arc::downgrade(&engine);
+        account.set_changed(move || {
+            if let Some(engine) = weak.upgrade() {
+                if let Ok(mut state) = engine.dispatcher.lock() {
+                    state.revision += 1;
+                    engine.sync_login(&state);
+                    engine.changed.notify_all();
+                }
+            }
+        });
+        if account.status()["authenticated"] == true {
+            engine.feed.wake();
+        }
+        engine
+    }
+
+    pub fn login_pending(&self) -> bool {
+        self.feed.login_pending()
+    }
+
+    fn sync_login(&self, state: &Dispatcher) {
+        if !state.account.status()["login"].is_null()
+            || state
+                .entries
+                .values()
+                .any(|entry| entry.command["type"] == "login" && entry.completed.is_none())
+        {
+            return;
+        }
+        self.feed.finish_login();
+        for project in &state.projects {
+            if let Project::Owned(owner) = project {
+                owner.wake_after_login();
+            }
         }
     }
 
@@ -75,9 +118,24 @@ impl Engine {
             let previous = state.revision;
             let reply = if matches!(
                 command["type"].as_str(),
-                Some("connect" | "catalog" | "read_history" | "reset_workflow")
+                Some(
+                    "connect"
+                        | "catalog"
+                        | "read_history"
+                        | "reset_workflow"
+                        | "connect_account"
+                        | "login"
+                        | "cancel_account_login"
+                        | "delete_project"
+                        | "template_setup"
+                        | "configure_template"
+                        | "trust_hooks"
+                        | "respond_native"
+                        | "steer_node_message"
+                        | "retry_task"
+                )
             ) {
-                match state.query(self, command) {
+                match state.query(self, command, id) {
                     Ok(receiver) => {
                         state.entries.insert(
                             id.into(),
@@ -88,9 +146,12 @@ impl Engine {
                             },
                         );
                         drop(state);
-                        let result = receiver
+                        let mut result = receiver
                             .recv()
                             .unwrap_or_else(|_| Err("项目执行器已停止，请重新打开工作台。".into()));
+                        if command["type"] == "delete_project" && result.is_ok() {
+                            result = self.complete_removal(command);
+                        }
                         state = self
                             .dispatcher
                             .lock()
@@ -107,6 +168,12 @@ impl Engine {
             };
             let had_waiters = state.entries.contains_key(id);
             state.finish(id, command, &reply);
+            if matches!(
+                command["type"].as_str(),
+                Some("login" | "connect_account" | "cancel_account_login")
+            ) {
+                self.sync_login(&state);
+            }
             if had_waiters || state.revision != previous {
                 self.changed.notify_all();
             }
@@ -194,15 +261,27 @@ impl Engine {
     }
 }
 
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Ok(state) = self.dispatcher.get_mut() {
+            let _ = state.account.close();
+        }
+    }
+}
+
 impl Dispatcher {
     pub fn open(root: &Path) -> Result<Self, String> {
         let generation = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_millis() as u64;
-        let catalog = load_projects(root)?;
+        let (catalog, identities, pending) = removal::recover(root)?;
         Ok(Self {
+            identities,
+            pending,
+            deleting: Default::default(),
             root: root.to_owned(),
+            account: Arc::new(AccountController::new(root)),
             projects: catalog.projects,
             unavailable: catalog.unavailable,
             selected: None,
@@ -275,14 +354,58 @@ impl Dispatcher {
         &mut self,
         engine: &Arc<Engine>,
         command: &Value,
+        action_id: &str,
     ) -> Result<std::sync::mpsc::Receiver<Result<Value, String>>, String> {
+        if matches!(
+            command["type"].as_str(),
+            Some("connect_account" | "login" | "cancel_account_login")
+        ) {
+            if command["type"] == "login"
+                && self.projects.iter().any(|p| {
+                    p.state()["tasks"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|t| t["status"] == "running" && t["mode"] != "demo")
+                })
+            {
+                return Err("请先暂停或等待正在执行的 Codex 任务结束，再登录账号。".into());
+            }
+            if command["type"] == "login" {
+                engine.feed.begin_login()?;
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (account, command, id) = (
+                Arc::clone(&self.account),
+                command.clone(),
+                action_id.to_owned(),
+            );
+            std::thread::Builder::new()
+                .name("mixcat-account-command".into())
+                .spawn(move || {
+                    let _ = tx.send(account.command(&command, &id));
+                })
+                .map_err(|e| e.to_string())?;
+            return Ok(rx);
+        }
         let id = command["projectId"].as_str().ok_or("必须指定项目。")?;
+        if command["type"] == "delete_project" && self.check_removal(id, command)? {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = tx.send(Ok(json!({})));
+            return Ok(rx);
+        }
         let project = self
             .projects
             .iter_mut()
             .find(|item| item.id() == id)
             .ok_or("找不到项目。")?;
-        Workflow::query(engine, &self.root, project, command)
+        if command["type"] == "retry_task"
+            && project.state()["project"]["mode"] != "demo"
+            && engine.login_pending()
+        {
+            return Err("正在等待 Codex 登录，请在授权结束后再执行。".into());
+        }
+        Workflow::query(engine, &self.root, project, command, action_id)
     }
 
     fn finish(&mut self, id: &str, command: &Value, result: &Result<Value, String>) {
@@ -309,6 +432,10 @@ impl Dispatcher {
 
     fn create(&mut self, command: &Value, engine: &Arc<Engine>) -> Result<Value, String> {
         let root = registration::directory(&self.root, command)?;
+        if self.pending.values().any(|record| record.contains(&root)) {
+            return Err("该目录的项目删除尚未完成，请先重试删除。".into());
+        }
+        let identity = crate::deletion::capture_identity(&root)?;
         let matches_root = |record: &Value| {
             record["root"]
                 .as_str()
@@ -332,7 +459,11 @@ impl Dispatcher {
                 return Err("该项目编号已经登记在其他目录。".into());
             }
             let owner = Workflow::from_store(engine, &self.root, store)?;
+            if crate::deletion::capture_identity(&root)? != identity {
+                return Err("项目目录已经发生变化，请重新核对。".into());
+            }
             registration::write_catalog(&self.root, &root)?;
+            self.identities.insert(id.clone(), identity);
             self.unavailable.retain(|record| !matches_root(record));
             self.projects.push(Project::Owned(Box::new(owner)));
             created = new;
@@ -413,6 +544,6 @@ impl Dispatcher {
         projects.extend(self.unavailable.iter().cloned());
         projects.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
         json!({"generation":self.generation,"revision":self.revision,"projects":projects,"selected":selected,"runtime":runtime,
-            "account":{"connected":available,"authenticated":available,"accountLabel":if available {Some("Codex 已登录")}else{None},"error":null,"mode":"codex"}})
+            "account":self.account.status()})
     }
 }

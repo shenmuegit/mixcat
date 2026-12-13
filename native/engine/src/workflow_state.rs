@@ -1,5 +1,8 @@
 use serde_json::{json, Value};
 use std::collections::HashSet;
+pub mod controls;
+pub const RETRY_INSTRUCTION: &str =
+    "用户已核对上次执行，请先检查已有成果，再继续；避免重复外部操作。";
 
 fn list<'a>(value: &'a Value, field: &str) -> &'a [Value] {
     value[field].as_array().map(Vec::as_slice).unwrap_or(&[])
@@ -48,11 +51,8 @@ fn validate_definition(node: &Value) -> Result<(), String> {
     {
         return Err("节点配置了尚待迁移的工作流工具，请先使用原工作台。".into());
     }
-    for field in ["skills", "plugins"] {
-        if !node[field].is_null() && !node[field].as_array().is_some_and(Vec::is_empty) {
-            return Err(format!("节点配置的 {field} 尚待迁移，请先使用原工作台。"));
-        }
-    }
+    crate::capabilities::selections(node, "skills", "path")?;
+    crate::capabilities::selections(node, "plugins", "id")?;
     if !node["planId"].is_null()
         && !node["planId"].as_str().is_some_and(|plan| {
             !plan.is_empty()
@@ -79,7 +79,8 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
             .find(|message| {
                 message["message_id"] == task["incomingMessageId"]
                     && message["toNodeId"] == node_id
-                    && message["target_task_id"] == task_id
+                    && controls::recipient(state, task)
+                        .is_some_and(|target| message["target_task_id"] == target)
             })
             .ok_or("协作任务缺少已受理的消息记录，需要核对。")?;
         if task["input"] != message["request"]["content"]
@@ -413,7 +414,7 @@ pub(crate) fn update_status(state: &mut Value) {
             .collect();
         if owned
             .iter()
-            .any(|task| task["status"] == "needs_reconciliation")
+            .any(|task| task["status"] == "needs_reconciliation" && task["steering"] != "sending")
         {
             node["status"] = json!("blocked");
             continue;
@@ -1151,6 +1152,27 @@ pub fn notification(state: &mut Value, method: &str, params: &Value) -> bool {
     let Some(turn_id) = turn_id.as_deref().filter(|id| !id.is_empty()) else {
         return false;
     };
+    if matches!(method, "item/started" | "item/completed")
+        && params["item"]["type"] == "userMessage"
+        && params["item"]["clientId"].is_string()
+    {
+        let steered = list(state, "tasks").iter().find(|t| {
+            !t["steering"].is_null()
+                && t["id"] == params["item"]["clientId"]
+                && t["threadId"] == thread_id
+                && t["turnId"] == turn_id
+        });
+        if let Some(node) = steered
+            .and_then(|t| list(state, "nodes").iter().find(|n| n["id"] == t["nodeId"]))
+            .cloned()
+        {
+            let entry = json!({"turnId":turn_id,"item":params["item"],"startedAtMs":chrono::Utc::now().timestamp_millis()});
+            if crate::session_queries::import_item(state, &node, thread_id, &entry).is_ok() {
+                update_status(state);
+                return true;
+            }
+        }
+    }
     let task = list(state, "tasks")
         .iter()
         .position(|task| {
@@ -1313,7 +1335,7 @@ pub fn notification(state: &mut Value, method: &str, params: &Value) -> bool {
     true
 }
 
-fn activity(state: &mut Value, node_id: Value, task_id: Value, kind: &str, text: &str) {
+pub(crate) fn activity(state: &mut Value, node_id: Value, task_id: Value, kind: &str, text: &str) {
     let next = list(state, "activities")
         .iter()
         .filter_map(|entry| entry["id"].as_u64())
@@ -1510,11 +1532,11 @@ mod tests {
     }
 
     #[test]
-    fn unported_node_configuration_and_nontext_inputs_are_rejected_before_mutation() {
+    fn invalid_node_configuration_and_nontext_inputs_are_rejected_before_mutation() {
         for (field, value) in [
             ("tools", json!(["unknown_tool"])),
-            ("skills", json!([{"name":"Review","path":"a"}])),
-            ("plugins", json!([{"id":"plugin","name":"Plugin"}])),
+            ("skills", json!([{"name":"Review","path":""}])),
+            ("plugins", json!([{"id":"","name":"Plugin"}])),
             ("planId", json!("../invalid-plan")),
         ] {
             let mut state = state();
@@ -1897,7 +1919,7 @@ mod tests {
     }
 
     #[test]
-    fn condition_edges_can_run_while_captured_unported_skills_cannot() {
+    fn condition_edges_allow_captured_skills_but_reject_incomplete_selections() {
         let mut state = state();
         state["edges"] = json!([{"id":"edge","sourceNodeId":"one","targetNodeId":"two","condition":"review","revision":1}]);
         let id = enqueue(&mut state, &command("one", "input")).unwrap();
@@ -1906,6 +1928,11 @@ mod tests {
             Some(id.clone())
         );
         state["tasks"][0]["nodeSnapshot"]["skills"] = json!([{"name":"skill","path":"path"}]);
+        assert_eq!(
+            next_task(&state, &HashSet::from([id.clone()])),
+            Some(id.clone())
+        );
+        state["tasks"][0]["nodeSnapshot"]["skills"][0]["path"] = Value::Null;
         assert_eq!(next_task(&state, &HashSet::from([id.clone()])), None);
         assert!(begin(&mut state, &id).is_err());
     }

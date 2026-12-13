@@ -6,6 +6,7 @@ async function serve() {
   const notify = (method, params) => write({ method, params });
   let sequence = 0;
   let authenticated = false;
+  let pendingCatalog;
   const active = new Map();
   const business = existsSync('business-session.mjs');
   const collaboration = business || existsSync('enable-edge-test');
@@ -14,7 +15,17 @@ async function serve() {
   const input = createInterface({ input: process.stdin });
   input.on('close', () => process.exit(0));
   input.on('line', line => {
-    const { id, method, params } = JSON.parse(line);
+    const { id, method, params, result } = JSON.parse(line);
+    if (id === 'user-question' && result) {
+      appendFileSync('answers.jsonl', JSON.stringify(result) + '\n');
+      notify('serverRequest/resolved', {requestId: id});
+      if (pendingCatalog) {
+        const finish = pendingCatalog;
+        pendingCatalog = undefined;
+        finish({data:[],nextCursor:null});
+      }
+      return;
+    }
     if (id === undefined || !method) return;
     const reply = result => write({ id, result });
     if (method === 'initialize') return reply({ userAgent: 'controlled/1', codexHome: process.env.CODEX_HOME });
@@ -23,8 +34,13 @@ async function serve() {
       return reply({ type: 'chatgptAuthTokens' });
     }
     if (method === 'account/read') return reply({ account: authenticated ? { type: 'chatgpt', planType: 'plus' } : null });
+    if (method === 'model/list' && existsSync('ask-during-catalog') && !existsSync('answers.jsonl')) {
+      pendingCatalog = reply;
+      return write({id:'user-question',method:'item/tool/requestUserInput',params:{questions:[{id:'selection',header:'选择',question:'继续？',options:null}]}});
+    }
     if (method === 'model/list') return reply({data: business ? [{model:'fixture',displayName:'本机模型',isDefault:true}] : [], nextCursor: null});
-    if (method === 'plugin/installed') return reply({marketplaces:[]});
+    if (method === 'plugin/installed') return reply({marketplaces:existsSync('with-plugin')
+      ? [{plugins:[{id:'review@local',name:'review',installed:true,enabled:true}]}] : []});
     if (['skills/list','hooks/list','mcpServerStatus/list'].includes(method)) return reply({data:[],nextCursor:null});
     if (method === 'thread/items/list') {
       const sendHistory = () => reply({data:[{turnId:'turn-existing',startedAtMs:1796947200000,completedAtMs:1796947201000,
@@ -66,6 +82,29 @@ async function serve() {
       if (turn) turn('interrupted');
       return;
     }
+    if (method === 'turn/steer') {
+      appendFileSync('steering.jsonl', JSON.stringify(params) + '\n');
+      if (existsSync('early-steer')) {
+        notify('item/completed',{threadId:params.threadId,turnId:params.expectedTurnId,item:{
+          type:'userMessage',id:'early-item',clientId:params.clientUserMessageId,content:params.input}});
+        return setTimeout(()=>reply({turnId:'wrong-turn'}),300);
+      }
+      if (existsSync('reject-steer')) return write({id,error:{code:-32602,message:'controlled steer rejection'}});
+      if (existsSync('mismatch-steer')) return reply({turnId:'stale-turn'});
+      return reply({turnId:params.expectedTurnId});
+    }
+    if (method === 'thread/read') {
+      if (existsSync('hold-read')) {
+        appendFileSync('checking-retry','1');
+        const gate=setInterval(()=>{
+          if(!existsSync('release-read'))return;
+          clearInterval(gate);
+          reply({thread:{status:{type:'idle'}}});
+        },30);
+        return;
+      }
+      return reply({thread:{status:{type:existsSync('still-active')?'active':'idle'}}});
+    }
     if (method !== 'turn/start') return reply({});
     if(existsSync('reject-first-turn')) return write({id,error:{code:-32602,message:'controlled start rejection'}});
     const threadId = params.threadId, turnId = 'turn-' + (++sequence);
@@ -76,6 +115,9 @@ async function serve() {
     // Issue a tool request before a delayed turn/start reply.
     if(business && turnId==='turn-2') setTimeout(()=>reply({turn}),500);
     else reply({turn});
+    if (existsSync('ask-user')) {
+      write({id:'user-question',method:'item/tool/requestUserInput',params:{threadId,turnId,questions:[{id:'selection',header:'选择',question:'继续？',options:null}]}});
+    }
     if (collaboration) {
       const { run } = edgeTest;
       run(endpoints.get(threadId), threadId, turnId, params.input, notify).catch(error => {
