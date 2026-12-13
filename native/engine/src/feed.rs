@@ -23,6 +23,7 @@ struct Shared {
 struct State {
     store: Option<FeedStore>,
     error: Option<String>,
+    login_pending: bool,
 }
 
 fn database_error(e: rusqlite::Error) -> String {
@@ -103,6 +104,64 @@ impl State {
 }
 
 impl Feed {
+    pub fn wake(&self) {
+        let _ = self.shared.wake.send(());
+    }
+
+    pub fn begin_login(&self) -> Result<(), String> {
+        // Exclude the scheduler between checking active runs and opening the browser.
+        let mut state = self.shared.state.lock().map_err(|_| "信息流状态不可用。")?;
+        if state.login_pending {
+            return Err("正在等待 Codex 登录授权。".into());
+        }
+        if state.store.is_some() && state.db()?.query_row("SELECT EXISTS(SELECT 1 FROM feed_runs WHERE json_extract(body,'$.status') IN ('starting','running','stopping','needs_reconciliation'))",[],|row|row.get::<_,bool>(0)).map_err(database_error)?{
+            return Err("请先暂停或等待正在执行的 Codex 任务结束，再登录账号。".into());
+        }
+        state.login_pending = true;
+        Ok(())
+    }
+
+    pub fn finish_login(&self) {
+        if let Ok(mut state) = self.shared.state.lock() {
+            state.login_pending = false;
+        }
+        self.wake();
+    }
+
+    pub fn login_pending(&self) -> bool {
+        self.shared.state.lock().map_or(true, |s| s.login_pending)
+    }
+
+    pub fn assert_directory_unused(&self, root: &Path) -> Result<(), String> {
+        let state = self.shared.state.lock().map_err(|_| "信息流状态不可用。")?;
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        let root = lower(root);
+        for collection in rows(
+            state.db()?,
+            "SELECT body FROM feed_collections WHERE json_extract(body,'$.deletedAt') IS NULL",
+        )? {
+            let Some(directory) = collection["directory"].as_str() else {
+                continue;
+            };
+            if !crate::mcp::identifier(&collection["id"], 128) {
+                return Err("采集编号无效。".into());
+            }
+            let directory = lower(Path::new(directory));
+            let storage = directory
+                .join(".mixcat/feed")
+                .join(collection["id"].as_str().unwrap().to_lowercase());
+            if directory.starts_with(&root)
+                || storage.starts_with(&root)
+                || root.starts_with(&storage)
+            {
+                return Err(
+                    "该项目目录与信息流采集的工作或数据目录重叠，请先处理对应采集。".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn open(root: &Path) -> Self {
         let (wake, rx) = mpsc::channel();
         let opened = FeedStore::open(root).and_then(|store| {
@@ -112,10 +171,12 @@ impl Feed {
         });
         let state = match opened {
             Ok(store) => State {
+                login_pending: false,
                 store: Some(store),
                 error: None,
             },
             Err(error) => State {
+                login_pending: false,
                 store: None,
                 error: Some(error),
             },
@@ -198,6 +259,9 @@ impl Shared {
             if store.reconcile(&now())? {
                 self.changed.notify_all();
             }
+        }
+        if state.login_pending {
+            return Ok(());
         }
         let authenticated = account_available(&self.workbench);
         let pending = state.store()?.transaction(|tx| admit(tx, authenticated))?;

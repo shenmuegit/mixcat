@@ -195,16 +195,34 @@ pub fn register(
     ProjectStore::register(root, || initialize(root, command)).map_err(|e| e.to_string())
 }
 
-pub fn write_catalog(workbench: &Path, root: &Path) -> Result<(), String> {
+pub fn catalog(workbench: &Path) -> Result<Vec<PathBuf>, String> {
     let path = workbench.join(".runtime/client/projects.json");
-    let mut paths: Vec<PathBuf> = match checked_file(&path, false)? {
+    Ok(match checked_file(&path, false)? {
         Some(file) => serde_json::from_reader(file).map_err(|_| "项目索引格式损坏。")?,
         None => Vec::new(),
-    };
+    })
+}
+
+pub fn write_catalog(workbench: &Path, root: &Path) -> Result<(), String> {
+    let mut paths = catalog(workbench)?;
     if paths.iter().any(|p| same_root(p, root)) {
         return Ok(());
     }
     paths.push(root.into());
+    save_catalog(workbench, &paths)
+}
+
+pub fn remove_registration(workbench: &Path, root: &Path) -> Result<(), String> {
+    let mut paths = catalog(workbench)?;
+    if !paths.iter().any(|p| same_root(p, root)) {
+        return Err("项目索引已发生变化，请重新核对。".into());
+    }
+    paths.retain(|p| !same_root(p, root));
+    save_catalog(workbench, &paths)
+}
+
+fn save_catalog(workbench: &Path, paths: &[PathBuf]) -> Result<(), String> {
+    let path = workbench.join(".runtime/client/projects.json");
     let body = serde_json::to_vec_pretty(&paths).map_err(|e| e.to_string())?;
     let temporary = path.with_extension(format!("{}.tmp", id()?));
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;

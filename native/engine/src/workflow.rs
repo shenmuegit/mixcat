@@ -23,7 +23,17 @@ pub fn now() -> String {
 enum Signal {
     Wake,
     Native(u64, CodexEvent),
-    Query(Value, mpsc::Sender<Result<Value, String>>),
+    Query(Query, mpsc::Sender<Result<Value, String>>),
+}
+struct Query {
+    command: Value,
+    action_id: String,
+    stop_epoch: u64,
+}
+const REQUEST_GONE: &str = "原生请求已经结束或连接已断开，请刷新状态。";
+struct Request {
+    public: Value,
+    token: mixcat_engine::codex::CodexServerRequestToken,
 }
 
 pub struct Workflow {
@@ -32,13 +42,29 @@ pub struct Workflow {
     wake: mpsc::Sender<Signal>,
     pub version: u64,
     connected: bool,
+    generation: u64,
+    stop_epoch: u64,
     execution_error: Option<String>,
     resetting: bool,
     pending_queries: usize,
+    preparing: bool,
+    requests: Vec<Request>,
     fresh_threads: HashSet<String>,
 }
 
 impl Workflow {
+    pub fn can_steer(&self, task: &Value) -> bool {
+        self.connected
+            && self.execution_error.is_none()
+            && state::controls::steering_target(self.state(), task).is_some()
+    }
+    pub fn pending_requests(&self) -> Vec<&Value> {
+        self.requests.iter().map(|r| &r.public).collect()
+    }
+    pub fn wake_after_login(&self) {
+        let _ = self.wake.send(Signal::Wake);
+    }
+
     pub fn state(&self) -> &Value {
         self.store.current()
     }
@@ -64,6 +90,9 @@ impl Workflow {
                 } else {
                     command["mode"] == "demo"
                 };
+                if !demo && engine.login_pending() {
+                    return Err("正在等待 Codex 登录，请在授权结束后再执行。".into());
+                }
                 if !demo && !account_available(workbench) {
                     return Err("请先在设置中连接并登录客户端 Codex 账号。".into());
                 }
@@ -92,8 +121,13 @@ impl Workflow {
         self.resetting
     }
 
+    pub fn release_deletion(&mut self) {
+        self.resetting = false;
+    }
+
     fn idle_for_reset(&self) -> Result<(), String> {
         if self.pending_queries != 0
+            || !self.requests.is_empty()
             || self.state()["tasks"].as_array().unwrap().iter().any(|t| {
                 !matches!(
                     t["status"].as_str(),
@@ -111,8 +145,14 @@ impl Workflow {
         workbench: &Path,
         project: &mut Project,
         command: &Value,
+        action_id: &str,
     ) -> Result<mpsc::Receiver<Result<Value, String>>, String> {
+        let delete = command["type"] == "delete_project";
         let reset = command["type"] == "reset_workflow";
+        let prepare = matches!(
+            command["type"].as_str(),
+            Some("template_setup" | "configure_template")
+        );
         if reset {
             if project.state()["project"]["template"] == "comfyui" {
                 return Err("ComfyUI 项目不能重置协作图；请在原生画布中管理工作流和版本。".into());
@@ -122,6 +162,11 @@ impl Workflow {
             }
         }
         let (tx, rx) = mpsc::channel();
+        if command["type"] == "respond_native"
+            && !matches!(project,Project::Owned(owner) if owner.connected && owner.requests.iter().any(|r|r.public["key"]==command["requestKey"]))
+        {
+            return Err(REQUEST_GONE.into());
+        }
         if command["type"] == "read_history" {
             let state = project.state();
             let node = ["nodes", "archivedNodes"]
@@ -147,8 +192,32 @@ impl Workflow {
         if owner.resetting {
             return Err("项目正在删除或重置，请稍后操作。".into());
         }
+        if command["type"] == "steer_node_message" && !owner.connected {
+            return Err("当前轮次已变化或此消息暂不能引导。".into());
+        }
+        if owner.preparing
+            && !matches!(
+                command["type"].as_str(),
+                Some("catalog" | "read_history" | "respond_native")
+            )
+        {
+            return Err("模板能力正在准备，请等待完成后修改或启动项目。".into());
+        }
+        if prepare
+            && (owner.pending_queries != 0
+                || owner.state()["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|task| task["status"] == "running"))
+        {
+            return Err("项目正在执行，请等待当前操作结束后再准备模板能力。".into());
+        }
         if reset {
             owner.idle_for_reset()?;
+        }
+        if delete && owner.idle_for_reset().is_err() {
+            return Err("项目仍有未完成任务、启动操作或待回应请求，请先处理后再删除。".into());
         }
         if command["type"] == "connect"
             && owner.state()["tasks"]
@@ -169,12 +238,30 @@ impl Workflow {
         {
             return Err("节点不存在。".into());
         }
+        if command["type"] == "retry_task" {
+            state::controls::retry_source(owner.state(), command)?;
+            if owner.state()["project"]["mode"] == "demo" {
+                owner.retry(command, action_id)?;
+                let _ = tx.send(Ok(json!({})));
+                return Ok(rx);
+            }
+        }
         owner
             .wake
-            .send(Signal::Query(command.clone(), tx))
+            .send(Signal::Query(
+                Query {
+                    command: command.clone(),
+                    action_id: action_id.into(),
+                    stop_epoch: owner.stop_epoch,
+                },
+                tx,
+            ))
             .map_err(|_| "项目执行器已停止，请重新打开工作台。")?;
         owner.pending_queries += 1;
-        owner.resetting = reset;
+        if prepare {
+            owner.preparing = true;
+        }
+        owner.resetting = reset || delete;
         Ok(rx)
     }
 
@@ -229,16 +316,31 @@ impl Workflow {
             wake,
             version: 0,
             connected: false,
+            generation: 0,
+            stop_epoch: 0,
             execution_error: None,
             resetting: false,
             pending_queries: 0,
+            preparing: false,
+            requests: vec![],
             fresh_threads: HashSet::new(),
         })
     }
 
     fn submit(&mut self, action: &str, command: &Value, action_id: &str) -> Result<(), String> {
+        if self.preparing && !matches!(action, "stop" | "pause" | "pause_node") {
+            return Err("模板能力正在准备，请等待完成后修改或启动项目。".into());
+        }
         if self.resetting {
             return Err("项目正在删除或重置，请稍后操作。".into());
+        }
+        if action == "delete_node"
+            && self
+                .requests
+                .iter()
+                .any(|r| r.public["nodeId"] == command["nodeId"])
+        {
+            return Err("节点仍有待回应的原生请求。".into());
         }
         let mut candidate = self.store.candidate();
         let mut admitted = Vec::new();
@@ -282,10 +384,23 @@ impl Workflow {
             }
         }
         self.commit(candidate)?;
+        if action == "stop" {
+            self.stop_epoch += 1;
+        }
         self.admitted.extend(admitted);
         self.wake
             .send(Signal::Wake)
             .map_err(|_| "项目执行器已停止，请重新打开工作台。".to_string())
+    }
+
+    fn retry(&mut self, command: &Value, action: &str) -> Result<(), String> {
+        let mut candidate = self.store.candidate();
+        let next = state::controls::retry(&mut candidate, command, action)?;
+        self.commit(candidate)?;
+        self.admitted.insert(next);
+        self.wake
+            .send(Signal::Wake)
+            .map_err(|_| "项目执行器已停止。".to_owned())
     }
 
     pub fn commit_delivery(
@@ -351,12 +466,17 @@ struct Worker {
 }
 
 impl Worker {
-    fn reset(&mut self) -> Result<Value, String> {
+    fn close_session(&mut self) -> Result<(), String> {
         self.gateway.take();
         if let Some(session) = self.session.take() {
             session.close()?;
         }
         self.interrupted.clear();
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<Value, String> {
+        self.close_session()?;
         self.update(|workflow| {
             workflow.connected = false;
             workflow.fresh_threads.clear();
@@ -399,9 +519,208 @@ impl Worker {
         id: &str,
         project: &Path,
         session: &NativeSession,
-        command: &Value,
+        query: &Query,
+        generation: u64,
     ) -> Result<Value, String> {
+        let command = &query.command;
+        let current = |owner: &Workflow| {
+            if owner.connected
+                && owner.generation == generation
+                && owner.stop_epoch == query.stop_epoch
+            {
+                Ok(())
+            } else {
+                Err("启动操作已被停止或连接已结束，请核对后重新操作。".to_owned())
+            }
+        };
         match command["type"].as_str() {
+            Some("steer_node_message") => {
+                let reserved = engine.update(id, |owner| {
+                    current(owner)?;
+                    let mut next = owner.store.candidate();
+                    let reservation = state::controls::reserve(&mut next, command)?;
+                    if reservation.is_some() {
+                        owner.commit(next)?;
+                    }
+                    Ok(reservation)
+                })?;
+                if let Some(params) = reserved {
+                    let result = session.rpc("turn/steer", params.clone());
+                    engine.update(id, |owner| {
+                        if generation != owner.generation {
+                            return Ok(());
+                        }
+                        let mut next = owner.store.candidate();
+                        if state::controls::finish_steering(
+                            &mut next,
+                            &params,
+                            result,
+                            owner.stop_epoch != query.stop_epoch,
+                        )? {
+                            let requeue =
+                                next["tasks"].as_array().unwrap().iter().any(|t| {
+                                    t["id"] == command["taskId"] && t["status"] == "queued"
+                                });
+                            owner.commit(next)?;
+                            if requeue {
+                                owner
+                                    .admitted
+                                    .insert(command["taskId"].as_str().unwrap().into());
+                            }
+                            let _ = owner.wake.send(Signal::Wake);
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(json!({}))
+            }
+            Some("retry_task") => {
+                let source = engine.update(id, |owner| {
+                    current(owner)?;
+                    Ok(state::controls::retry_source(owner.state(), command)?.clone())
+                })?;
+                session.ensure_account()?;
+                if let Some(thread) = source["threadId"].as_str() {
+                    let original = session
+                        .rpc(
+                            "thread/read",
+                            json!({"threadId":thread,"includeTurns":false}),
+                        )
+                        .map_err(|e| e.message)?;
+                    if original["thread"]["status"]["type"] == "active" {
+                        return Err("原生会话仍在执行，请先停止并核对。".into());
+                    }
+                    if !original["thread"]["status"]["type"].is_string() {
+                        return Err("无法核对原生会话状态。".into());
+                    }
+                    if source["steering"] == "unknown" {
+                        let history = Query {
+                            command: json!({"type":"read_history","nodeId":source["nodeId"]}),
+                            action_id: query.action_id.clone(),
+                            stop_epoch: query.stop_epoch,
+                        };
+                        if Self::read_query(engine, id, project, session, &history, generation)?
+                            ["historyPending"]
+                            == true
+                        {
+                            return Err("原生历史仍在生成，请等待可核对的记录。".into());
+                        }
+                    }
+                }
+                engine.update(id, |owner| {
+                    current(owner)?;
+                    if state::controls::retry_source(owner.state(), command)? != &source {
+                        return Err("任务状态已变化，请重新核对后重试。".into());
+                    }
+                    owner.retry(command, &query.action_id)
+                })?;
+                Ok(json!({}))
+            }
+            Some("respond_native") => {
+                let (request, token) = engine.update(id, |owner| {
+                    owner
+                        .requests
+                        .iter()
+                        .find(|r| r.public["key"] == command["requestKey"])
+                        .map(|r| (r.public.clone(), r.token.clone()))
+                        .ok_or_else(|| REQUEST_GONE.to_owned())
+                })?;
+                let result = crate::native_responses::validate(
+                    request["method"].as_str().unwrap(),
+                    &request["params"],
+                    &command["result"],
+                )?;
+                let sent = session.respond(&token, result);
+                engine.update(id, |owner| {
+                    let count = owner.requests.len();
+                    owner.requests.retain(|r| r.token != token);
+                    if count != owner.requests.len() {
+                        owner.version += 1;
+                    }
+                    Ok(())
+                })?;
+                sent.map(|_| json!({})).map_err(|_| REQUEST_GONE.into())
+            }
+            Some("trust_hooks") => {
+                let reply = crate::capabilities::trust_hooks(session, project, command)?;
+                engine.update(id, |owner| {
+                    if !owner.connected || owner.generation != generation {
+                        return Err("原生连接已结束，请重新查看 Hook 状态。".into());
+                    }
+                    let mut next = owner.store.candidate();
+                    state::activity(
+                        &mut next,
+                        Value::Null,
+                        Value::Null,
+                        "capability",
+                        &format!(
+                            "用户已通过原生配置接口信任 {} 个项目 hooks。",
+                            command["hooks"].as_array().unwrap().len()
+                        ),
+                    );
+                    owner.commit(next)
+                })?;
+                Ok(reply)
+            }
+            Some("template_setup" | "configure_template") => {
+                let mut candidate = engine.update(id, |owner| Ok(owner.store.candidate()))?;
+                let mut baseline = candidate.clone();
+                let mut save = |next: &Value| {
+                    engine.update(id, |owner| {
+                        if !owner.connected
+                            || owner.generation != generation
+                            || !owner.preparing
+                            || crate::templates::revisions(&baseline)
+                                != crate::templates::revisions(owner.state())
+                            || baseline["templateSetup"] != owner.state()["templateSetup"]
+                        {
+                            return Err("项目状态或连接已经变化，请重新核对模板能力。".into());
+                        }
+                        if next != &baseline {
+                            // History and request notifications can arrive during a native prompt.
+                            // Merge only fields owned by template setup into the latest project.
+                            let mut merged = owner.store.candidate();
+                            if next["templateSetup"] != baseline["templateSetup"] {
+                                merged["templateSetup"] = next["templateSetup"].clone();
+                            }
+                            for (node, configured) in merged["nodes"]
+                                .as_array_mut()
+                                .unwrap()
+                                .iter_mut()
+                                .zip(next["nodes"].as_array().unwrap())
+                            {
+                                for field in ["skills", "plugins", "revision"] {
+                                    if configured.get(field).is_some() {
+                                        node[field] = configured[field].clone();
+                                    }
+                                }
+                            }
+                            let start = baseline["activities"].as_array().map_or(0, Vec::len);
+                            for entry in next["activities"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .skip(start)
+                            {
+                                state::activity(
+                                    &mut merged,
+                                    entry["nodeId"].clone(),
+                                    entry["taskId"].clone(),
+                                    entry["kind"].as_str().unwrap_or("definition"),
+                                    entry["text"].as_str().unwrap_or_default(),
+                                );
+                            }
+                            owner.commit(merged)?;
+                            baseline = next.clone();
+                        }
+                        Ok(())
+                    })
+                };
+                let reply =
+                    crate::templates::run(session, project, &mut candidate, command, &mut save)?;
+                save(&candidate)?;
+                Ok(reply)
+            }
             Some("connect") => {
                 session.ensure_account()?;
                 Ok(json!({}))
@@ -445,26 +764,40 @@ impl Worker {
 
     fn start_query(
         &mut self,
-        command: Value,
+        query: Query,
         reply: mpsc::Sender<Result<Value, String>>,
     ) -> Result<(), String> {
+        let command = &query.command;
         let reset = command["type"] == "reset_workflow";
-        let result = if reset {
+        let delete = command["type"] == "delete_project";
+        let prepare = matches!(
+            command["type"].as_str(),
+            Some("template_setup" | "configure_template")
+        );
+        let result = if delete {
+            self.close_session().map(|_| json!({}))
+        } else if reset {
             self.reset()
         } else {
             self.session().and_then(|session| {
                 let engine = self.engine.upgrade().ok_or("引擎已退出。")?;
                 let project = self.project.clone();
                 let id = self.id.clone();
+                let generation = self.generation;
                 let sender = reply.clone();
                 // Keep control and native events on the project worker while RPCs wait.
                 thread::Builder::new()
                     .name("mixcat-session-query".into())
                     .spawn(move || {
-                        let result = Self::read_query(&engine, &id, &project, &session, &command);
+                        let result =
+                            Self::read_query(&engine, &id, &project, &session, &query, generation);
                         let status = engine.update(&id, |owner| {
                             owner.pending_queries -= 1;
-                            if !owner.connected {
+                            if prepare {
+                                owner.preparing = false;
+                                let _ = owner.wake.send(Signal::Wake);
+                            }
+                            if !owner.connected || owner.generation != generation {
                                 return Err("原生连接已结束，请重新读取。".into());
                             }
                             Ok(())
@@ -475,10 +808,17 @@ impl Worker {
                 Ok(Value::Null)
             })
         };
-        if reset || result.is_err() {
+        if reset || delete || result.is_err() {
             self.update(|owner| {
                 owner.pending_queries -= 1;
-                if reset {
+                if prepare {
+                    owner.preparing = false;
+                }
+                if delete {
+                    owner.connected = false;
+                    owner.version += 1;
+                }
+                if reset || delete && result.is_err() {
                     owner.resetting = false;
                 }
                 Ok(())
@@ -527,10 +867,23 @@ impl Worker {
             match event {
                 CodexEvent::Notification { method, params } => {
                     self.update(|workflow| {
+                        let count = workflow.requests.len();
+                        if method == "serverRequest/resolved" {
+                            workflow
+                                .requests
+                                .retain(|r| r.public["id"] != params["requestId"]);
+                        }
                         if method == "turn/completed" {
+                            workflow.requests.retain(|r| {
+                                r.public["params"]["threadId"] != params["threadId"]
+                                    || r.public["params"]["turnId"] != params["turn"]["id"]
+                            });
                             if let Some(thread) = params["threadId"].as_str() {
                                 workflow.fresh_threads.remove(thread);
                             }
+                        }
+                        if count != workflow.requests.len() {
+                            workflow.version += 1;
                         }
                         let mut next = workflow.store.candidate();
                         if state::notification(&mut next, &method, &params) {
@@ -545,6 +898,7 @@ impl Worker {
                     self.interrupted.clear();
                     self.update(|workflow| {
                         workflow.connected = false;
+                        workflow.requests.clear();
                         workflow.fresh_threads.clear();
                         workflow.version += 1;
                         let mut next = workflow.store.candidate();
@@ -554,11 +908,37 @@ impl Worker {
                         Ok(())
                     })?;
                 }
-                CodexEvent::ServerRequest { .. } => unreachable!("handled on the event reader"),
+                CodexEvent::ServerRequest {
+                    id,
+                    method,
+                    params,
+                    token,
+                } => {
+                    self.update(|workflow|{
+                        let node=workflow.state()["nodes"].as_array().unwrap().iter()
+                            .find(|n|params["threadId"].is_string() && n["threads"]["codex"]==params["threadId"])
+                            .map(|n|&n["id"]);
+                        let mut public=json!({"key":crate::registration::id()?,"projectId":self.id,"nodeId":node,"id":id,"method":method,"params":params});
+                        if method=="item/tool/requestUserInput"{public["receivedAt"]=json!(now());}
+                        workflow.requests.push(Request{public,token});
+                        workflow.version+=1;
+                        Ok(())
+                    })?;
+                }
             }
         }
         self.interrupt_pending()?;
         let next = self.update(|workflow| {
+            if workflow.preparing
+                || workflow.resetting
+                || (workflow.state()["project"]["mode"] != "demo"
+                    && self
+                        .engine
+                        .upgrade()
+                        .is_none_or(|engine| engine.login_pending()))
+            {
+                return Ok(None);
+            }
             let Some(id) = state::next_task(workflow.state(), &workflow.admitted) else {
                 return Ok(None);
             };
@@ -615,6 +995,7 @@ impl Worker {
         self.session = Some(Arc::clone(&session));
         self.update(|workflow| {
             workflow.connected = true;
+            workflow.generation = generation;
             workflow.version += 1;
             Ok(())
         })?;

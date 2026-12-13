@@ -221,7 +221,7 @@ fn content_text(value: &Value) -> String {
     }
 }
 
-fn ensure_input(state: &mut Value, task: &Value) -> Result<(), String> {
+pub(crate) fn ensure_input(state: &mut Value, task: &Value) -> Result<(), String> {
     let id = format!("input:{}", task["id"].as_str().unwrap_or(""));
     if list(state, "conversation")
         .iter()
@@ -290,7 +290,7 @@ fn ensure_input(state: &mut Value, task: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn import_item(
+pub(crate) fn import_item(
     state: &mut Value,
     node: &Value,
     thread_id: &str,
@@ -477,6 +477,14 @@ fn import_item(
 }
 
 pub fn catalog(session: &NativeSession, root: &Path) -> Result<Value, String> {
+    discover(session, root, false)
+}
+
+pub fn catalog_reload(session: &NativeSession, root: &Path) -> Result<Value, String> {
+    discover(session, root, true)
+}
+
+fn discover(session: &NativeSession, root: &Path, reload: bool) -> Result<Value, String> {
     let host = env::var_os("MIXCAT_HOST_CODEX_HOME")
         .or_else(|| env::var_os("CODEX_HOME"))
         .map(PathBuf::from)
@@ -485,7 +493,12 @@ pub fn catalog(session: &NativeSession, root: &Path) -> Result<Value, String> {
                 .map(|home| PathBuf::from(home).join(".codex"))
         });
     catalog_with(
-        |method, params| session.rpc(method, params),
+        |method, mut params| {
+            if reload && method == "skills/list" {
+                params["forceReload"] = json!(true);
+            }
+            session.rpc(method, params)
+        },
         root,
         host.as_deref(),
     )

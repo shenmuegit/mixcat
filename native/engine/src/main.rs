@@ -1,5 +1,7 @@
+mod capabilities;
 mod commands;
 mod connection;
+mod deletion;
 mod delivery;
 mod demo;
 mod feed;
@@ -9,6 +11,7 @@ mod history;
 mod mcp;
 mod mcp_reads;
 mod mcp_transport;
+mod native_responses;
 mod native_session;
 mod paths;
 mod project;
@@ -17,6 +20,7 @@ mod reviews;
 mod session_queries;
 mod state;
 mod storage;
+mod templates;
 mod workflow;
 mod workflow_state;
 
