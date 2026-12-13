@@ -2,7 +2,7 @@ use mixcat_engine::codex::{CodexClient, CodexError, CodexEvent, CodexOptions};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     ffi::OsStr,
     fs,
@@ -277,6 +277,12 @@ pub struct NativeSession {
     stopping: Arc<AtomicBool>,
 }
 
+pub struct PreparedThread {
+    pub id: String,
+    pub provenance: Value,
+    pub configuration: Option<Value>,
+}
+
 fn current_time() -> Value {
     json!({"currentTimeAt":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()})
 }
@@ -290,7 +296,75 @@ fn dispatch_error(message: &str, outcome: &'static str) -> CodexError {
     }
 }
 
+fn default_effort(models: &[Value], model: &str) -> Option<String> {
+    let selected = models.iter().find(|entry| entry["model"] == model)?;
+    if selected["supportedReasoningEfforts"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|item| item["reasoningEffort"] == "max"))
+    {
+        return Some("max".into());
+    }
+    selected["defaultReasoningEffort"]
+        .as_str()
+        .filter(|effort| !effort.is_empty())
+        .map(str::to_owned)
+}
+
 impl NativeSession {
+    fn model_catalog(&self) -> Result<Vec<Value>, String> {
+        let mut models = Vec::new();
+        let mut cursor = None;
+        let mut seen = HashSet::new();
+        loop {
+            let mut params = json!({"limit":100});
+            if let Some(cursor) = &cursor {
+                params["cursor"] = json!(cursor);
+            }
+            let response = self
+                .client
+                .rpc("model/list", params, RPC_TIMEOUT)
+                .map_err(|_| "无法读取模型的思考强度目录。")?;
+            let entries = response["data"].as_array().ok_or("模型目录格式不正确。")?;
+            for entry in entries {
+                if !entry["model"]
+                    .as_str()
+                    .is_some_and(|model| !model.is_empty())
+                {
+                    return Err("模型目录格式不正确。".into());
+                }
+                if let Some(options) = entry.get("supportedReasoningEfforts") {
+                    if !options.as_array().is_some_and(|items| {
+                        items.iter().all(|item| {
+                            item["reasoningEffort"]
+                                .as_str()
+                                .is_some_and(|value| !value.trim().is_empty())
+                        })
+                    }) {
+                        return Err("模型的思考强度选项格式不正确。".into());
+                    }
+                }
+                if let Some(effort) = entry
+                    .get("defaultReasoningEffort")
+                    .filter(|value| !value.is_null())
+                {
+                    if !effort
+                        .as_str()
+                        .is_some_and(|value| !value.trim().is_empty())
+                    {
+                        return Err("模型的默认思考强度格式不正确。".into());
+                    }
+                }
+                models.push(entry.clone());
+            }
+            match response.get("nextCursor") {
+                None | Some(Value::Null) => return Ok(models),
+                Some(Value::String(next)) if !next.is_empty() && seen.insert(next.clone()) => {
+                    cursor = Some(next.clone())
+                }
+                _ => return Err("模型目录返回了无效或重复的分页游标。".into()),
+            }
+        }
+    }
     pub fn connect(
         workbench: &Path,
         project: &Path,
@@ -384,7 +458,7 @@ impl NativeSession {
         Ok(())
     }
 
-    pub fn prepare(&self, task: &Value, project: &Path) -> Result<String, String> {
+    pub fn prepare(&self, task: &Value, project: &Path) -> Result<PreparedThread, String> {
         if project.canonicalize().map_err(|_| "项目目录不可用。")? != self.project {
             return Err("原生会话属于不同项目。".into());
         }
@@ -409,31 +483,16 @@ impl NativeSession {
             .as_str()
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
+        let requested_effort = effort.clone();
         let model = node["model"].as_str().filter(|value| !value.is_empty());
-        if effort.is_none() {
-            if let Ok(catalog) = self
-                .client
-                .rpc("model/list", json!({"limit":100}), RPC_TIMEOUT)
-            {
-                let selected = catalog["data"].as_array().and_then(|items| {
-                    items.iter().find(|item| {
-                        model.map_or(item["isDefault"] == true, |model| item["model"] == model)
-                    })
-                });
-                if let Some(selected) = selected {
-                    effort = if selected["supportedReasoningEfforts"]
-                        .as_array()
-                        .is_some_and(|items| {
-                            items.iter().any(|item| item["reasoningEffort"] == "max")
-                        }) {
-                        Some("max".into())
-                    } else {
-                        selected["defaultReasoningEffort"]
-                            .as_str()
-                            .map(str::to_owned)
-                    };
-                }
-            }
+        let explicit_effort = effort.is_some();
+        let models = if explicit_effort {
+            Vec::new()
+        } else {
+            self.model_catalog().unwrap_or_default()
+        };
+        if !explicit_effort {
+            effort = model.and_then(|model| default_effort(&models, model));
         }
         let mut config = json!({});
         if let Some(effort) = &effort {
@@ -472,12 +531,49 @@ impl NativeSession {
         if existing.is_some_and(|expected| expected != thread_id) {
             return Err("原生会话返回了不同的 Thread，请先核对。".into());
         }
+        if !explicit_effort {
+            if let Some(actual) = result["model"].as_str() {
+                effort = default_effort(&models, actual);
+            }
+            if effort.is_none() && task["previousEffortOverride"] == true {
+                return Err(
+                    "无法确认模型的默认思考强度，请刷新模型目录或明确选择思考强度后重试。".into(),
+                );
+            }
+        }
         self.efforts
             .lock()
             .unwrap()
-            .insert(thread_id.into(), effort);
+            .insert(thread_id.into(), effort.clone());
         self.ensure_account()?;
-        Ok(thread_id.into())
+        let native = self.client.info();
+        let actual_model = result["model"].as_str();
+        let provenance = json!({
+            "requestedModel":model,"actualModel":actual_model,
+            "requestedReasoningEffort":requested_effort,"resolvedReasoningEffort":effort,
+            "native":{"executable":native.executable,"version":native.version,"initialize":native.initialize},
+            "skills":[],"plugins":[]
+        });
+        let configuration = result.get("sandbox").filter(|sandbox| !sandbox.is_null()).map(|sandbox| {
+            let policy = result["approvalPolicy"].as_str().unwrap_or("原生默认");
+            let text = if sandbox["type"] == "readOnly" {
+                "原生会话当前仍为只读；文件修改能力尚未启用。".into()
+            } else {
+                format!("原生会话权限：{}；审批策略：{policy}",sandbox["type"].as_str().unwrap_or("未知"))
+            };
+            json!({
+                "type":"sessionConfiguration","text":text,
+                "cwd":result.get("cwd").filter(|value| value.is_string()).cloned().unwrap_or_else(|| json!(project)),
+                "model":actual_model.or(model),"sandbox":sandbox,
+                "approvalPolicy":result.get("approvalPolicy").cloned().unwrap_or(Value::Null),
+                "activePermissionProfile":result.get("activePermissionProfile").cloned().unwrap_or(Value::Null)
+            })
+        });
+        Ok(PreparedThread {
+            id: thread_id.into(),
+            provenance,
+            configuration,
+        })
     }
 
     pub fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, CodexError> {
@@ -742,7 +838,14 @@ createInterface({input:process.stdin}).on('line',line=>{
    result={account:{email:'own@fixture.invalid',planType:'plus'}};
   }else result={account:tokens?{email:'project@fixture.invalid'}:null};
  }
- if(m.method==='thread/resume'||m.method==='thread/start') result={thread:{id:m.params.threadId??'created-thread'},model:'fixture-model'};
+ if(m.method==='model/list'){
+  if(existsSync('fail-model-list')){write({id:m.id,error:{code:-32601,message:'Catalog unavailable'}});return;}
+  result=existsSync('models.json')?JSON.parse(readFileSync('models.json','utf8')):{data:[],nextCursor:null};
+ }
+ if(m.method==='thread/resume'||m.method==='thread/start') {
+  result={thread:{id:m.params.threadId??'created-thread'},model:existsSync('session-model.txt')?readFileSync('session-model.txt','utf8'):'fixture-model'};
+  if(existsSync('thread-result.json'))Object.assign(result,JSON.parse(readFileSync('thread-result.json','utf8')));
+ }
  if(m.method==='turn/start') result={turn:{id:'turn-1'}};
  if(m.method==='probe/request'){
   write({id:m.id,result:{}});
@@ -767,10 +870,10 @@ createInterface({input:process.stdin}).on('line',line=>{
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
         let mut task = fixture.task();
         task["nativeInput"] = json!([{"type":"text","text":"Hello","text_elements":[],"mixcatAttachment":{"private":"local"}}]);
-        let thread = session.prepare(&task, &fixture.project).unwrap();
-        assert_eq!(thread, "existing-thread");
-        assert_eq!(session.start_turn(&task, &thread).unwrap(), "turn-1");
-        session.interrupt(&thread, "turn-1").unwrap();
+        let prepared = session.prepare(&task, &fixture.project).unwrap();
+        assert_eq!(prepared.id, "existing-thread");
+        assert_eq!(session.start_turn(&task, &prepared.id).unwrap(), "turn-1");
+        session.interrupt(&prepared.id, "turn-1").unwrap();
         let calls = fixture.calls(&fixture.project);
         let login = calls
             .iter()
@@ -949,9 +1052,9 @@ createInterface({input:process.stdin}).on('line',line=>{
         task["threadId"] = Value::Null;
         task["nativeInput"] = json!([{"type":"text","text":"original user input"}]);
         task["previousTurnIds"] = json!(["paused-turn"]);
-        let thread = session.prepare(&task, &fixture.project).unwrap();
-        assert_eq!(thread, "created-thread");
-        session.start_turn(&task, &thread).unwrap();
+        let prepared = session.prepare(&task, &fixture.project).unwrap();
+        assert_eq!(prepared.id, "created-thread");
+        session.start_turn(&task, &prepared.id).unwrap();
         let calls = fixture.calls(&fixture.project);
         let turn = calls
             .iter()
@@ -964,6 +1067,128 @@ createInterface({input:process.stdin}).on('line',line=>{
         task["nodeSnapshot"]["skills"] = json!([{"name":"some-skill","path":"somewhere"}]);
         assert!(session.prepare(&task, &fixture.project).is_err());
         assert_eq!(fixture.calls(&fixture.project).len(), before);
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn reverting_a_reused_thread_to_an_unknown_default_requires_a_new_selection() {
+        let fixture = Fixture::new();
+        fs::write(fixture.project.join("fail-model-list"), "").unwrap();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        let mut task = fixture.task();
+        task["nodeSnapshot"]["reasoningEffort"] = Value::Null;
+        task["previousEffortOverride"] = json!(true);
+        let error = session
+            .prepare(&task, &fixture.project)
+            .err()
+            .expect("an unresolved default must not reuse the old Thread override");
+        assert!(error.contains("默认思考强度"));
+        assert!(!fixture
+            .calls(&fixture.project)
+            .iter()
+            .any(|call| call["method"] == "turn/start"));
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn a_legacy_node_uses_the_actual_session_model_default_after_thread_resume() {
+        let fixture = Fixture::new();
+        fs::write(fixture.project.join("session-model.txt"), "actual-model").unwrap();
+        fs::write(fixture.project.join("models.json"), json!({"data":[
+            {"model":"catalog-default","isDefault":true,"defaultReasoningEffort":"low"},
+            {"model":"actual-model","defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"max"}]}
+        ]}).to_string()).unwrap();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        let mut task = fixture.task();
+        task["nodeSnapshot"]["model"] = Value::Null;
+        task["nodeSnapshot"]["reasoningEffort"] = Value::Null;
+        task["previousEffortOverride"] = json!(true);
+        let prepared = session.prepare(&task, &fixture.project).unwrap();
+        assert_eq!(prepared.provenance["requestedReasoningEffort"], Value::Null);
+        assert_eq!(prepared.provenance["resolvedReasoningEffort"], "max");
+        assert_eq!(prepared.provenance["actualModel"], "actual-model");
+        session.start_turn(&task, &prepared.id).unwrap();
+        let calls = fixture.calls(&fixture.project);
+        let resume = calls
+            .iter()
+            .find(|call| call["method"] == "thread/resume")
+            .unwrap();
+        assert!(
+            resume["params"]["config"]
+                .get("model_reasoning_effort")
+                .is_none(),
+            "the catalog default is not yet the actual Thread model"
+        );
+        let turn = calls
+            .iter()
+            .find(|call| call["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(turn["params"]["effort"], "max");
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn prepared_threads_return_the_requested_and_actual_execution_sources() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.project.join("thread-result.json"),
+            json!({
+                "model":"actual-model","cwd":fixture.project,"sandbox":{"type":"readOnly"},
+                "approvalPolicy":"on-request","activePermissionProfile":"review-profile"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        let prepared = session.prepare(&fixture.task(), &fixture.project).unwrap();
+        assert_eq!(prepared.provenance["requestedModel"], "fixture-model");
+        assert_eq!(prepared.provenance["actualModel"], "actual-model");
+        assert_eq!(prepared.provenance["requestedReasoningEffort"], "high");
+        assert_eq!(prepared.provenance["resolvedReasoningEffort"], "high");
+        assert_eq!(
+            prepared.provenance["native"]["initialize"]["userAgent"],
+            "native-session-fixture"
+        );
+        let version = prepared.provenance["native"]["version"].as_str().unwrap();
+        assert!(version
+            .split('.')
+            .take(3)
+            .all(|part| part.parse::<u32>().is_ok()));
+        let executable = PathBuf::from(
+            prepared.provenance["native"]["executable"]
+                .as_str()
+                .unwrap(),
+        );
+        assert_eq!(
+            executable.file_name().unwrap(),
+            if cfg!(windows) { "node.exe" } else { "node" }
+        );
+        assert_eq!(prepared.provenance["skills"], json!([]));
+        assert_eq!(prepared.provenance["plugins"], json!([]));
+        let configuration = prepared.configuration.unwrap();
+        assert_eq!(configuration["type"], "sessionConfiguration");
+        assert_eq!(configuration["cwd"], json!(fixture.project));
+        assert_eq!(configuration["model"], "actual-model");
+        assert_eq!(configuration["sandbox"]["type"], "readOnly");
+        assert_eq!(configuration["approvalPolicy"], "on-request");
+        assert_eq!(configuration["activePermissionProfile"], "review-profile");
+        assert!(configuration["text"].as_str().unwrap().contains("只读"));
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn absent_native_receipts_are_recorded_as_unknown() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.project.join("thread-result.json"),
+            json!({"model":null}).to_string(),
+        )
+        .unwrap();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        let prepared = session.prepare(&fixture.task(), &fixture.project).unwrap();
+        assert_eq!(prepared.provenance["requestedModel"], "fixture-model");
+        assert_eq!(prepared.provenance["actualModel"], Value::Null);
+        assert!(prepared.configuration.is_none());
         session.close().unwrap();
     }
 }

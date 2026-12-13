@@ -535,6 +535,34 @@ pub fn bind_thread(state: &mut Value, task_id: &str, thread_id: &str) -> Result<
     Ok(())
 }
 
+pub fn record_session(
+    state: &mut Value,
+    task_id: &str,
+    provenance: Value,
+    configuration: Option<Value>,
+) -> Result<(), String> {
+    let index = task_index(state, task_id)?;
+    let task = &mut state["tasks"][index];
+    let attempt = task["attempt"].as_u64().unwrap_or(1);
+    let resume = task["resumeCount"].as_u64().unwrap_or(0);
+    task["provenance"] = provenance.clone();
+    let mut item = provenance;
+    item["id"] = json!(format!("provenance:{task_id}:{attempt}:{resume}"));
+    item["type"] = json!("executionProvenance");
+    item["text"] = json!(format!(
+        "执行来源：请求模型 {}；原生模型回执 {}；Codex {}。",
+        item["requestedModel"].as_str().unwrap_or("原生默认"),
+        item["actualModel"].as_str().unwrap_or("未知"),
+        item["native"]["version"].as_str().unwrap_or("版本未知")
+    ));
+    record_item(state, index, &item, true);
+    if let Some(mut configuration) = configuration {
+        configuration["id"] = json!(format!("session:{task_id}:{attempt}:{resume}"));
+        record_item(state, index, &configuration, true);
+    }
+    Ok(())
+}
+
 pub fn bind_turn(state: &mut Value, task_id: &str, turn_id: &str) -> Result<(), String> {
     if turn_id.is_empty() {
         return Err("原生执行缺少轮次编号，需要核对。".into());

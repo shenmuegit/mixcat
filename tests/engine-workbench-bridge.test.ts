@@ -159,3 +159,31 @@ test('a command for another project preserves the workbench subscription selecti
   assert.deepEqual(polls[0], { projectId: 'selected', generation: 7, revision: 11 });
   unsubscribe(); heldPoll.resolve(null);
 });
+
+test('an old project cannot advance the cursor while opening another project', async () => {
+  const opening = deferred<AppReply>(), firstPoll = deferred<AppUpdate | null>();
+  const selection = (id: string, revision: number) => ({
+    ...reply.snapshot, revision, selected: { project: { id } },
+  } as AppReply['snapshot']);
+  const polls: { projectId?: string; revision?: number }[] = [];
+  const api = createEngineWorkbenchApi({
+    async command(envelope) { return envelope.id === 'open-b' ? opening.promise : { snapshot: selection('A', 10) }; },
+    async inspect(id) { return { id, status: 'unknown' }; },
+    poll(cursor) {
+      polls.push(cursor);
+      if (polls.length === 1) return firstPoll.promise;
+      if (cursor.projectId === 'A') return Promise.resolve({ kind: 'full', snapshot: selection('A', 12) });
+      return pendingPoll();
+    },
+  });
+  await api.command({ id: 'open-a', command: { type: 'snapshot', projectId: 'A' } });
+  const unsubscribe = api.subscribe(() => {});
+  try {
+    const change = api.command({ id: 'open-b', command: { type: 'snapshot', projectId: 'B' } });
+    firstPoll.resolve(null);
+    await new Promise(done => setTimeout(done, 160));
+    opening.resolve({ snapshot: selection('B', 11) });
+    await change;
+    await until(() => polls.some(cursor => cursor.projectId === 'B' && cursor.revision === 11));
+  } finally { unsubscribe(); }
+});

@@ -250,13 +250,26 @@ impl Worker {
             };
             let mut next = workflow.store.candidate();
             state::begin(&mut next, &id)?;
-            let task = next["tasks"]
+            let mut task = next["tasks"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .find(|t| t["id"] == id)
                 .unwrap()
                 .clone();
+            if !task["threadId"].is_null() {
+                let previous = next["tasks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .rev()
+                    .find(|entry| {
+                        entry["threadId"] == task["threadId"] && entry["provenance"].is_object()
+                    });
+                task["previousEffortOverride"] = json!(previous
+                    .is_some_and(|entry| entry["nodeSnapshot"]["reasoningEffort"].is_string()
+                        || entry["provenance"]["resolvedReasoningEffort"].is_string()));
+            }
             workflow.commit(next)?;
             Ok(Some((id, task)))
         })?;
@@ -299,13 +312,14 @@ impl Worker {
             Ok(session) => session,
             Err(error) => return self.failure(id, &error, false),
         };
-        let thread_id = match session.prepare(task, &self.project) {
+        let prepared = match session.prepare(task, &self.project) {
             Ok(thread) => thread,
             Err(error) => return self.failure(id, &error, false),
         };
         let halted = self.update(|workflow| {
             let mut next = workflow.store.candidate();
-            state::bind_thread(&mut next, id, &thread_id)?;
+            state::bind_thread(&mut next, id, &prepared.id)?;
+            state::record_session(&mut next, id, prepared.provenance, prepared.configuration)?;
             let halted = state::halt_before_turn(&mut next, id);
             workflow.commit(next)?;
             Ok(halted)
@@ -313,7 +327,7 @@ impl Worker {
         if halted {
             return Ok(());
         }
-        match session.start_turn(task, &thread_id) {
+        match session.start_turn(task, &prepared.id) {
             Ok(turn_id) => self.update(|workflow| {
                 let mut next = workflow.store.candidate();
                 state::bind_turn(&mut next, id, &turn_id)?;

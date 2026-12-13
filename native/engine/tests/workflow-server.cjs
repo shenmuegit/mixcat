@@ -31,7 +31,8 @@ async function serve() {
         }, 30);
         return;
       }
-      return reply({ thread: { id: params.threadId ?? 'thread-new' }, model: 'fixture' });
+      return reply({ thread: { id: params.threadId ?? 'thread-new' }, model: 'fixture',
+        cwd: process.cwd(), sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request' });
     }
     if (method === 'turn/interrupt') {
       reply({});

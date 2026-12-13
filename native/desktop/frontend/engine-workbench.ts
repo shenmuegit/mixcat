@@ -12,7 +12,7 @@ export interface EngineUpdateCursor { projectId?: string; generation?: number; r
 /** Project state and task execution belong to the continuing Rust engine. */
 export function createEngineWorkbenchApi(transport: EngineWorkbenchTransport): DesktopApi {
   const listeners = new Set<(update: AppUpdate) => void>();
-  let cursor: EngineUpdateCursor = {}, navigation = 0, polling = false;
+  let cursor: EngineUpdateCursor = {}, navigation = 0, opening = false, polling = false;
   function observe(snapshot: AppSnapshot) {
     const generation = snapshot.generation ?? 0, revision = snapshot.revision ?? 0;
     if (generation < (cursor.generation ?? -1)
@@ -25,11 +25,11 @@ export function createEngineWorkbenchApi(transport: EngineWorkbenchTransport): D
     };
   }
   async function poll() {
-    if (polling || !listeners.size) return;
+    if (polling || opening || !listeners.size) return;
     polling = true;
     let retryDelay = 250;
     try {
-      while (listeners.size) {
+      while (listeners.size && !opening) {
         const currentNavigation = navigation, started = Date.now();
         let delay = 0;
         try {
@@ -53,7 +53,7 @@ export function createEngineWorkbenchApi(transport: EngineWorkbenchTransport): D
       }
     } finally {
       polling = false;
-      if (listeners.size) void poll();
+      if (listeners.size && !opening) void poll();
     }
   }
   return {
@@ -62,12 +62,16 @@ export function createEngineWorkbenchApi(transport: EngineWorkbenchTransport): D
       if (['snapshot', 'start', 'send_message', 'pause', 'pause_node', 'resume', 'resume_node', 'stop'].includes(envelope.command.type)) {
         const command = envelope.command;
         const navigating = command.type === 'snapshot' && !!command.projectId && !command.background;
-        if (navigating) navigation++;
+        if (navigating) { navigation++; opening = true; }
         const currentNavigation = navigation;
-        const reply = await transport.command(envelope);
-        if (currentNavigation === navigation && !(command.type === 'snapshot' && command.background)
-          && (navigating || !cursor.projectId || reply.snapshot.selected?.project.id === cursor.projectId)) observe(reply.snapshot);
-        return reply;
+        try {
+          const reply = await transport.command(envelope);
+          if (currentNavigation === navigation && !(command.type === 'snapshot' && command.background)
+            && (navigating || !opening && (!cursor.projectId || reply.snapshot.selected?.project.id === cursor.projectId))) observe(reply.snapshot);
+          return reply;
+        } finally {
+          if (navigating && currentNavigation === navigation) { opening = false; void poll(); }
+        }
       }
       if (envelope.command.type !== 'feed_snapshot') throw Error('当前引擎尚未接入该操作。');
       const reply = await transport.command({ id: envelope.id, command: { type: 'snapshot', background: true } });

@@ -208,6 +208,22 @@ fn workbench_disconnect_keeps_the_original_turn_running_and_the_result_survives_
         running["selected"]["tasks"][1]["threadId"],
         "thread-existing"
     );
+    let provenance = &running["selected"]["tasks"][1]["provenance"];
+    assert_eq!(provenance["actualModel"], "fixture");
+    assert_eq!(
+        provenance["native"]["initialize"]["userAgent"],
+        "controlled/1"
+    );
+    for kind in ["executionProvenance", "sessionConfiguration"] {
+        assert!(
+            running["selected"]["conversation"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["taskId"] == task_id && item["rawItem"]["type"] == kind),
+            "missing {kind}"
+        );
+    }
     // Each request drops its client socket. Release after the last client has gone.
     fs::write(project.join("release-turn"), b"").unwrap();
     let completed = wait_for(&engine, running, |s| s["tasks"][1]["status"] == "completed");
