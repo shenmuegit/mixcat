@@ -63,6 +63,37 @@ fn substitute(value: &Value, from: &str, to: &str) -> Value {
         value => value.clone(),
     }
 }
+fn read_vendor_request(stream: impl Read) -> Vec<u8> {
+    use std::io::{BufRead, BufReader};
+    let mut request = BufReader::new(stream);
+    let mut header = String::new();
+    let mut length = None;
+    loop {
+        header.clear();
+        assert!(request.read_line(&mut header).unwrap() > 0);
+        if header == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                length = Some(value.trim().parse::<usize>().unwrap());
+            }
+        }
+    }
+    // The client can send headers and JSON in separate writes. Closing with
+    // unread body bytes can reset the connection before the reply arrives.
+    let mut body = vec![0; length.unwrap()];
+    request.read_exact(&mut body).unwrap();
+    body
+}
+
+#[test]
+fn vendor_waits_for_the_entire_request_when_headers_and_body_arrive_separately() {
+    let header = b"POST /chat HTTP/1.1\r\nContent-Length: 7\r\n\r\n";
+    let body = br#"{"a":1}"#;
+    let request = read_vendor_request(header.as_slice().chain(body.as_slice()));
+    assert_eq!(request, body);
+}
 #[test]
 fn comfy_broker_real_http_authentication_jobs_artifact_integrity_and_close_match_typescript() {
     let directory = fixture();
@@ -92,8 +123,10 @@ fn comfy_broker_real_http_authentication_jobs_artifact_integrity_and_close_match
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
-            let mut buffer = [0u8; 8192];
-            let _ = stream.read(&mut buffer);
+            let payload = read_vendor_request(&mut stream);
+            assert!(serde_json::from_slice::<Value>(&payload)
+                .unwrap()
+                .is_object());
             counted.fetch_add(1, Ordering::SeqCst);
             let body = r#"{"choices":[{"message":{"content":"through broker"}}]}"#;
             let _=write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body);
