@@ -18,6 +18,7 @@ required-features = ["cef-child-verification"]
 tauri-build = "=3.0.0-alpha.4"
 
 [dependencies]
+mixcat-connection = { path = "../connection" }
 serde_json = "1"
 tauri = { version = "=3.0.0-alpha.6", default-features = false, features = ["custom-protocol"] }
 tauri-runtime-cef = "=3.0.0-alpha.7"

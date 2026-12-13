@@ -49,16 +49,21 @@ use std::{env, path::PathBuf};
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--workbench")) {
-        return Err("Usage: mixcat-engine --workbench <existing-workbench-root>".into());
+        return Err("Usage: mixcat-engine --workbench <existing-workbench-root> [--background]".into());
     }
     let root = args
         .next()
         .map(PathBuf::from)
         .ok_or("Workbench root is required")?;
+    let background = match args.next() {
+        None => false,
+        Some(value) if value == "--background" => true,
+        Some(_) => return Err("Unexpected engine argument".into()),
+    };
     if args.next().is_some() {
         return Err("Unexpected engine argument".into());
     }
-    connection::serve(commands::Dispatcher::open(&root)?)
+    connection::serve(&root, background)
 }
 
 fn main() {

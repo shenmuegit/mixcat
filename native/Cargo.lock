@@ -2485,9 +2485,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mixcat-connection"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "serde_json",
+ "sha2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "mixcat-desktop"
 version = "0.1.0"
 dependencies = [
+ "mixcat-connection",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -2508,6 +2520,7 @@ dependencies = [
  "jiff",
  "jsonschema",
  "libc",
+ "mixcat-connection",
  "pulldown-cmark",
  "regex",
  "ring",

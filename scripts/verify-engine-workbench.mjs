@@ -5,6 +5,7 @@ import { createConnection } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { bundledEngine } from './desktop-binaries.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const scratch = projectDirectory(root, '.runtime', 'migration-task1');
@@ -18,8 +19,6 @@ const environment = {
 delete environment.MIXCAT_ENGINE_READY;
 delete environment.MIXCAT_VERIFY_ENGINE_PHASE;
 const target = insideProject(root, resolve(process.env.CARGO_TARGET_DIR ?? join(scratch, 'target')));
-const engineBinary = insideProject(root, resolve(process.env.MIXCAT_ENGINE_BINARY
-  ?? join(target, 'release', process.platform === 'win32' ? 'mixcat-engine.exe' : 'mixcat-engine')));
 let desktopBinary;
 if (process.env.MIXCAT_DESKTOP_BINARY) {
   desktopBinary = insideProject(root, resolve(process.env.MIXCAT_DESKTOP_BINARY));
@@ -32,6 +31,9 @@ if (process.env.MIXCAT_DESKTOP_BINARY) {
 } else {
   throw Error('Use Windows or macOS for the connected workbench verification.');
 }
+const engineBinary = process.env.MIXCAT_ENGINE_BINARY
+  ? insideProject(root, resolve(process.env.MIXCAT_ENGINE_BINARY))
+  : bundledEngine(root, desktopBinary);
 for (const binary of [engineBinary, desktopBinary]) {
   if (!existsSync(binary)) throw Error('Build both the independent engine and candidate desktop before verification.');
 }

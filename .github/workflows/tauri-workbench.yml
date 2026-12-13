@@ -8,6 +8,8 @@ on:
       - native/**
       - scripts/verify-rust-desktop.mjs
       - scripts/verify-engine-workbench.mjs
+      - scripts/desktop-binaries.ts
+      - tests/desktop-binaries.test.ts
       - tests/engine-workbench-bridge.test.ts
       - scripts/tauri-cef-runtime.ts
       - tests/rust-workbench-bridge.test.ts
@@ -147,7 +149,7 @@ jobs:
           CARGO_HOME: ${{ github.workspace }}/.runtime/migration-task1/cache/cargo
           CARGO_TARGET_DIR: ${{ github.workspace }}/.runtime/migration-task1/target
         run: |
-          cargo build --release --locked --manifest-path native/Cargo.toml -p mixcat-engine
+          node --import tsx --test tests/desktop-binaries.test.ts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --release --locked --manifest-path native/Cargo.toml -p mixcat-desktop --bin mixcat-desktop engine_connection
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
