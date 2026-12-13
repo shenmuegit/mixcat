@@ -1,7 +1,21 @@
-import type { DesktopApi } from '../../../src/shared/types.js';
+import { EditorView } from '@codemirror/view';
+import type { AppSnapshot, DesktopApi } from '../../../src/shared/types.js';
 import { verifyWorkbench } from './verify-workbench';
 
-export async function verifyEngineWorkbench(api: DesktopApi) {
+const instruction = '工作台关闭期间继续执行';
+const resultText = '独立引擎执行完成';
+
+async function waitFor<T>(read: () => T | null | false, description: string): Promise<T> {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const value = read();
+    if (value) return value;
+    await new Promise(done => setTimeout(done, 30));
+  }
+  throw Error(`工作流验证超时：${description}`);
+}
+
+export async function verifyEngineWorkbench(api: DesktopApi, phase: string | null = null) {
   const list = await api.command({ id: crypto.randomUUID(), command: { type: 'snapshot' } });
   const project = list.snapshot.projects.find(item => !item.unavailable);
   if (!project) throw Error('独立引擎没有返回可读取的项目。');
@@ -14,9 +28,37 @@ export async function verifyEngineWorkbench(api: DesktopApi) {
   if (receipt.status !== 'succeeded' || receipt.result?.snapshot.selected?.project.id !== project.id)
     throw Error('独立引擎没有确认项目快照的读取回执。');
   const frontend = await verifyWorkbench({ projectName: project.name, nodeId: node.id, nodeName: node.name });
+  let workflow;
+  if (phase) {
+    let current: AppSnapshot = reply.snapshot;
+    const unsubscribe = api.subscribe(update => { if (update.kind === 'full') current = update.snapshot; });
+    try {
+      if (phase === 'running') {
+        const element = document.querySelector<HTMLElement>('[role="textbox"][aria-label="节点消息"]');
+        const editor = element && EditorView.findFromDOM(element);
+        if (!editor) throw Error('无法取得工作台的节点消息编辑器。');
+        editor.focus();
+        if (!document.execCommand('insertText', false, instruction)) throw Error('工作台没有受理任务输入。');
+        const send = await waitFor(() => document.querySelector<HTMLButtonElement>('.session-send:not(:disabled)'), '发送按钮');
+        send.click();
+      }
+      const task = await waitFor(() => current.selected?.tasks.find(task =>
+        task.nodeId === node.id && task.instruction === instruction && task.status === phase
+          && !!task.threadId && !!task.turnId) ?? null, `同一任务处于 ${phase}`);
+      await waitFor(() => document.querySelector(`.session-node-status[data-status="${phase}"]`), '节点运行状态');
+      if (phase === 'completed') {
+        await waitFor(() => [...document.querySelectorAll<HTMLElement>('.chat-output')]
+          .find(entry => entry.textContent?.includes(resultText)) ?? null, '后台输出正文');
+      }
+      workflow = {
+        phase, taskId: task.id, threadId: task.threadId, turnId: task.turnId, status: task.status,
+        output: phase === 'completed' ? resultText : null,
+      };
+    } finally { unsubscribe(); }
+  }
   return { ...frontend, source: 'rust-engine', engineProject: {
     id: project.id, name: project.name, root: project.root, nodeId: node.id, nodeName: node.name,
     taskIds: selected.tasks.map(task => task.id),
     conversation: (selected.conversation ?? []).map(entry => ({ id: entry.id, text: entry.text })),
-  }, receiptStatus: receipt.status };
+  }, receiptStatus: receipt.status, ...(workflow && { workflow }) };
 }

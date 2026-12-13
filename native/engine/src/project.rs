@@ -5,8 +5,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub struct Project {
-    state: Value,
+pub enum Project {
+    Snapshot(Value),
+    Owned(Box<crate::workflow::Workflow>),
 }
 pub struct Catalog {
     pub projects: Vec<Project>,
@@ -112,22 +113,30 @@ impl Project {
         }
         crate::files::database_paths(&file, true)?;
         let (schema, body) = crate::storage::read_project(&file, root)?;
-        let state = crate::state::decode(root, schema, &body)?;
-        Ok(Self { state })
+        let mut state = crate::state::decode(root, schema, &body)?;
+        crate::workflow_state::recover(&mut state);
+        Ok(Self::Snapshot(state))
+    }
+
+    pub fn state(&self) -> &Value {
+        match self {
+            Self::Snapshot(state) => state,
+            Self::Owned(workflow) => workflow.state(),
+        }
     }
 
     pub fn id(&self) -> &str {
-        self.state["project"]["id"].as_str().unwrap()
+        self.state()["project"]["id"].as_str().unwrap()
     }
 
     pub fn summary(&self) -> Value {
-        let mut project = self.state["project"].as_object().unwrap().clone();
+        let mut project = self.state()["project"].as_object().unwrap().clone();
         project.remove("goal");
         Value::Object(project)
     }
 
     pub fn snapshot(&self) -> Value {
-        let state = &self.state;
+        let state = self.state();
         let mode = state["project"]["mode"].as_str().unwrap();
         let nodes: Vec<Value> = state["nodes"]
             .as_array()

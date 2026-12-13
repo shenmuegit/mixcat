@@ -3,12 +3,17 @@ use std::{
     env,
     io::{self, Read, Write},
     net::{SocketAddr, TcpStream},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tauri::{State, Webview};
 
 const REQUEST_FRAME_LIMIT: u64 = 4_100_000;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone)]
 struct Endpoint {
@@ -18,6 +23,14 @@ struct Endpoint {
 
 pub struct EngineConnection {
     endpoint: Option<Endpoint>,
+    polling: Arc<AtomicBool>,
+}
+
+struct UpdatePoll(Arc<AtomicBool>);
+impl Drop for UpdatePoll {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -34,7 +47,10 @@ impl EngineConnection {
         // CEF helpers are created later and should not inherit the connection secret.
         env::remove_var("MIXCAT_ENGINE_READY");
         match value {
-            None => Ok(Self { endpoint: None }),
+            None => Ok(Self {
+                endpoint: None,
+                polling: Arc::new(AtomicBool::new(false)),
+            }),
             Some(value) => Self::from_ready(value.to_str().ok_or("Invalid engine readiness data")?),
         }
     }
@@ -65,6 +81,7 @@ impl EngineConnection {
                 address,
                 token: token.into(),
             }),
+            polling: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -72,6 +89,13 @@ impl EngineConnection {
         self.endpoint
             .clone()
             .ok_or("The independent engine is not connected".into())
+    }
+
+    fn begin_poll(&self) -> Result<UpdatePoll, String> {
+        self.polling
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "An engine update request is already in progress".to_string())?;
+        Ok(UpdatePoll(Arc::clone(&self.polling)))
     }
 }
 
@@ -101,10 +125,10 @@ struct ResponseFrame {
 }
 
 impl ResponseFrame {
-    fn new(stream: TcpStream) -> Self {
+    fn new(stream: TcpStream, timeout: Duration) -> Self {
         Self {
             stream,
-            deadline: Instant::now() + IO_TIMEOUT,
+            deadline: Instant::now() + timeout,
             buffer: [0; 16_384],
             position: 0,
             available: 0,
@@ -149,7 +173,7 @@ impl Read for ResponseFrame {
     }
 }
 
-fn exchange(endpoint: &Endpoint, mut request: Value) -> Result<Value, String> {
+fn exchange(endpoint: &Endpoint, mut request: Value, timeout: Duration) -> Result<Value, String> {
     request["token"] = Value::String(endpoint.token.clone());
     let mut body = serde_json::to_vec(&request).map_err(|_| "Invalid engine request")?;
     if body.len() as u64 >= REQUEST_FRAME_LIMIT {
@@ -159,7 +183,7 @@ fn exchange(endpoint: &Endpoint, mut request: Value) -> Result<Value, String> {
     let mut stream = TcpStream::connect_timeout(&endpoint.address, IO_TIMEOUT)
         .map_err(|_| "Could not connect to the independent engine")?;
     stream
-        .set_read_timeout(Some(IO_TIMEOUT))
+        .set_read_timeout(Some(timeout))
         .map_err(|_| "Could not set the engine read timeout")?;
     stream
         .set_write_timeout(Some(IO_TIMEOUT))
@@ -170,7 +194,7 @@ fn exchange(endpoint: &Endpoint, mut request: Value) -> Result<Value, String> {
     stream
         .flush()
         .map_err(|_| "Could not flush the engine request")?;
-    let mut response = ResponseFrame::new(stream);
+    let mut response = ResponseFrame::new(stream, timeout);
     let reply: Value = serde_json::from_reader(&mut response).map_err(|error| {
         if matches!(
             error.io_error_kind(),
@@ -198,7 +222,7 @@ fn exchange(endpoint: &Endpoint, mut request: Value) -> Result<Value, String> {
     }
 }
 
-fn snapshot(endpoint: &Endpoint, envelope: Value) -> Result<Value, String> {
+fn project_command(endpoint: &Endpoint, envelope: Value) -> Result<Value, String> {
     let id = envelope["id"]
         .as_str()
         .filter(|id| valid_id(id))
@@ -207,20 +231,50 @@ fn snapshot(endpoint: &Endpoint, envelope: Value) -> Result<Value, String> {
         .get("command")
         .and_then(Value::as_object)
         .ok_or("Invalid engine command")?;
-    if command.get("type").and_then(Value::as_str) != Some("snapshot")
-        || command
-            .keys()
-            .any(|key| !["type", "projectId", "background"].contains(&key.as_str()))
+    let fields: &[&str] = match command.get("type").and_then(Value::as_str) {
+        Some("snapshot") => &["type", "projectId", "background"],
+        Some("start") => &[
+            "type",
+            "projectId",
+            "nodeId",
+            "mode",
+            "instruction",
+            "work_context",
+        ],
+        Some("send_message") => &[
+            "type",
+            "projectId",
+            "nodeId",
+            "mode",
+            "input",
+            "work_context",
+        ],
+        Some("pause" | "resume" | "stop") => &["type", "projectId"],
+        Some("pause_node" | "resume_node") => &["type", "projectId", "nodeId"],
+        _ => return Err("The connected workbench does not support this operation yet".into()),
+    };
+    if command.keys().any(|key| !fields.contains(&key.as_str()))
         || command
             .get("projectId")
             .is_some_and(|value| !value.is_string())
+        || ["nodeId", "mode", "instruction"]
+            .iter()
+            .any(|key| command.get(*key).is_some_and(|value| !value.is_string()))
+        || command.get("input").is_some_and(|value| !value.is_array())
+        || command
+            .get("work_context")
+            .is_some_and(|value| !value.is_object())
         || command
             .get("background")
             .is_some_and(|value| !value.is_boolean())
     {
-        return Err("The connected candidate supports only project snapshots".into());
+        return Err("Invalid workbench command fields".into());
     }
-    let result = exchange(endpoint, json!({ "id": id, "envelope": envelope }))?;
+    let result = exchange(
+        endpoint,
+        json!({ "id": id, "envelope": envelope }),
+        IO_TIMEOUT,
+    )?;
     if !result["snapshot"]["projects"].is_array() || result["snapshot"].get("selected").is_none() {
         return Err("The engine returned an invalid project snapshot".into());
     }
@@ -231,7 +285,7 @@ fn inspect(endpoint: &Endpoint, id: String) -> Result<Value, String> {
     if !valid_id(&id) {
         return Err("Invalid command ID".into());
     }
-    let result = exchange(endpoint, json!({ "id": id, "inspectId": id }))?;
+    let result = exchange(endpoint, json!({ "id": id, "inspectId": id }), IO_TIMEOUT)?;
     if result["id"] != id
         || !matches!(
             result["status"].as_str(),
@@ -241,6 +295,42 @@ fn inspect(endpoint: &Endpoint, id: String) -> Result<Value, String> {
         return Err("The engine returned an invalid command receipt".into());
     }
     Ok(result)
+}
+
+fn subscribe(endpoint: &Endpoint, cursor: Value) -> Result<Value, String> {
+    let fields = cursor.as_object().ok_or("Invalid engine update cursor")?;
+    if fields
+        .keys()
+        .any(|key| !["projectId", "generation", "revision"].contains(&key.as_str()))
+        || fields
+            .get("projectId")
+            .is_some_and(|value| !value.is_string())
+        || ["generation", "revision"].iter().any(|key| {
+            fields.get(*key).is_some_and(|value| {
+                !value
+                    .as_u64()
+                    .is_some_and(|number| number <= 9_007_199_254_740_991)
+            })
+        })
+    {
+        return Err("Invalid engine update cursor".into());
+    }
+    let mut request = cursor;
+    request["id"] = json!("workbench-update");
+    request["subscribe"] = json!(true);
+    let update = exchange(endpoint, request, UPDATE_TIMEOUT)?;
+    if update.is_null() {
+        return Ok(update);
+    }
+    if update["kind"] != "full"
+        || !update["snapshot"]["projects"].is_array()
+        || update["snapshot"].get("selected").is_none()
+        || !update["snapshot"]["generation"].is_u64()
+        || !update["snapshot"]["revision"].is_u64()
+    {
+        return Err("The engine returned an invalid project update".into());
+    }
+    Ok(update)
 }
 
 #[tauri::command]
@@ -260,9 +350,9 @@ pub async fn engine_command(
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
     let endpoint = state.endpoint()?;
-    tauri::async_runtime::spawn_blocking(move || snapshot(&endpoint, envelope))
+    tauri::async_runtime::spawn_blocking(move || project_command(&endpoint, envelope))
         .await
-        .map_err(|_| "Engine snapshot worker did not finish".to_string())?
+        .map_err(|_| "Engine command worker did not finish".to_string())?
 }
 
 #[tauri::command]
@@ -276,6 +366,23 @@ pub async fn engine_inspect(
     tauri::async_runtime::spawn_blocking(move || inspect(&endpoint, id))
         .await
         .map_err(|_| "Engine receipt worker did not finish".to_string())?
+}
+
+#[tauri::command]
+pub async fn engine_subscribe(
+    webview: Webview,
+    state: State<'_, EngineConnection>,
+    cursor: Value,
+) -> Result<Value, String> {
+    allow_workbench(&webview)?;
+    let endpoint = state.endpoint()?;
+    let poll = state.begin_poll()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _poll = poll;
+        subscribe(&endpoint, cursor)
+    })
+    .await
+    .map_err(|_| "Engine update worker did not finish".to_string())?
 }
 
 #[cfg(test)]
@@ -318,6 +425,126 @@ mod tests {
     }
 
     #[test]
+    fn task_commands_reach_the_engine_transport_without_becoming_snapshots() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = connection(&listener.local_addr().unwrap().to_string())
+            .endpoint()
+            .unwrap();
+        let commands = [
+            json!({"type":"start","projectId":"existing","nodeId":"node","mode":"codex","instruction":"Continue"}),
+            json!({"type":"send_message","projectId":"existing","nodeId":"node","mode":"codex","input":[{"type":"text","text":"Original input"}]}),
+            json!({"type":"pause","projectId":"existing"}),
+            json!({"type":"pause_node","projectId":"existing","nodeId":"node"}),
+            json!({"type":"resume","projectId":"existing"}),
+            json!({"type":"resume_node","projectId":"existing","nodeId":"node"}),
+            json!({"type":"stop","projectId":"existing"}),
+        ];
+        let expected = commands.clone();
+        let server =
+            thread::spawn(move || {
+                for command in expected {
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    let mut body = String::new();
+                    reader.read_line(&mut body).unwrap();
+                    let request: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(request["token"], "ab".repeat(32));
+                    assert_eq!(request["envelope"]["command"], command);
+                    writeln!(reader.get_mut(), "{}", json!({
+                    "id":request["id"],"result":{"snapshot":{"projects":[],"selected":null}},
+                })).unwrap();
+                }
+            });
+        for (index, command) in commands.into_iter().enumerate() {
+            let result = project_command(
+                &endpoint,
+                json!({"id":format!("execute-{index}"),"command":command}),
+            );
+            assert!(result.is_ok(), "{result:?}");
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn update_polling_allows_one_request_and_releases_its_slot_after_completion() {
+        let state = connection("127.0.0.1:12345");
+        let first = state.begin_poll().unwrap();
+        assert!(state.begin_poll().is_err());
+        drop(first);
+        assert!(state.begin_poll().is_ok());
+    }
+
+    #[test]
+    fn an_update_waits_beyond_the_short_command_timeout_and_preserves_its_cursor() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = connection(&listener.local_addr().unwrap().to_string())
+            .endpoint()
+            .unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut body = String::new();
+            reader.read_line(&mut body).unwrap();
+            let request: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(request["subscribe"], true);
+            assert_eq!(request["token"], "ab".repeat(32));
+            assert_eq!(request["projectId"], "existing");
+            assert_eq!(request["generation"], 7);
+            assert_eq!(request["revision"], 11);
+            thread::sleep(IO_TIMEOUT + Duration::from_millis(100));
+            writeln!(
+                reader.get_mut(),
+                "{}",
+                json!({
+                    "id":request["id"],"result":{"kind":"full","snapshot":{
+                        "generation":7,"revision":12,"projects":[],"selected":null,
+                    }},
+                })
+            )
+            .unwrap();
+        });
+        let update = subscribe(
+            &endpoint,
+            json!({"projectId":"existing","generation":7,"revision":11}),
+        )
+        .unwrap();
+        assert_eq!(update["snapshot"]["revision"], 12);
+        assert!(update.get("token").is_none());
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn unchanged_updates_and_invalid_cursors_have_distinct_outcomes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = connection(&listener.local_addr().unwrap().to_string())
+            .endpoint()
+            .unwrap();
+        for cursor in [
+            json!(null),
+            json!({"token":"other"}),
+            json!({"revision":-1}),
+            json!({"projectId":7}),
+        ] {
+            assert!(subscribe(&endpoint, cursor).is_err());
+        }
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut body = String::new();
+            reader.read_line(&mut body).unwrap();
+            let request: Value = serde_json::from_str(&body).unwrap();
+            writeln!(
+                reader.get_mut(),
+                "{}",
+                json!({"id":request["id"],"result":null})
+            )
+            .unwrap();
+        });
+        assert!(subscribe(&endpoint, json!({})).unwrap().is_null());
+        server.join().unwrap();
+    }
+
+    #[test]
     fn snapshot_roundtrip_authenticates_in_native_code_and_checks_response_identity() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let endpoint = connection(&listener.local_addr().unwrap().to_string())
@@ -340,7 +567,7 @@ mod tests {
             )
             .unwrap();
         });
-        let reply = snapshot(
+        let reply = project_command(
             &endpoint,
             json!({"id":"read-1","command":{"type":"snapshot"}}),
         )
@@ -348,7 +575,7 @@ mod tests {
         assert!(reply["snapshot"]["projects"].is_array());
         assert!(reply.get("token").is_none());
         server.join().unwrap();
-        assert!(snapshot(
+        assert!(project_command(
             &endpoint,
             json!({"id":"mutate","command":{"type":"delete_project","projectId":"test"}})
         )
@@ -397,7 +624,7 @@ mod tests {
             )
             .unwrap();
         });
-        assert!(snapshot(
+        assert!(project_command(
             &endpoint,
             json!({"id":"read-1","command":{"type":"snapshot"}})
         )
@@ -430,7 +657,7 @@ mod tests {
             let mut drained = [0u8; 1];
             let _ = stream.read(&mut drained);
         });
-        let result = snapshot(
+        let result = project_command(
             &endpoint,
             json!({"id":"large-read","command":{"type":"snapshot"}}),
         )
@@ -445,7 +672,7 @@ mod tests {
     #[test]
     fn oversized_requests_are_rejected_before_connecting() {
         let endpoint = connection("127.0.0.1:1").endpoint().unwrap();
-        let error = snapshot(
+        let error = project_command(
             &endpoint,
             json!({
                 "id":"too-large",
@@ -473,7 +700,7 @@ mod tests {
                 BufReader::new(&mut stream).read_line(&mut body).unwrap();
                 let _ = stream.write_all(&payload);
             });
-            assert!(snapshot(
+            assert!(project_command(
                 &endpoint,
                 json!({"id":"read-1","command":{"type":"snapshot"}})
             )
@@ -494,7 +721,7 @@ mod tests {
             BufReader::new(&mut stream).read_line(&mut body).unwrap();
             thread::sleep(IO_TIMEOUT + Duration::from_millis(100));
         });
-        assert!(snapshot(
+        assert!(project_command(
             &endpoint,
             json!({"id":"read-1","command":{"type":"snapshot"}})
         )

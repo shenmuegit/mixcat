@@ -24,6 +24,14 @@ const state: ProjectState = {
   messages: [], workflowReceipts: [], runId: 'run-private', maxSteps: 8,
   reviewPolicy: { revision: 0, checkpoints: [] }, humanReviews: [],
 };
+if (variant === 'fresh') {
+  state.nodes[0].threads = {};
+  state.nodes[0].status = 'idle';
+  state.project.status = 'idle';
+  state.tasks = [];
+  state.conversation = [];
+  state.runId = null;
+}
 if (variant === 'rich') {
   state.archivedNodes = [{id:'archived-node',name:'归档节点',threads:{codex:'archived-thread'}}];
   state.messages.push({accepted:true,message_id:'message-sent',target_task_id:'task-target',accepted_at:stamp,fromNodeId:definition.id,fromName:definition.name,toNodeId:'archived-node',toName:'归档节点',sourceTaskId:'task-existing',threadId:'thread-existing',turnId:'turn-existing',callId:'native-call',attachments:[],edgeSnapshot:null,request:{request_id:'send-1',to_node_id:'archived-node',content:{text:'交接正文'},reason:'审阅完成'}});

@@ -1,11 +1,11 @@
-use crate::commands::Dispatcher;
+use crate::commands::{Dispatcher, Engine};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     thread,
     time::Duration,
@@ -27,11 +27,7 @@ fn authorized(provided: &Value, secret: &str) -> bool {
         == 0
 }
 
-fn serve_client(
-    stream: TcpStream,
-    dispatcher: &Mutex<Dispatcher>,
-    secret: &str,
-) -> Result<(), String> {
+fn serve_client(stream: TcpStream, dispatcher: &Arc<Engine>, secret: &str) -> Result<(), String> {
     stream
         .set_read_timeout(Some(Duration::from_secs(120)))
         .map_err(|e| e.to_string())?;
@@ -56,19 +52,7 @@ fn serve_client(
         let reply = if !authorized(&request["token"], secret) {
             json!({"id":id,"error":"Unauthorized engine connection"})
         } else {
-            let result = {
-                let mut engine = dispatcher
-                    .lock()
-                    .map_err(|_| "Engine command state is unavailable")?;
-                if let Some(envelope) = request.get("envelope") {
-                    engine.command(envelope)
-                } else if let Some(inspect_id) = request.get("inspectId").and_then(Value::as_str) {
-                    Ok(engine.inspect(inspect_id))
-                } else {
-                    Err("Unknown engine request".into())
-                }
-            };
-            match result {
+            match dispatcher.request(&request) {
                 Ok(result) => json!({"id":id,"result":result}),
                 Err(error) => json!({"id":id,"error":error}),
             }
@@ -87,7 +71,7 @@ pub fn serve(dispatcher: Dispatcher) -> Result<(), String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
     let secret: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    let dispatcher = Arc::new(Mutex::new(dispatcher));
+    let dispatcher = Arc::new(Engine::new(dispatcher));
     let active = Arc::new(AtomicUsize::new(0));
     // The launching user's inherited stdout pipe is the only secret handoff.
     println!(

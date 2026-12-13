@@ -1,0 +1,969 @@
+use mixcat_engine::codex::{CodexClient, CodexError, CodexEvent, CodexOptions};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    env,
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex, OnceLock, Weak,
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+const LOGIN_REQUIRED: &str = "请先在设置中连接并登录客户端 Codex 账号。";
+const ACCOUNT_ERROR: &str = "读取 Codex 登录凭据失败，请在设置中重新登录。";
+
+struct Credentials {
+    value: Value,
+    fingerprint: String,
+    account_id: String,
+}
+
+struct AccountState {
+    client: Option<Arc<CodexClient>>,
+    events: Option<thread::JoinHandle<()>>,
+    stopping: Arc<AtomicBool>,
+}
+
+struct AccountOwner {
+    workbench: PathBuf,
+    executable: PathBuf,
+    state: Mutex<AccountState>,
+    rejected_host: Arc<Mutex<Option<String>>>,
+}
+
+struct AccountRecord {
+    owner: Weak<AccountOwner>,
+    rejected_host: Arc<Mutex<Option<String>>>,
+}
+
+// Native tasks in different projects use the same owner for persisted account refresh.
+static ACCOUNT_OWNERS: OnceLock<Mutex<HashMap<PathBuf, AccountRecord>>> = OnceLock::new();
+
+fn account_owners() -> &'static Mutex<HashMap<PathBuf, AccountRecord>> {
+    ACCOUNT_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn auth_source(workbench: &Path) -> Result<(PathBuf, bool), String> {
+    crate::paths::check_root(workbench)?;
+    let own = workbench.join(".runtime/client/account/auth.json");
+    crate::paths::check_path(&own)?;
+    if own.try_exists().map_err(|_| ACCOUNT_ERROR)? {
+        return Ok((own, true));
+    }
+    let host = env::var_os("MIXCAT_HOST_CODEX_HOME")
+        .or_else(|| env::var_os("CODEX_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+                .map(|home| PathBuf::from(home).join(".codex"))
+        })
+        .filter(|home| home.is_absolute())
+        .ok_or(LOGIN_REQUIRED)?;
+    Ok((host.join("auth.json"), false))
+}
+
+fn read_credentials(path: &Path, account: &Value) -> Result<Credentials, String> {
+    let size = fs::metadata(path).map_err(|_| ACCOUNT_ERROR)?;
+    if !size.is_file() || size.len() > 1024 * 1024 {
+        return Err(ACCOUNT_ERROR.into());
+    }
+    let auth: Value = serde_json::from_slice(&fs::read(path).map_err(|_| ACCOUNT_ERROR)?)
+        .map_err(|_| ACCOUNT_ERROR)?;
+    let access = auth["tokens"]["access_token"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or(ACCOUNT_ERROR)?;
+    let account_id = auth["tokens"]["account_id"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or(ACCOUNT_ERROR)?;
+    Ok(Credentials {
+        value: json!({"accessToken":access,"chatgptAccountId":account_id,"chatgptPlanType":account.get("planType").filter(|value| value.is_string()).cloned().unwrap_or(Value::Null)}),
+        fingerprint: format!("{:x}", Sha256::digest(access.as_bytes())),
+        account_id: account_id.into(),
+    })
+}
+
+pub fn account_available(workbench: &Path) -> bool {
+    let Ok((path, own)) = auth_source(workbench) else {
+        return false;
+    };
+    let Ok(credentials) = read_credentials(&path, &Value::Null) else {
+        return false;
+    };
+    if own {
+        return true;
+    }
+    let rejected = workbench.canonicalize().ok().and_then(|root| {
+        account_owners()
+            .lock()
+            .unwrap()
+            .get(&root)
+            .map(|record| Arc::clone(&record.rejected_host))
+    });
+    rejected.is_none_or(|rejected| {
+        rejected.lock().unwrap().as_deref() != Some(credentials.fingerprint.as_str())
+    })
+}
+
+fn executable_on_path(value: &OsStr) -> Option<PathBuf> {
+    let name = Path::new(value);
+    if name.is_absolute() {
+        return name
+            .is_file()
+            .then(|| fs::canonicalize(name).ok())
+            .flatten();
+    }
+    if name.components().count() != 1 {
+        return None;
+    }
+    let extensions = if cfg!(windows) && name.extension().is_none() {
+        vec!["", ".exe", ".com"]
+    } else {
+        vec![""]
+    };
+    for directory in env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|directory| directory.is_absolute())
+    {
+        for extension in &extensions {
+            let mut basename = value.to_owned();
+            basename.push(extension);
+            let candidate = directory.join(basename);
+            if candidate.is_file() {
+                return fs::canonicalize(candidate).ok();
+            }
+        }
+    }
+    None
+}
+
+impl AccountOwner {
+    fn shared(workbench: &Path, executable: &Path) -> Result<Arc<Self>, String> {
+        let key = workbench.canonicalize().map_err(|_| ACCOUNT_ERROR)?;
+        let mut owners = account_owners().lock().unwrap();
+        owners.retain(|_, record| {
+            record.owner.strong_count() > 0 || record.rejected_host.lock().unwrap().is_some()
+        });
+        if let Some(owner) = owners.get(&key).and_then(|record| record.owner.upgrade()) {
+            return Ok(owner);
+        }
+        let rejected_host = owners
+            .get(&key)
+            .map(|record| Arc::clone(&record.rejected_host))
+            .unwrap_or_default();
+        let owner = Arc::new(Self {
+            workbench: workbench.into(),
+            executable: executable.into(),
+            state: Mutex::new(AccountState {
+                client: None,
+                events: None,
+                stopping: Arc::new(AtomicBool::new(false)),
+            }),
+            rejected_host: Arc::clone(&rejected_host),
+        });
+        owners.insert(
+            key,
+            AccountRecord {
+                owner: Arc::downgrade(&owner),
+                rejected_host,
+            },
+        );
+        Ok(owner)
+    }
+
+    fn credentials(&self, refresh: bool, rejected: Option<&str>) -> Result<Credentials, String> {
+        let mut state = self.state.lock().unwrap();
+        let (path, own) = auth_source(&self.workbench)?;
+        let mut account = Value::Null;
+        if own {
+            if state.client.is_none() {
+                let client = Arc::new(CodexClient::with_server_requests(CodexOptions {
+                    executable: self.executable.clone(),
+                    cwd: self.workbench.clone(),
+                    home: self.workbench.join(".runtime/client/account"),
+                }));
+                client.connect().map_err(|_| ACCOUNT_ERROR)?;
+                let events = client.take_events().ok_or(ACCOUNT_ERROR)?;
+                let native = Arc::clone(&client);
+                let stopping = Arc::clone(&state.stopping);
+                let worker = thread::Builder::new()
+                    .name("mixcat-account-events".into())
+                    .spawn(move || {
+                        while !stopping.load(Ordering::Acquire) {
+                            let event = match events.recv_timeout(Duration::from_millis(100)) {
+                                Ok(event) => event,
+                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            };
+                            match event {
+                                CodexEvent::ServerRequest { method, token, .. }
+                                    if method == "currentTime/read" =>
+                                {
+                                    let _ = native.respond(&token, current_time());
+                                }
+                                CodexEvent::ServerRequest { token, .. } => {
+                                    let _ = native.reject(
+                                        &token,
+                                        json!({"code":-32601,"message":"账号连接不执行项目请求。"}),
+                                    );
+                                }
+                                CodexEvent::Disconnected { .. } => break,
+                                _ => {}
+                            }
+                        }
+                    })
+                    .map_err(|_| ACCOUNT_ERROR)?;
+                state.client = Some(client);
+                state.events = Some(worker);
+            }
+            let result = state
+                .client
+                .as_ref()
+                .unwrap()
+                .rpc("account/read", json!({"refreshToken":refresh}), RPC_TIMEOUT)
+                .map_err(|_| ACCOUNT_ERROR)?;
+            account = result["account"].clone();
+            if !account.is_object() {
+                return Err(LOGIN_REQUIRED.into());
+            }
+        }
+        let credentials = read_credentials(&path, &account)?;
+        let mut rejected_host = self.rejected_host.lock().unwrap();
+        if !own
+            && (rejected == Some(credentials.fingerprint.as_str())
+                || rejected_host.as_deref() == Some(credentials.fingerprint.as_str()))
+        {
+            *rejected_host = Some(credentials.fingerprint);
+            return Err("Codex 登录凭据已失效，请在设置中重新登录。".into());
+        }
+        Ok(credentials)
+    }
+}
+
+impl Drop for AccountOwner {
+    fn drop(&mut self) {
+        let state = self.state.get_mut().unwrap();
+        state.stopping.store(true, Ordering::Release);
+        if let Some(client) = &state.client {
+            let _ = client.close();
+        }
+        if let Some(events) = state.events.take() {
+            let _ = events.join();
+        }
+    }
+}
+
+#[derive(Default)]
+struct SessionAccount {
+    fingerprint: Option<String>,
+    account_id: Option<String>,
+}
+
+pub struct NativeSession {
+    client: Arc<CodexClient>,
+    account: Arc<AccountOwner>,
+    project: PathBuf,
+    injected: Arc<Mutex<SessionAccount>>,
+    account_operation: Mutex<()>,
+    efforts: Mutex<HashMap<String, Option<String>>>,
+    events: Mutex<Option<thread::JoinHandle<()>>>,
+    stopping: Arc<AtomicBool>,
+}
+
+fn current_time() -> Value {
+    json!({"currentTimeAt":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()})
+}
+
+fn dispatch_error(message: &str, outcome: &'static str) -> CodexError {
+    CodexError {
+        message: message.into(),
+        outcome: Some(outcome),
+        code: None,
+        data: None,
+    }
+}
+
+impl NativeSession {
+    pub fn connect(
+        workbench: &Path,
+        project: &Path,
+        on_event: impl Fn(CodexEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        crate::paths::check_root(workbench)?;
+        crate::paths::check_root(project)?;
+        let project_identity = project.canonicalize().map_err(|_| "项目目录不可用。")?;
+        let selected = env::var_os("MIXCAT_CODEX").unwrap_or_else(|| "codex".into());
+        let executable = executable_on_path(&selected)
+            .ok_or("无法找到 Codex，请配置 MIXCAT_CODEX 或系统 PATH。")?;
+        let account = AccountOwner::shared(workbench, &executable)?;
+        account.credentials(false, None)?;
+        let client = Arc::new(CodexClient::with_server_requests(CodexOptions {
+            executable,
+            cwd: project.into(),
+            home: project.join(".mixcat/codex"),
+        }));
+        client
+            .connect()
+            .map_err(|_| "Codex 项目连接失败，请重新连接。")?;
+        let events = client.take_events().ok_or("无法订阅原生会话。")?;
+        let injected = Arc::new(Mutex::new(SessionAccount::default()));
+        let native = Arc::clone(&client);
+        let account_owner = Arc::clone(&account);
+        let account_state = Arc::clone(&injected);
+        let stopping = Arc::new(AtomicBool::new(false));
+        let event_stop = Arc::clone(&stopping);
+        let worker = thread::Builder::new().name("mixcat-native-events".into()).spawn(move || {
+            while !event_stop.load(Ordering::Acquire) {
+                let event = match events.recv_timeout(Duration::from_millis(100)) {
+                    Ok(event) => event,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                if let CodexEvent::ServerRequest { ref params, .. } = event {
+                    let thread_id = params["threadId"].clone();
+                    let turn_id = params["turnId"].clone();
+                    if let Err(message) = Self::answer_request(&native, &account_owner, &account_state, event) {
+                        on_event(CodexEvent::Notification {
+                            method: "error".into(),
+                            params: json!({"threadId":thread_id,"turnId":turn_id,"willRetry":false,"error":{"message":message}}),
+                        });
+                    }
+                } else {
+                    let disconnected = matches!(event, CodexEvent::Disconnected { .. });
+                    on_event(event);
+                    if disconnected { break; }
+                }
+            }
+        }).map_err(|_| "无法启动原生会话事件处理。")?;
+        let session = Self {
+            client,
+            account,
+            project: project_identity,
+            injected,
+            account_operation: Mutex::new(()),
+            efforts: Mutex::new(HashMap::new()),
+            events: Mutex::new(Some(worker)),
+            stopping,
+        };
+        session.ensure_account()?;
+        Ok(session)
+    }
+
+    pub fn ensure_account(&self) -> Result<(), String> {
+        let _operation = self.account_operation.lock().unwrap();
+        let credentials = self.account.credentials(false, None)?;
+        let changed = {
+            let injected = self.injected.lock().unwrap();
+            injected.fingerprint.as_deref() != Some(credentials.fingerprint.as_str())
+                || injected.account_id.as_deref() != Some(credentials.account_id.as_str())
+        };
+        if changed {
+            let mut input = credentials.value;
+            input["type"] = json!("chatgptAuthTokens");
+            self.client
+                .rpc("account/login/start", input, RPC_TIMEOUT)
+                .map_err(|_| "当前 Codex 版本无法接入共享账号，请核对原生协议兼容性。")?;
+            let mut injected = self.injected.lock().unwrap();
+            injected.fingerprint = Some(credentials.fingerprint);
+            injected.account_id = Some(credentials.account_id);
+        }
+        let result = self
+            .client
+            .rpc("account/read", json!({"refreshToken":false}), RPC_TIMEOUT)
+            .map_err(|_| "读取项目 Codex 账号失败，请重新连接。")?;
+        if !result["account"].is_object() {
+            return Err(LOGIN_REQUIRED.into());
+        }
+        Ok(())
+    }
+
+    pub fn prepare(&self, task: &Value, project: &Path) -> Result<String, String> {
+        if project.canonicalize().map_err(|_| "项目目录不可用。")? != self.project {
+            return Err("原生会话属于不同项目。".into());
+        }
+        let node = &task["nodeSnapshot"];
+        if !node.is_object() {
+            return Err("任务缺少节点配置快照。".into());
+        }
+        if ["skills", "plugins"].iter().any(|field| {
+            node[*field]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        }) || node["planId"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+        {
+            return Err(
+                "当前 Rust 执行入口尚未接入所选技能、插件或计划，请使用现有正式入口执行。".into(),
+            );
+        }
+        self.ensure_account()?;
+        let mut effort = node["reasoningEffort"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let model = node["model"].as_str().filter(|value| !value.is_empty());
+        if effort.is_none() {
+            if let Ok(catalog) = self
+                .client
+                .rpc("model/list", json!({"limit":100}), RPC_TIMEOUT)
+            {
+                let selected = catalog["data"].as_array().and_then(|items| {
+                    items.iter().find(|item| {
+                        model.map_or(item["isDefault"] == true, |model| item["model"] == model)
+                    })
+                });
+                if let Some(selected) = selected {
+                    effort = if selected["supportedReasoningEfforts"]
+                        .as_array()
+                        .is_some_and(|items| {
+                            items.iter().any(|item| item["reasoningEffort"] == "max")
+                        }) {
+                        Some("max".into())
+                    } else {
+                        selected["defaultReasoningEffort"]
+                            .as_str()
+                            .map(str::to_owned)
+                    };
+                }
+            }
+        }
+        let mut config = json!({});
+        if let Some(effort) = &effort {
+            config["model_reasoning_effort"] = json!(effort);
+        }
+        if cfg!(windows) {
+            let readiness = self
+                .client
+                .rpc("windowsSandbox/readiness", json!({}), RPC_TIMEOUT)
+                .map_err(|_| "无法核对原生 Windows 执行环境。")?;
+            if readiness["status"] == "notConfigured" {
+                config["windows.sandbox"] = json!("unelevated");
+            }
+        }
+        let mut params = json!({"cwd":project,"config":config,"sandbox":"workspace-write","approvalPolicy":"on-request",
+            "developerInstructions":format!("你是 Mixcat 项目节点「{}」。\n职责：{}\n用户可自由与本节点交流，正常回复即可完成本轮。普通会话结束只完成当前执行，不表示整个项目已验收。",node["name"].as_str().unwrap_or(""),node["instructions"].as_str().unwrap_or(""))});
+        if let Some(model) = model {
+            params["model"] = json!(model);
+        }
+        let existing = task["threadId"].as_str().filter(|id| !id.is_empty());
+        let method = if let Some(id) = existing {
+            params["threadId"] = json!(id);
+            params["excludeTurns"] = json!(true);
+            "thread/resume"
+        } else {
+            "thread/start"
+        };
+        let result = self
+            .client
+            .rpc(method, params, RPC_TIMEOUT)
+            .map_err(|_| "原生会话准备失败，请核对已保存的 Thread。")?;
+        let thread_id = result["thread"]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("Codex 没有返回会话标识。")?;
+        if existing.is_some_and(|expected| expected != thread_id) {
+            return Err("原生会话返回了不同的 Thread，请先核对。".into());
+        }
+        self.efforts
+            .lock()
+            .unwrap()
+            .insert(thread_id.into(), effort);
+        self.ensure_account()?;
+        Ok(thread_id.into())
+    }
+
+    pub fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, CodexError> {
+        let continuing = task["previousTurnIds"]
+            .as_array()
+            .is_some_and(|ids| !ids.is_empty());
+        let mut input = if continuing {
+            vec![
+                json!({"type":"text","text":"用户已启用这个暂停的节点。请基于当前会话历史继续尚未完成的任务，先核对已经执行的步骤和结果；不要从头重做，不要重复已经完成的工具或外部操作。","text_elements":[]}),
+            ]
+        } else if let Some(input) = task["nativeInput"]
+            .as_array()
+            .filter(|input| !input.is_empty())
+        {
+            input.clone()
+        } else {
+            vec![
+                json!({"type":"text","text":format!("{}\n\n输入交接内容：\n{}",task["instruction"].as_str().unwrap_or(""),serde_json::to_string_pretty(&task["input"]).unwrap()),"text_elements":[]}),
+            ]
+        };
+        for part in &mut input {
+            let Some(part) = part.as_object_mut() else {
+                return Err(dispatch_error("消息内容块格式不正确。", "not-sent"));
+            };
+            part.remove("mixcatAttachment");
+        }
+        let mut params = json!({"threadId":thread_id,"input":input});
+        if let Some(model) = task["nodeSnapshot"]["model"]
+            .as_str()
+            .filter(|model| !model.is_empty())
+        {
+            params["model"] = json!(model);
+        }
+        if let Some(Some(effort)) = self.efforts.lock().unwrap().get(thread_id) {
+            params["effort"] = json!(effort);
+        }
+        let response = self.client.rpc("turn/start", params, RPC_TIMEOUT)?;
+        response["turn"]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| dispatch_error("原生启动结果缺少轮次，需要核对。", "unknown"))
+    }
+
+    pub fn interrupt(&self, thread_id: &str, turn_id: &str) -> Result<(), CodexError> {
+        self.client.rpc(
+            "turn/interrupt",
+            json!({"threadId":thread_id,"turnId":turn_id}),
+            RPC_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    fn answer_request(
+        client: &CodexClient,
+        account: &AccountOwner,
+        injected: &Mutex<SessionAccount>,
+        event: CodexEvent,
+    ) -> Result<(), String> {
+        let CodexEvent::ServerRequest {
+            method,
+            params,
+            token,
+            ..
+        } = event
+        else {
+            return Err("仅能答复原生请求。".into());
+        };
+        if method == "currentTime/read" {
+            return client
+                .respond(&token, current_time())
+                .map_err(|error| error.message);
+        }
+        if method == "account/chatgptAuthTokens/refresh" {
+            let prior = {
+                let injected = injected.lock().unwrap();
+                (injected.fingerprint.clone(), injected.account_id.clone())
+            };
+            let previous = params["previousAccountId"].as_str();
+            let rejected = if params["reason"] == "unauthorized"
+                && previous.is_none_or(|id| Some(id) == prior.1.as_deref())
+            {
+                prior.0.as_deref()
+            } else {
+                None
+            };
+            match account.credentials(true, rejected) {
+                Ok(credentials) if previous.is_none_or(|id| id == credentials.account_id) => {
+                    let mut injected = injected.lock().unwrap();
+                    if injected.account_id != prior.1 || injected.fingerprint != prior.0 {
+                        let _ = client.reject(
+                            &token,
+                            json!({"code":-32000,"message":"账号已更新，请重新核对当前原生请求。"}),
+                        );
+                        return Ok(());
+                    }
+                    client
+                        .respond(&token, credentials.value)
+                        .map_err(|error| error.message)?;
+                    injected.fingerprint = Some(credentials.fingerprint);
+                    injected.account_id = Some(credentials.account_id);
+                    return Ok(());
+                }
+                _ => {
+                    let _ = client.reject(&token, json!({"code":-32000,"message":"共享账号刷新失败，请在设置中核对登录状态。"}));
+                    return Err("共享账号刷新失败，请在设置中核对登录状态。".into());
+                }
+            }
+        }
+        client
+            .reject(
+                &token,
+                json!({"code":-32601,"message":"此原生审批或交互请求尚未迁移到 Rust 工作台。"}),
+            )
+            .map_err(|error| error.message)?;
+        Err(format!("原生请求尚未接入：{method}"))
+    }
+
+    pub fn close(&self) -> Result<(), String> {
+        self.stopping.store(true, Ordering::Release);
+        self.client.close().map_err(|error| error.message)?;
+        if let Some(events) = self.events.lock().unwrap().take() {
+            events.join().map_err(|_| "原生会话事件处理异常退出。")?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for NativeSession {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::{
+        env,
+        ffi::OsString,
+        fs,
+        path::PathBuf,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc, Mutex, MutexGuard,
+        },
+        time::Instant,
+    };
+
+    static ENVIRONMENT: Mutex<()> = Mutex::new(());
+    static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
+
+    struct Fixture {
+        root: PathBuf,
+        workbench: PathBuf,
+        project: PathBuf,
+        host: PathBuf,
+        previous: Vec<(&'static str, Option<OsString>)>,
+        _environment: MutexGuard<'static, ()>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let environment = ENVIRONMENT.lock().unwrap_or_else(|e| e.into_inner());
+            let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.runtime/issue501");
+            crate::paths::check_root(&parent).unwrap();
+            fs::create_dir_all(&parent).unwrap();
+            let root = parent.join(format!(
+                "native-session-{}-{}",
+                std::process::id(),
+                NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let root = fs::canonicalize(root).unwrap();
+            #[cfg(windows)]
+            let root = PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+            let workbench = root.join("workbench");
+            let project = workbench.join("project");
+            let host = root.join("host");
+            fs::create_dir_all(&project).unwrap();
+            fs::create_dir(&host).unwrap();
+            for cwd in [&workbench, &project] {
+                fs::write(cwd.join("app-server"), SERVER).unwrap();
+            }
+            let node = env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into());
+            let previous = ["MIXCAT_CODEX", "MIXCAT_HOST_CODEX_HOME"]
+                .into_iter()
+                .map(|key| (key, env::var_os(key)))
+                .collect();
+            env::set_var("MIXCAT_CODEX", node);
+            env::set_var("MIXCAT_HOST_CODEX_HOME", &host);
+            let fixture = Self {
+                root,
+                workbench,
+                project,
+                host,
+                previous,
+                _environment: environment,
+            };
+            fixture.host_tokens("host-access");
+            fixture
+        }
+        fn host_tokens(&self, value: &str) {
+            fs::write(self.host.join("auth.json"), json!({"tokens":{"access_token":value,"account_id":"fixture-account","refresh_token":"host-owned-refresh"}}).to_string()).unwrap();
+        }
+        fn calls(&self, cwd: &Path) -> Vec<Value> {
+            fs::read_to_string(cwd.join("calls.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        }
+        fn task(&self) -> Value {
+            json!({"id":"task-1","nodeId":"node-1","instruction":"检查文档","input":null,
+                "threadId":"existing-thread","nodeSnapshot":{"id":"node-1","name":"审阅","instructions":"Read documents","tools":[],"model":"fixture-model","reasoningEffort":"high","skills":[],"plugins":[]}})
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            for (key, previous) in &self.previous {
+                match previous {
+                    Some(value) => env::set_var(key, value),
+                    None => env::remove_var(key),
+                }
+            }
+            let parent = fs::canonicalize(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.runtime/issue501"),
+            )
+            .unwrap();
+            assert!(fs::canonicalize(&self.root).unwrap().starts_with(parent));
+            crate::paths::check_path(&self.root).unwrap();
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    const SERVER: &str = r#"
+import {createInterface} from 'node:readline';
+import {appendFileSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+const write=v=>process.stdout.write(JSON.stringify(v)+'\n');
+ let tokens;
+ const requests = new Map();
+createInterface({input:process.stdin}).on('line',line=>{
+ const m=JSON.parse(line);
+ if(!m.method){
+  const waiting=requests.get(m.id);
+  if(waiting){requests.delete(m.id);write(waiting);return;}
+  write({method:'fixture/reply',params:m});return;
+ }
+ if(m.method==='initialized')return;
+ appendFileSync('calls.jsonl',JSON.stringify({method:m.method,params:m.params})+'\n');
+ let result={};
+ if(m.method==='initialize') result={userAgent:'native-session-fixture'};
+ if(m.method==='account/login/start') tokens=m.params;
+ if(m.method==='account/read'){
+  const auth=process.env.CODEX_HOME+'/auth.json';
+  if(existsSync(auth)){
+   if(m.params.refreshToken && existsSync('refresh-token.txt')){
+    const state=JSON.parse(readFileSync(auth,'utf8'));state.tokens.access_token=readFileSync('refresh-token.txt','utf8');writeFileSync(auth,JSON.stringify(state));
+   }
+   result={account:{email:'own@fixture.invalid',planType:'plus'}};
+  }else result={account:tokens?{email:'project@fixture.invalid'}:null};
+ }
+ if(m.method==='thread/resume'||m.method==='thread/start') result={thread:{id:m.params.threadId??'created-thread'},model:'fixture-model'};
+ if(m.method==='turn/start') result={turn:{id:'turn-1'}};
+ if(m.method==='probe/request'){
+  write({id:m.id,result:{}});
+  write({id:'host-request',method:m.params.method,params:m.params.params??{}});return;
+ }
+ if(m.method==='account/read' && existsSync('pause-account-read')){
+  writeFileSync('account-read-pending','');
+  const timer=setInterval(()=>{if(existsSync('release-account-read')){clearInterval(timer);write({id:m.id,result});}},10);return;
+ }
+ if(m.method==='account/read' && existsSync('require-time-request')){
+  requests.set('clock-check',{id:m.id,result});
+  write({id:'clock-check',method:'currentTime/read',params:{}});return;
+ }
+ write({id:m.id,result});
+});
+"#;
+
+    #[test]
+    fn native_session_resumes_the_existing_thread_and_keeps_the_original_input() {
+        let fixture = Fixture::new();
+        assert!(account_available(&fixture.workbench));
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        let mut task = fixture.task();
+        task["nativeInput"] = json!([{"type":"text","text":"Hello","text_elements":[],"mixcatAttachment":{"private":"local"}}]);
+        let thread = session.prepare(&task, &fixture.project).unwrap();
+        assert_eq!(thread, "existing-thread");
+        assert_eq!(session.start_turn(&task, &thread).unwrap(), "turn-1");
+        session.interrupt(&thread, "turn-1").unwrap();
+        let calls = fixture.calls(&fixture.project);
+        let login = calls
+            .iter()
+            .find(|call| call["method"] == "account/login/start")
+            .unwrap();
+        assert_eq!(login["params"]["type"], "chatgptAuthTokens");
+        assert_eq!(login["params"]["accessToken"], "host-access");
+        assert!(login["params"].get("refresh_token").is_none());
+        let resume = calls
+            .iter()
+            .find(|call| call["method"] == "thread/resume")
+            .unwrap();
+        assert_eq!(resume["params"]["threadId"], "existing-thread");
+        assert_eq!(resume["params"]["model"], "fixture-model");
+        assert_eq!(resume["params"]["config"]["model_reasoning_effort"], "high");
+        let turn = calls
+            .iter()
+            .find(|call| call["method"] == "turn/start")
+            .unwrap();
+        assert_eq!(
+            turn["params"]["input"],
+            json!([{"type":"text","text":"Hello","text_elements":[]}])
+        );
+        assert_eq!(turn["params"]["effort"], "high");
+        assert!(!fixture.project.join(".mixcat/codex/auth.json").exists());
+    }
+
+    #[test]
+    fn native_time_requests_are_answered_while_connection_authentication_is_pending() {
+        let fixture = Fixture::new();
+        fs::write(fixture.project.join("require-time-request"), "").unwrap();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        session.ensure_account().unwrap();
+        session.close().unwrap();
+    }
+
+    fn server_reply(events: &mpsc::Receiver<CodexEvent>) -> Value {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let event = events
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            if let CodexEvent::Notification { method, params } = event {
+                if method == "fixture/reply" {
+                    return params;
+                }
+            }
+        }
+    }
+
+    fn refresh_request(session: &NativeSession) {
+        session.client.rpc("probe/request", json!({"method":"account/chatgptAuthTokens/refresh","params":{"reason":"unauthorized","previousAccountId":"fixture-account"}}), Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn host_refresh_rejects_the_delivered_token_until_the_host_file_changes() {
+        let fixture = Fixture::new();
+        let original = fs::read(fixture.host.join("auth.json")).unwrap();
+        let (send, events) = mpsc::channel();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, move |event| {
+            let _ = send.send(event);
+        })
+        .unwrap();
+        refresh_request(&session);
+        let rejected = server_reply(&events);
+        assert_eq!(rejected["error"]["code"], -32000);
+        assert!(!account_available(&fixture.workbench));
+        assert!(session.ensure_account().is_err());
+        assert_eq!(fs::read(fixture.host.join("auth.json")).unwrap(), original);
+        fixture.host_tokens("replacement-access");
+        assert!(account_available(&fixture.workbench));
+        refresh_request(&session);
+        assert_eq!(
+            server_reply(&events)["result"]["accessToken"],
+            "replacement-access"
+        );
+        assert!(session.ensure_account().is_ok());
+        refresh_request(&session);
+        assert_eq!(server_reply(&events)["error"]["code"], -32000);
+        assert!(!account_available(&fixture.workbench));
+        session.close().unwrap();
+        drop(session);
+        assert!(
+            !account_available(&fixture.workbench),
+            "closing a rejected project session cannot restore the same credentials"
+        );
+        assert!(NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).is_err());
+    }
+
+    #[test]
+    fn saved_mixcat_credentials_refresh_through_one_account_owner_for_both_projects() {
+        let fixture = Fixture::new();
+        let home = fixture.workbench.join(".runtime/client/account");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("auth.json"), json!({"tokens":{"access_token":"own-access","account_id":"fixture-account","refresh_token":"own-refresh"}}).to_string()).unwrap();
+        fs::write(fixture.workbench.join("require-time-request"), "").unwrap();
+        let host_before = fs::read(fixture.host.join("auth.json")).unwrap();
+        let (send, events) = mpsc::channel();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, move |event| {
+            let _ = send.send(event);
+        })
+        .unwrap();
+        let other = fixture.workbench.join("other-project");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("app-server"), SERVER).unwrap();
+        let second = NativeSession::connect(&fixture.workbench, &other, |_| {}).unwrap();
+        fs::write(
+            fixture.workbench.join("refresh-token.txt"),
+            "refreshed-own-access",
+        )
+        .unwrap();
+        refresh_request(&session);
+        let reply = server_reply(&events);
+        assert_eq!(reply["result"]["accessToken"], "refreshed-own-access");
+        assert_eq!(reply["result"]["chatgptPlanType"], "plus");
+        assert!(reply["result"].get("refresh_token").is_none());
+        let account_calls = fixture.calls(&fixture.workbench);
+        assert_eq!(
+            account_calls
+                .iter()
+                .filter(|call| call["method"] == "initialize")
+                .count(),
+            1
+        );
+        assert!(
+            account_calls
+                .iter()
+                .any(|call| call["method"] == "account/read"
+                    && call["params"]["refreshToken"] == true)
+        );
+        assert_eq!(
+            fs::read(fixture.host.join("auth.json")).unwrap(),
+            host_before
+        );
+        second.close().unwrap();
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn account_availability_does_not_wait_for_an_in_progress_account_rpc() {
+        let fixture = Fixture::new();
+        let home = fixture.workbench.join(".runtime/client/account");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(
+            home.join("auth.json"),
+            json!({"tokens":{"access_token":"own-access","account_id":"fixture-account"}})
+                .to_string(),
+        )
+        .unwrap();
+        let session =
+            Arc::new(NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap());
+        fs::write(fixture.workbench.join("pause-account-read"), "").unwrap();
+        let account = Arc::clone(&session);
+        let reading = thread::spawn(move || account.ensure_account());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !fixture.workbench.join("account-read-pending").exists() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(fixture.workbench.join("account-read-pending").exists());
+        let (send, reply) = mpsc::channel();
+        let root = fixture.workbench.clone();
+        let checking = thread::spawn(move || send.send(account_available(&root)).unwrap());
+        let available = reply.recv_timeout(Duration::from_secs(2));
+        fs::write(fixture.workbench.join("release-account-read"), "").unwrap();
+        assert!(reading.join().unwrap().is_ok());
+        checking.join().unwrap();
+        assert_eq!(available.unwrap(), true);
+        session.close().unwrap();
+    }
+
+    #[test]
+    fn a_new_thread_and_paused_continuation_do_not_replay_the_original_input() {
+        let fixture = Fixture::new();
+        let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
+        let mut task = fixture.task();
+        task["threadId"] = Value::Null;
+        task["nativeInput"] = json!([{"type":"text","text":"original user input"}]);
+        task["previousTurnIds"] = json!(["paused-turn"]);
+        let thread = session.prepare(&task, &fixture.project).unwrap();
+        assert_eq!(thread, "created-thread");
+        session.start_turn(&task, &thread).unwrap();
+        let calls = fixture.calls(&fixture.project);
+        let turn = calls
+            .iter()
+            .find(|call| call["method"] == "turn/start")
+            .unwrap();
+        let input = turn["params"]["input"][0]["text"].as_str().unwrap();
+        assert!(input.contains("不要从头重做"));
+        assert!(!input.contains("original user input"));
+        let before = calls.len();
+        task["nodeSnapshot"]["skills"] = json!([{"name":"some-skill","path":"somewhere"}]);
+        assert!(session.prepare(&task, &fixture.project).is_err());
+        assert_eq!(fixture.calls(&fixture.project).len(), before);
+        session.close().unwrap();
+    }
+}
