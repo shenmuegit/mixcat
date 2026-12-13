@@ -467,11 +467,13 @@ mod tests {
     #[test]
     fn panel_public_command_contract_matches_legacy_host_at_electron_boundary() {
         let root = super::super::files::tests::fixture("model-oracle");
-        let output = std::process::Command::new(std::env::var("MIXCAT_TEST_NODE").unwrap())
-            .args(["--import", "tsx", "src/panels/model-oracle.ts"])
-            .arg(&root)
-            .output()
-            .unwrap();
+        let output = std::process::Command::new(
+            std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()),
+        )
+        .args(["--import", "tsx", "src/panels/model-oracle.ts"])
+        .arg(&root)
+        .output()
+        .unwrap();
         assert!(
             output.status.success(),
             "{}",
