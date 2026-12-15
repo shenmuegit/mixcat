@@ -1,5 +1,6 @@
 // Source files and adaptations are listed under PX-T01 in the pixel icons and motion spec.
 const icons = {
+  checklist: [24, 'M2 6h2v2H2zM4 8h2v2H4zM6 6h2v2H6zM8 4h2v2H8zM12 6h10v2H12zM2 15h2v2H2zM4 17h2v2H4zM6 15h2v2H6zM8 13h2v2H8zM12 15h10v2H12z'],
   folder: [24, "M4 4h6v2H4zm0 14h16v2H4zM20 8h2v10h-2zM2 6h2v12H2zm8 0h10v2H10z"],
   article: [24, "M8 2h12v2H8zM6 4h2v16H6zm14 0h2v16h-2zM4 20h16v2H4zm-2-9h2v9H2zm2-2h2v2H4zm6-3h8v2h-8zm0 4h8v2h-8zm0-2h2v2h-2zm6 0h2v2h-2zm-6 5h8v2h-8zm0 3h4v2h-4z"],
   note: [24, "M2 4h2v16H2zm18 0h2v12h-2zM4 2h16v2H4zm14 14h2v2h-2zm-2 2h2v2h-2zM4 20h12v2H4zm10-8h6v2h-6zm-2 2h2v6h-2z"],

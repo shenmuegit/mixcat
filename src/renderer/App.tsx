@@ -9,6 +9,7 @@ import { FeedWorkspace } from './FeedWorkspace';
 import type { FeedCommand, FeedCommandResult, FeedSnapshot } from '../shared/feed';
 import { SnapshotReceiver } from '../shared/snapshots';
 import { Notes } from './Notes';
+import { PersonalTodos } from './PersonalTodos';
 import { discardSessionCopyNotices, SessionCopyNotices, type SessionCopyNoticeRegistry } from './MessageCopyFeedback';
 import { SessionAttachmentContext, SessionAttachmentImports } from './session-attachment-imports';
 import { ProjectWorkspace, confirmProjectNavigation } from './ProjectManagement';
@@ -314,7 +315,7 @@ export default function App() {
   const [sidebar, setSidebar] = useState<HTMLElement | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [setupProject, setSetupProject] = useState<{ id: string; autoReuseOnCreate: boolean; retryUnfinishedOnOpen?: boolean } | null>(null);
-  const [section, setSection] = useState<'projects' | 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings'>('projects');
+  const [section, setSection] = useState<'projects' | 'feed' | 'todos' | 'notes' | 'canvases' | 'knowledge' | 'settings'>('projects');
   const sidebarScrollPositions = useRef(new Map<typeof section, number>());
   const waitingForSidebarList = useRef(false);
   useLayoutEffect(() => {
@@ -476,7 +477,7 @@ export default function App() {
     if (sidebar && section !== 'settings' && !waitingForSidebarList.current) sidebarScrollPositions.current.set(section, sidebar.scrollTop);
     setSection(next);
   }
-  function goSection(nextSection: 'feed' | 'notes' | 'canvases' | 'knowledge' | 'settings') {
+  function goSection(nextSection: Exclude<typeof section, 'projects'>) {
     if (nextSection === 'settings' && section === 'projects') {
       setProjectMenu(null);
       setSettingsOverProject(true);
@@ -552,6 +553,7 @@ export default function App() {
     <nav className="icon-rail" aria-label="工作空间"><MixcatMark />
       <RailButton label="项目" icon="folder" current={foregroundSection === 'projects'} onClick={goProjects} />
       <RailButton label="信息流" icon="article" current={foregroundSection === 'feed'} onClick={() => goSection('feed')} />
+      <RailButton label="待办" icon="checklist" current={foregroundSection === 'todos'} onClick={() => goSection('todos')} />
       <RailButton label="笔记" icon="note" current={foregroundSection === 'notes'} onClick={() => goSection('notes')} />
       <RailButton label="画布" icon="image" current={foregroundSection === 'canvases'} onClick={() => goSection('canvases')} />
       <RailButton label="知识库" icon="book" current={foregroundSection === 'knowledge'} onClick={() => goSection('knowledge')} />
@@ -577,6 +579,7 @@ export default function App() {
       {section === 'projects' && openProject && snapshot?.selected && setupNeedsAttention && !activeSetup && <div className="template-setup-banner" role="status"><span>项目已创建，模板能力尚未全部就绪。</span><button className="button secondary compact" disabled={pending.some(request => request.type === 'template_setup' && request.projectId === snapshot.selected!.project.id)} onClick={() => setSetupProject({ id: snapshot.selected!.project.id, autoReuseOnCreate: false, retryUnfinishedOnOpen: true })}>继续准备模板能力</button></div>}
       {errorBanner}
       <div className="app-content">
+        <PersonalTodos active={section === 'todos'} sidebar={sidebar} execute={execute} onSelect={sidebarOverlay ? closeSidebarOverlay : undefined} />
         <div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div>
         <div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div>
         <div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>

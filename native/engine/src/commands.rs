@@ -663,6 +663,14 @@ impl Dispatcher {
             reply["snapshot"] = self.snapshot(None);
             return Ok(reply);
         }
+        if matches!(
+            command["type"].as_str(),
+            Some("get_personal_todos" | "save_personal_todo" | "delete_personal_todo")
+        ) {
+            let mut reply = crate::personal_todos::command(&self.root, command)?;
+            reply["snapshot"] = self.snapshot(None);
+            return Ok(reply);
+        }
         let requested = command
             .get("projectId")
             .map(|value| value.as_str().ok_or("项目编号格式不正确。"))

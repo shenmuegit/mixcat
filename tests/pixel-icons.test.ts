@@ -7,8 +7,8 @@ import { PixelIcon, type PixelIconName } from '../src/renderer/PixelIcon.js';
 
 const render = (name: PixelIconName) => renderToStaticMarkup(createElement(PixelIcon, { name }));
 
-test('PX-001 uses six distinct 24 px navigation silhouettes', () => {
-  const entries = ['folder', 'article', 'note', 'image', 'book', 'sliders'] as const;
+test('PX-001 uses seven distinct 24 px navigation silhouettes', () => {
+  const entries = ['folder', 'article', 'checklist', 'note', 'image', 'book', 'sliders'] as const;
   const paths = entries.map(name => {
     const svg = render(name);
     assert.match(svg, /width="24" height="24" viewBox="0 0 24 24"/);
