@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'rea
 import { createPortal } from 'react-dom';
 import type { PersonalTodo } from '../shared/personal-todos';
 import type { AppCommand } from '../shared/types';
-import { categories, groupTodos, localDay, matchesFilter, newTodo, priorities, statuses } from './personal-todo-list';
+import { categories, groupTodos, localDay, matchesFilter, monthDays, newTodo, priorities, shiftMonth, statuses } from './personal-todo-list';
 import { commandMessage, type Execute } from './execute-command';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
@@ -13,7 +13,7 @@ type Props = { active: boolean; sidebar: HTMLElement | null; execute: Execute; o
 type Field = 'title' | 'priority' | 'status' | 'category' | 'dueDate';
 type Draft = { item: PersonalTodo; focus: Field; creating: boolean };
 type Notice = { message: string; undo?: PersonalTodo };
-const views = ['清单', '看板'] as const;
+const views = ['清单', '看板', '日历'] as const;
 const scopes = ['全部待办', '今日到期', '已逾期', '已完成'] as const;
 const statusKeys = Object.keys(statuses) as PersonalTodo['status'][];
 
@@ -133,6 +133,7 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
   const [filter, setFilter] = useState<string>('全部待办');
   const [view, setView] = useState<typeof views[number]>('清单');
   const [byStatus, setByStatus] = useState(false);
+  const [month, setMonth] = useState<string | null>(null);
   const dragging = useRef<string | null>(null);
   const [query, setQuery] = useState('');
   const [text, setText] = useState('');
@@ -186,9 +187,27 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
   const cards = byStatus && filter === '全部待办' ? matching : visible;
   const groups = filter === '已完成' ? new Map([['已完成', visible]]) : groupTodos(visible, today);
   const heading = /^\d{4}-/.test(filter) ? shortDate(filter) : filter;
+  const currentMonth = month ?? today;
+  const monthKey = currentMonth.slice(0, 7);
+  const days = monthDays(currentMonth);
+  const dated = new Map<string, PersonalTodo[]>();
+  const marked = new Set<string>();
+  for (const item of items) {
+    if (item.dueDate && item.status !== 'done') marked.add(item.dueDate);
+  }
+  for (const item of visible) {
+    if (!item.dueDate) continue;
+    const day = dated.get(item.dueDate);
+    if (day) day.push(item);
+    else dated.set(item.dueDate, [item]);
+  }
+  const count = view === '日历' ? visible.filter(t => t.dueDate?.startsWith(monthKey)).length
+    : view === '看板' ? cards.length : visible.length;
 
   function select(value: string) {
     setFilter(value);
+    if (value === '今日到期') setMonth(null);
+    else if (/^\d{4}-/.test(value)) setMonth(value);
     setView('清单');
     onSelect?.();
   }
@@ -258,7 +277,7 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
       onDragEnd() { dragging.current = null; },
     };
   }
-  function dropTarget(change: Partial<Pick<PersonalTodo, 'priority' | 'status'>>) {
+  function dropTarget(change: Pick<PersonalTodo, 'priority'> | Pick<PersonalTodo, 'status'> | Pick<PersonalTodo, 'dueDate'>) {
     return {
       onDragOver(event: DragEvent) {
         if (!dragging.current || pending) return;
@@ -276,10 +295,43 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
         event.currentTarget.classList.remove('todo-drop');
         const item = items!.find(row => row.id === dragging.current);
         dragging.current = null;
-        if (!item || pending || (change.priority === item.priority || change.status === item.status)) return;
+        if (!item || pending) return;
+        if ('priority' in change ? item.priority === change.priority
+          : 'status' in change ? item.status === change.status : item.dueDate === change.dueDate) return;
         void save({ ...item, ...change }, item);
       },
     };
+  }
+  function calendar(mini: boolean) {
+    return <section className={mini ? 'todo-mini' : 'todo-month'} aria-label={mini ? '按日期筛选' : '月历'}>
+      <div className="todo-month-heading">
+        <strong>{monthKey.slice(0, 4)}年{Number(monthKey.slice(5))}月</strong>
+        <button aria-label="上个月" onClick={() => setMonth(shiftMonth(currentMonth, -1))}><Icon name="back" size={16} /></button>
+        {!mini && <button onClick={() => setMonth(null)}>本月</button>}
+        <button aria-label="下个月" onClick={() => setMonth(shiftMonth(currentMonth, 1))}><Icon name="arrow" size={16} /></button>
+      </div>
+      <div className="todo-week">{[...'一二三四五六日'].map(label => <span key={label}>{label}</span>)}</div>
+      <div className="todo-days">
+        {days.map(date => {
+          const number = Number(date.slice(-2));
+          const other = !date.startsWith(monthKey);
+          const records = dated.get(date);
+          if (mini) return <button key={date} data-date={date} data-other={other} data-marked={marked.has(date)}
+            aria-label={date} aria-current={date === today ? 'date' : undefined} aria-pressed={filter === date}
+            onClick={() => select(date)}>{number}</button>;
+          return <div key={date} className="todo-day" data-date={date} data-other={other}
+            {...dropTarget({ dueDate: date })}>
+            <button className="todo-date" disabled={pending} aria-label={date + ' 新建待办'}
+              aria-current={date === today ? 'date' : undefined} onClick={() => create({ dueDate: date })}>
+              <span>{number}</span>
+            </button>
+            {records?.map(item => <button key={item.id} className="todo-event" title={item.title} data-id={item.id}
+              data-state={item.status} data-late={date < today} disabled={pending} {...draggable(item)}
+              onClick={() => edit(item)}>{item.title}</button>)}
+          </div>;
+        })}
+      </div>
+    </section>;
   }
   function board() {
     const lanes = byStatus
@@ -319,6 +371,7 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
       <ul className="workspace-list">{scopes.map(filterButton)}</ul>
       <h3>分类</h3>
       <ul className="workspace-list">{categories.map(filterButton)}</ul>
+      {calendar(true)}
     </div>, sidebar)}
     <main className="personal-todos">
       <div className="todo-page">
@@ -333,10 +386,10 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
           {views.map(tab => <button key={tab} aria-pressed={view === tab} onClick={() => setView(tab)}>
             <TodoIcon name={tab === '清单' ? '全部待办' : tab} />{tab}
           </button>)}
-          <small>{view === '看板' ? cards.length : visible.length} 项</small>
+          <small>{count} 项</small>
         </div>
         {error && !draft && <div className="inline-error" role="alert">{error}</div>}
-        {view === '看板' ? board() : <>
+        {view === '日历' ? calendar(false) : view === '看板' ? board() : <>
         {filter !== '已完成' && <form className="todo-quick" onSubmit={submit}>
           <Icon name="plus" size={18} />
           <input ref={quick} aria-label="添加待办" placeholder="添加待办，按回车保存" value={text}

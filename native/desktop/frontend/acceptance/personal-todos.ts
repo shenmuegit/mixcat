@@ -110,6 +110,40 @@ async function verifyBoard(api: DesktopApi, list: () => Promise<PersonalTodo[]>)
   await click('.todo-tabs button', '清单');
 }
 
+async function verifyCalendar(list: () => Promise<PersonalTodo[]>) {
+  const name = '月历改期测试';
+  const start = await until(() => element('.todo-mini button[data-date$="-12"]'), '小月历');
+  const date = start.dataset.date!;
+  const next = date.slice(0, -2) + '13';
+  start.click();
+  (await input(quick, name)).form!.requestSubmit();
+  await until(() => element(row, name), '从指定日期新增');
+  const before = (await list()).find(t => t.title === name);
+  check(before?.dueDate === date, '新增带入所选日期');
+  await click(all);
+  await click('.todo-tabs button', '日历');
+  const event = `.todo-event[data-id="${before.id}"]`;
+  const day = (day: string) => `.todo-day[data-date="${day}"]`;
+  await drag(event, day(next));
+  await until(() => element(day(next) + ' ' + event), '移动到次日');
+  const after = (await list()).find(t => t.id === before.id);
+  check(JSON.stringify(after) === JSON.stringify({ ...before, dueDate: next }), '只修改日期');
+  await click(event);
+  await click('.todo-dialog button', '取消');
+  await click(day(date) + ' .todo-date');
+  const due = await until(() => element('.todo-dialog input[type=date]'), '月历预填日期') as HTMLInputElement;
+  check(due.value === date, '空白日带入日期');
+  await click('.todo-dialog button', '取消');
+  await click(event);
+  const edit = await until(() => element('.todo-dialog input[type=date]'), '日期编辑');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(edit, '');
+  edit.dispatchEvent(new Event('change', { bubbles: true }));
+  await click('.todo-dialog button[type=submit]');
+  await until(() => !element(event), '移除日历事件');
+  await click('.todo-tabs button', '清单');
+  await until(() => element('.todo-group[aria-label="无截止日期"] ' + row, name), '无日期仍可见');
+}
+
 // Runs in the native verification workbench only, with the same engine across launches.
 export async function verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reopen') {
   await click('.icon-rail button[aria-label="待办"]');
@@ -157,5 +191,6 @@ export async function verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reope
   await verifyRetry(api, false);
   await verifyRetry(api, true);
   await verifyBoard(api, list);
-  return { ok: true, id: created.id, board: true };
+  await verifyCalendar(list);
+  return { ok: true, id: created.id, board: true, calendar: true };
 }

@@ -9,6 +9,24 @@ export function localDay(date: Date) {
     String(date.getDate()).padStart(2, '0')].join('-');
 }
 
+export function shiftMonth(day: string, offset: number) {
+  const date = new Date(day + 'T12:00:00');
+  date.setMonth(date.getMonth() + offset, 1);
+  return localDay(date);
+}
+
+export function monthDays(day: string) {
+  const date = new Date(shiftMonth(day, 0) + 'T12:00:00');
+  const month = date.getMonth();
+  date.setDate(1 - (date.getDay() + 6) % 7);
+  const days: string[] = [];
+  do {
+    days.push(localDay(date));
+    date.setDate(date.getDate() + 1);
+  } while (date.getMonth() === month || days.length % 7 !== 0);
+  return days;
+}
+
 export function newTodo(filter: string, today: string): Omit<PersonalTodo, 'id'> {
   return {
     title: '', priority: null, status: 'todo',

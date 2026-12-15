@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PersonalTodo } from '../src/shared/personal-todos.js';
-import { groupTodos, localDay, matchesFilter, newTodo } from '../src/renderer/personal-todo-list.js';
+import { groupTodos, localDay, matchesFilter, monthDays, newTodo, shiftMonth } from '../src/renderer/personal-todo-list.js';
 
 const item: PersonalTodo = { id: 'one', title: '整理例会提纲', status: 'doing',
   dueDate: '2026-12-15', priority: null, category: '工作' };
@@ -39,4 +39,15 @@ test('quick entry uses only the selected date or category and starts uncompleted
   assert.equal(matchesFilter(item, '学习', today), false);
   assert.equal(matchesFilter(item, '工作', today), true);
   assert.equal(matchesFilter(item, today, today), true);
+});
+
+test('Monday-based local calendars include leap day and adjacent days across years', () => {
+  const leap = monthDays('2024-02-15');
+  assert.equal(leap[0], '2024-01-29');
+  assert(leap.includes('2024-02-29'));
+  assert.equal(leap.at(-1), '2024-03-03');
+  const winter = monthDays('2026-12-31');
+  assert.equal(winter.at(-1), '2027-01-03');
+  assert.equal(shiftMonth('2026-12-31', 1), '2027-01-01');
+  assert.equal(shiftMonth('2027-01-01', -1), '2026-12-01');
 });
