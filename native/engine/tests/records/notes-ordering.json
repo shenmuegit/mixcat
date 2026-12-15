@@ -1,0 +1,5 @@
+{
+  "rustRoot": "@DIR@\\rust",
+  "input": {"request_id":"append","operation":"create","expected_revision":4,"id":"new","title":"New"},
+  "reply": {"notes":{"revision":5,"notes":[{"id":"a","title":"a","body":"","parentId":null,"order":2,"relatedIds":[],"revision":2,"createdAt":"2026-12-15T01:48:27.396Z","updatedAt":"2026-12-15T01:48:28.915Z"},{"id":"A","title":"A","body":"","parentId":null,"order":3,"relatedIds":[],"revision":2,"createdAt":"2026-12-15T01:48:27.478Z","updatedAt":"2026-12-15T01:48:28.915Z"},{"id":"_","title":"_","body":"","parentId":null,"order":0,"relatedIds":[],"revision":1,"createdAt":"2026-12-15T01:48:27.557Z","updatedAt":"2026-12-15T01:48:27.557Z"},{"id":"-","title":"-","body":"","parentId":null,"order":1,"relatedIds":[],"revision":2,"createdAt":"2026-12-15T01:48:27.687Z","updatedAt":"2026-12-15T01:48:28.915Z"},{"id":"new","title":"New","body":"","parentId":null,"order":4,"relatedIds":[],"revision":1,"createdAt":"2026-12-15T01:48:28.915Z","updatedAt":"2026-12-15T01:48:28.915Z"}]},"noteId":"new"}
+}

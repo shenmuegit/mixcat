@@ -46,6 +46,6 @@
 
 定向回归覆盖节点隔离、无出边、同目标多条件、条件更新与删除、猜测旧入口、来源元数据、自由内容、附件准备期间修改边、暂停队列、原回执重放，以及同一 Thread 的目录刷新。
 
-`scripts/verify-dynamic-edge-native.ts` 使用真实 Codex app-server 和本地受控 Responses SSE 服务，检查两个节点的工具隔离、增删工具实际进入模型请求、原生工具保留和原 Thread 历史连续性；它不调用真实模型服务，也不冒充真实模型的选路验收。
+[迁移前的验证脚本](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/scripts/verify-dynamic-edge-native.ts) 使用真实 Codex app-server 和本地受控 Responses SSE 服务，检查两个节点的工具隔离、增删工具实际进入模型请求、原生工具保留和原 Thread 历史连续性；它不调用真实模型服务，也不冒充真实模型的选路验收。
 
 实现与验证进度见[实施记录](../plans/2026-10-24-dynamic-edge-mcp-implementation.md)。

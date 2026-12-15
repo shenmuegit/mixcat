@@ -885,7 +885,7 @@ mod tests {
         path
     }
     fn oracle(mode: &str) -> Value {
-        crate::test_oracle::run("native/engine/tests/items-oracle.ts", mode, &fixture())
+        crate::test_records::run("items", mode, &fixture())
     }
     fn matches(result: Result<Value, String>, case: &Value) {
         if let Some(error) = case["error"].as_str() {

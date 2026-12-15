@@ -1,0 +1,6 @@
+{
+  "job": {"status":"remote_running","waiting":false,"assets":[],"rawStatus":"running"},
+  "run": {"status":"needs_reconciliation","waiting":false,"assets":[],"recoveredAssets":[]},
+  "posts": 0,
+  "queries": 1
+}

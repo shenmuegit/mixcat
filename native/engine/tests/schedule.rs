@@ -83,25 +83,23 @@ fn normalize(mut value: Value) -> Value {
 }
 
 #[test]
-fn rust_admission_and_receipts_match_the_existing_typescript_reconciler() {
+fn rust_admission_and_receipts_match_the_recorded_schedule() {
     let root = fixture();
-    let oracle = root.with_extension("oracle");
-    fs::create_dir_all(oracle.join(".runtime/client/feed")).unwrap();
-    for name in ["feed.sqlite", "writer.sqlite"] {
-        fs::copy(
-            root.join(".runtime/client/feed").join(name),
-            oracle.join(".runtime/client/feed").join(name),
-        )
-        .unwrap();
-    }
-    let expected = node("reconcile", &oracle, Some("2026-10-29T01:00:30Z"));
+    let expected = serde_json::from_str(include_str!("records/scheduled.json")).unwrap();
     let mut store = FeedStore::open(&root).unwrap();
     store.reconcile("2026-10-29T01:00:30Z").unwrap();
     drop(store);
-    assert_eq!(
-        normalize(node("snapshot", &root, None)),
-        normalize(expected)
-    );
+    let mut reopened = node("snapshot", &root, None);
+    let store = FeedStore::open(&root).unwrap();
+    let list = mixcat_engine::feed_reads::command(
+        store.db(),
+        &json!({"type":"list_feed_runs","collectionId":reopened["collections"][0]["id"]}),
+    )
+    .unwrap();
+    let mut runs = list["runs"]["items"].as_array().unwrap().clone();
+    runs.reverse();
+    reopened["runs"] = json!(runs);
+    assert_eq!(normalize(reopened), normalize(expected));
 }
 
 #[test]

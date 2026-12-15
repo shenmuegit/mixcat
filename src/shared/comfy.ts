@@ -27,8 +27,3 @@ export type ComfyRequest =
   | { type: 'read_run'; runId: string }
   | { type: 'stop_run'; runId: string; action: 'stop_waiting' | 'cancel_remote' }
   | { type: 'summary' };
-export interface ComfyHostPort {
-  request(projectId: string, request: ComfyRequest, actor: ComfyActor): Promise<ComfyReply>;
-  closeProject(projectId: string, deleting?: boolean): Promise<void>;
-}
-export interface ComfyOperationReceipt { requestId: string; fingerprint: string; status: 'pending' | 'committed' | 'recovered'; recoveredBy?: string; result?: EditReceipt | RunView; }

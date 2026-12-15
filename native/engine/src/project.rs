@@ -104,7 +104,7 @@ pub fn load_projects(root: &Path) -> Result<Catalog, String> {
 }
 
 impl Project {
-    fn open(root: &Path) -> Result<Self, String> {
+    pub(crate) fn open(root: &Path) -> Result<Self, String> {
         check_root(root)?;
         let file = root.join(".mixcat/state/workflow.sqlite");
         check_path(&file)?;

@@ -1,0 +1,12 @@
+{
+  "cases": [
+  {"call":"submitVideo","protocol":"vidu","input":{"model":"viduq3-turbo","mode":"reference","prompt":{"$repeat":"\u0000","length":5000,"suffix":""},"images":[{"id":"input","relativePath":"oversized.png","mime":"image/png","bytes":7860000,"sha256":"6f523b701857c873985d77f3b182f7497b255e532ee461620a0b198604b16fef"},{"id":"input","relativePath":"oversized.png","mime":"image/png","bytes":7860000,"sha256":"6f523b701857c873985d77f3b182f7497b255e532ee461620a0b198604b16fef"}],"duration":5},"responses":[{"body":{"task_id":"task"}}],"summary":true,"connection":{"profile":{"id":"fixture","name":"Fixture","protocol":"vidu","baseUrl":"$ORIGIN","revision":1,"credentialRevision":1,"configured":true,"models":{"text":"custom-text","image":"custom-image","video":"custom-video"}},"key":"FAKE-provider-secret-515"},"expected":{"error":{"code":"invalid_input","outcome":"not_submitted","message":"Provider invalid input."}},"requests":[]},
+  {"call":"submitVideo","protocol":"vidu","input":{"model":"viduq3-turbo","mode":"reference","prompt":{"$repeat":"\u0000","length":5000,"suffix":""},"images":[{"id":"input","relativePath":"valid.png","mime":"image/png","bytes":7853028,"sha256":"15f9cb289a4e776c095b8bf7e9317f9ec9b99dcb30cc6b39d83ed2c273acd7c3"},{"id":"input","relativePath":"valid.png","mime":"image/png","bytes":7853028,"sha256":"15f9cb289a4e776c095b8bf7e9317f9ec9b99dcb30cc6b39d83ed2c273acd7c3"}],"duration":5},"responses":[{"body":{"task_id":"task"}}],"summary":true,"connection":{"profile":{"id":"fixture","name":"Fixture","protocol":"vidu","baseUrl":"$ORIGIN","revision":1,"credentialRevision":1,"configured":true,"models":{"text":"custom-text","image":"custom-image","video":"custom-video"}},"key":"FAKE-provider-secret-515"},"expected":{"value":{"protocol":"vidu-video","id":"task"}},"requests":[{"method":"POST","path":"/ent/v2/reference2video","auth":"Token FAKE-provider-secret-515","bodyBytes":20971518,"model":"viduq3-turbo","prompt":{"$repeat":"\u0000","length":5000,"suffix":""},"images":2}]}
+],
+  "png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6pFkAAAAASUVORK5CYII=",
+  "key": "FAKE-provider-secret-515",
+  "files": [
+  {"name":"oversized.png","bytes":7860000},
+  {"name":"valid.png","bytes":7853028}
+]
+}

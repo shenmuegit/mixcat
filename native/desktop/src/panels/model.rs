@@ -465,21 +465,13 @@ mod tests {
         assert_eq!(after["panels"].as_array().unwrap().len(), 1);
     }
     #[test]
-    fn panel_public_command_contract_matches_legacy_host_at_electron_boundary() {
-        let root = super::super::files::tests::fixture("model-oracle");
-        let output = std::process::Command::new(
-            std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()),
-        )
-        .args(["--import", "tsx", "src/panels/model-oracle.ts"])
-        .arg(&root)
-        .output()
-        .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let steps: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    fn panel_commands_match_recorded_navigation_and_window_outcomes() {
+        let root = super::super::files::tests::fixture("model");
+        for project in ["a", "b"] {
+            std::fs::create_dir_all(root.join(project)).unwrap();
+        }
+        std::fs::write(root.join("a/readme.txt"), "test").unwrap();
+        let steps: Vec<Value> = serde_json::from_str(include_str!("cases/model.json")).unwrap();
         let host = PanelHost::default();
         let port = Driver::default();
         host.observe_with(&observed(&root, "a", 1), &port).unwrap();
@@ -504,7 +496,9 @@ mod tests {
                         };
                         *text = format!("panel-{index}");
                     } else {
-                        *text = text.replace(root, "$ROOT");
+                        if let Some(relative) = text.strip_prefix(root) {
+                            *text = format!("$ROOT{}", relative.replace('\\', "/"));
+                        }
                     }
                 }
                 Value::Array(values) => {

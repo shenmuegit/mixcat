@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWebProductTemplate } from '../src/core/web-product.js';
+import { createWebProductTemplate } from './web-template-fixture.js';
 import { arrangeWorkflow } from '../src/shared/workflow-layout.js';
 import { edgeLabelSize, edgeRoute } from '../src/shared/edge-geometry.js';
-import { fixture } from './runtime-fixture.js';
-import { WorkflowEngine } from '../src/core/engine.js';
 
 const adjacency: Record<string, string[]> = { product: ['requirements'], requirements: ['design', 'architect'], design: ['frontend'], frontend: ['test', 'architect'], backend: ['frontend', 'architect'], test: ['frontend', 'backend', 'product'], architect: ['backend', 'frontend'] };
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) => Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) + .01 && Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y) + .01;
@@ -59,28 +57,4 @@ test('dense cyclic graphs retain every edge when wrapping cannot produce complet
   assert.equal(plan.edgeLayouts.length, edges.length);
   assert.deepEqual(new Set(plan.edgeLayouts.map(item => item.edgeId)), new Set(edges.map(edge => edge.id)));
   assert(plan.edgeLayouts.every(item => item.layout.route!.points.length >= 2 && Number.isFinite(item.layout.route!.label.x)));
-});
-
-test('node positions and planned routes commit atomically, reject stale graph/layout data and survive restart', async t => {
-  const f = await fixture(t);
-  for (const [id, sourceNodeId, targetNodeId] of [['forward', 'plan', 'implement'], ['check', 'implement', 'review'], ['return', 'review', 'plan']]) await f.engine.command({ type: 'save_edge', projectId: f.projectId, edge: { id, sourceNodeId, targetNodeId, condition: 'Work is ready', revision: 0 } });
-  const before = (await f.engine.command({ type: 'snapshot' })).snapshot.selected!;
-  const identity = structuredClone(f.engine.nodeIdentity(f.projectId, 'plan'));
-  const plan = await arrangeWorkflow(before.nodes.map(node => ({ ...node, measured: { width: 215, height: 132 } })), before.edges!);
-  const command = { type: 'move_nodes' as const, projectId: f.projectId, positions: plan.positions, edgeLayouts: plan.edgeLayouts };
-  for (const invalid of [ { ...command, edgeLayouts: plan.edgeLayouts.slice(1) }, { ...command, edgeLayouts: plan.edgeLayouts.map((item, index) => index ? item : { ...item, edgeRevision: 99 }) }, { ...command, edgeLayouts: plan.edgeLayouts.map((item, index) => index ? item : { ...item, layout: { ...item.layout, route: { ...item.layout.route!, points: [{ x: 0, y: 0 }, { x: Infinity, y: 0 }] } } }) } ]) {
-    await assert.rejects(f.engine.command(invalid));
-    const snapshot = (await f.engine.command({ type: 'snapshot' })).snapshot.selected!; assert.deepEqual(snapshot.nodes, before.nodes); assert.deepEqual(snapshot.edgeLayouts, before.edgeLayouts);
-  }
-  const store = (f.engine as any).stores.get(f.projectId), save = store.save;
-  store.save = () => { throw Error('Fixture refused complete layout'); };
-  try { await assert.rejects(f.engine.command(command), /Fixture refused/); } finally { store.save = save; }
-  const unchanged = (await f.engine.command({ type: 'snapshot' })).snapshot.selected!; assert.deepEqual(unchanged.nodes, before.nodes); assert.deepEqual(unchanged.edgeLayouts, before.edgeLayouts);
-  const saved = (await f.engine.command(command)).snapshot.selected!;
-  for (const item of plan.edgeLayouts) assert.deepEqual(saved.edgeLayouts![item.edgeId].route, item.layout.route);
-  assert.deepEqual(f.engine.nodeIdentity(f.projectId, 'plan'), identity); assert.deepEqual(saved.edges, before.edges); assert.deepEqual(saved.tasks, before.tasks);
-  await assert.rejects(f.engine.command(command), /布局已更新/);
-  await f.engine.close(); const reopened = new WorkflowEngine({ workbenchRoot: f.root, executable: 'unused' });
-  try { await reopened.init(); const restored = (await reopened.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!; assert.deepEqual(restored.edgeLayouts, saved.edgeLayouts); assert.deepEqual(restored.nodes.map(node => node.position), plan.positions.map(item => item.position)); }
-  finally { await reopened.close(); }
 });

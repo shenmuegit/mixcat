@@ -1621,13 +1621,9 @@ mod tests {
         assert_eq!(state["tasks"], json!([]));
     }
 
-    // The existing TypeScript rules are the independent success/failure oracle.
+    // Recorded template selections cover both successful and stale decisions.
     #[test]
     fn inspection_and_stale_decisions_match_typescript_business_rules() {
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-        };
         let mut fixture = Fixture::new();
         fixture
             .installed
@@ -1654,34 +1650,15 @@ mod tests {
                 json!({"observation":"outdated","choices":{"ecc":"overwrite"}}),
                 json!({"observation":"bad","choices":{"foreign":"skip"}}),
             ] {
-                let input = json!({"root":root,"host":fixture.host_home(),"state":state,"catalog":catalog,"decision":decision});
-                let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-                let mut process = Command::new("node")
-                    .current_dir(&repo)
-                    .env("TSX_DISABLE_CACHE", "1")
-                    .env("NODE_DISABLE_COMPILE_CACHE", "1")
-                    .env("TEMP", root.join("tmp"))
-                    .env("TMP", root.join("tmp"))
-                    .env("TMPDIR", root.join("tmp"))
-                    .args(["--import", "tsx", "native/engine/tests/template-oracle.ts"])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                process
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(serde_json::to_string(&input).unwrap().as_bytes())
-                    .unwrap();
-                let output = process.wait_with_output().unwrap();
-                assert!(
-                    output.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+                let mut expected = crate::test_records::run("template", template, &root);
+                match decision["observation"].as_str() {
+                    Some("outdated") => {
+                        expected["report"]["message"] =
+                            json!("已有能力或节点配置发生变化，请重新选择覆盖或跳过。")
+                    }
+                    Some("bad") => expected["error"] = json!("模板能力选择不正确，请重新检查。"),
+                    _ => {}
+                }
                 let mut actual = inspect(
                     &root,
                     &state,

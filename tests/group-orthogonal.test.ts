@@ -3,9 +3,7 @@ import test from 'node:test';
 import { arrangeWorkflow } from '../src/shared/workflow-layout.js';
 import { anchorPoint } from '../src/shared/edge-geometry.js';
 import { projectEdgeBounds } from '../src/shared/group-geometry.js';
-import { WorkflowEngine } from '../src/core/engine.js';
-import { fixture } from './runtime-fixture.js';
-import { configureGroupedCycle, groupedCycleFixture } from './grouped-cycle-fixture.js';
+import { groupedCycleFixture } from './grouped-cycle-fixture.js';
 
 const { nodes, edges, groups, viewport } = groupedCycleFixture();
 const measured = nodes.map(node => ({ ...node, measured: { width: 215, height: 132 } }));
@@ -22,20 +20,4 @@ test('grouped legacy cycles produce orthogonal routes attached to their actual e
     const bounds = projectEdgeBounds(edge, groups, placed, edges, layouts)!;
     for (const [actual, expected] of [[points[0], anchorPoint(bounds.source, layout.source!)], [points.at(-1)!, anchorPoint(bounds.target, layout.target!)]]) assert(Math.abs(actual.x - expected.x) <= .01 && Math.abs(actual.y - expected.y) <= .01, `Detached ${edge.id}`);
   }
-});
-
-test('grouped cyclic arrangement saves and reopens while diagonal user input remains rejected', async t => {
-  const f = await fixture(t);
-  await configureGroupedCycle(f.engine, f.projectId);
-  const before = (await f.engine.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!;
-  const plan = await arrangeWorkflow(measured, before.edges!, {}, viewport, before.groups);
-  const command = { type: 'move_nodes' as const, projectId: f.projectId, positions: plan.positions, edgeLayouts: plan.edgeLayouts };
-  const malformed = structuredClone(command); malformed.edgeLayouts[0].layout.route!.points = [{ x: 0, y: 0 }, { x: 10, y: 10 }];
-  await assert.rejects(f.engine.command(malformed), /正交走线/);
-  const saved = (await f.engine.command(command)).snapshot.selected!;
-  await f.engine.close(); const reopened = new WorkflowEngine({ workbenchRoot: f.root, executable: 'unused' });
-  t.after(() => reopened.close()); await reopened.init();
-  const restored = (await reopened.command({ type: 'snapshot', projectId: f.projectId })).snapshot.selected!;
-  assert.deepEqual(restored.edgeLayouts, saved.edgeLayouts); assert.deepEqual(restored.groups, saved.groups);
-  assert.deepEqual(restored.nodes.map(node => node.position), saved.nodes.map(node => node.position));
 });

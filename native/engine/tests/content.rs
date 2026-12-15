@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use support::Engine;
 
@@ -43,32 +42,6 @@ fn dir() -> PathBuf {
     );
     root
 }
-fn legacy(root: &Path, mode: &str, seed: &Value) -> Value {
-    let output = Command::new("node")
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .args([
-            "--import",
-            "tsx",
-            "native/engine/tests/content-fixture.ts",
-            mode,
-        ])
-        .arg(root)
-        .args([
-            seed["projectId"].as_str().unwrap_or_default(),
-            seed["receipt"]["itemId"].as_str().unwrap_or_default(),
-            seed["canvas"]["id"].as_str().unwrap_or_default(),
-        ])
-        .env("TSX_DISABLE_CACHE", "1")
-        .env("NODE_DISABLE_COMPILE_CACHE", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
 fn send(engine: &Engine, key: &str, command: Value) -> Value {
     engine.request(json!({"id":key,"envelope":{"id":key,"command":command}}))
 }
@@ -86,9 +59,9 @@ fn desktop(engine: &Engine, key: &str, command: Value) -> Value {
 }
 
 #[test]
-fn legacy_content_is_editable_and_both_engines_can_reopen_the_same_records() {
+fn legacy_content_is_editable_and_reopens_in_the_native_engine() {
     let root = dir();
-    let seed = legacy(&root, "seed", &Value::Null);
+    let seed = support::load_record("content", "seed", &root);
     let id = &seed["projectId"];
     let item = &seed["receipt"]["itemId"];
     let get = json!({"type":"get_project_item","projectId":id,"itemId":item});
@@ -171,11 +144,6 @@ fn legacy_content_is_editable_and_both_engines_can_reopen_the_same_records() {
         desktop(&reopened, "canvases", board)["canvas"]["scene"],
         scene
     );
-    drop(reopened);
-    let legacy = legacy(&root, "read", &seed);
-    assert_eq!(legacy["doc"]["item"]["body"], "# Rust 正文");
-    assert_eq!(legacy["notes"], edited["notes"]);
-    assert_eq!(legacy["canvas"]["scene"], scene);
 }
 
 #[test]
@@ -212,4 +180,47 @@ fn writes_and_discovery_observe_external_edits_without_losing_new_bytes() {
         seen["projectItems"]["items"][0]["fileHash"],
         doc["fileHash"]
     );
+}
+
+#[test]
+fn linked_work_items_and_request_replays_survive_reopening_in_the_engine() {
+    let root = dir();
+    let project = root.join("linked");
+    fs::create_dir(&project).unwrap();
+    let engine = Engine::start(&root);
+    let created = ok(
+        &engine,
+        "create",
+        json!({"type":"create_project","name":"协作项目","root":project}),
+    );
+    let id = &created["snapshot"]["selected"]["project"]["id"];
+    let parent = ok(
+        &engine,
+        "parent",
+        json!({"type":"update_project_item","projectId":id,
+        "input":{"operation":"create","kind":"todo","title":"父任务","request_id":"create-parent"}}),
+    );
+    let parent_id = &parent["itemReceipt"]["itemId"];
+    assert!(parent_id.is_string());
+    let command = json!({"type":"update_project_item","projectId":id,"input":{
+        "operation":"create","kind":"todo","title":"子任务","parentId":parent_id,"request_id":"child"}});
+    let child = ok(&engine, "child", command.clone());
+    let child_id = &child["itemReceipt"]["itemId"];
+    assert!(child_id.is_string());
+    drop(engine);
+    let reopened = Engine::start(&root);
+    let replay = ok(&reopened, "replay", command);
+    assert_eq!(replay["itemReceipt"], child["itemReceipt"]);
+    let detail = ok(
+        &reopened,
+        "read",
+        json!({"type":"get_project_item","projectId":id,"itemId":child_id}),
+    );
+    assert_eq!(detail["projectItem"]["item"]["parentId"], *parent_id);
+    let search = ok(
+        &reopened,
+        "query",
+        json!({"type":"search_project_items","projectId":id,"query":{"kind":"todo","text":"子任务"}}),
+    );
+    assert_eq!(search["projectItems"]["total"], 1);
 }

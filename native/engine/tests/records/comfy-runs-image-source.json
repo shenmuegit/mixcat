@@ -1,0 +1,7 @@
+{
+  "first": {"status":"needs_reconciliation","failure":"output_source_retained","assets":0},
+  "after": {"status":"succeeded","bytes":[8],"mime":["image/png"],"waiting":true},
+  "run": {"status":"queued","assets":0,"recoveredAssets":1},
+  "posts": 1,
+  "transfers": 2
+}

@@ -48,4 +48,4 @@
 
 已完成计划：[MCP 节点协作实施计划](../plans/2026-10-21-mcp-collaboration-implementation.md) 和 [六节点模板实施计划](../plans/2026-10-22-web-product-team-implementation.md)。任务、独立评审、修复及分层验收记录保留在各自计划中；六节点实现当前位于保留既有改动的工作分支，尚未提交或推送。
 
-原型单独归档：`prototypes/desktop/` 保存客户端源码、测试及启动配置，`prototypes/ui/` 保存静态界面图和渲染源。真实项目数据、会话与登录材料保持原位置，不随源码归档搬迁；设计文档中的图片直接引用 `prototypes/ui/` 的归档文件。
+原型单独归档：[桌面原型历史版本](https://github.com/shenmuegit/mixcat/tree/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop) 保存客户端源码、测试及启动配置，`prototypes/ui/` 保存静态界面图和渲染源。真实项目数据、会话与登录材料保持原位置，不随源码归档搬迁；设计文档中的图片直接引用 `prototypes/ui/` 的归档文件。

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, lstatSync, readFileSync, chmodSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 
 export function bundledEngine(root: string, desktop: string, platform = process.platform) {
   const name = platform === 'win32' ? 'mixcat-engine.exe' : 'mixcat-engine';

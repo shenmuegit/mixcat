@@ -127,25 +127,7 @@ mod tests {
     use serde_json::json;
     #[test]
     fn panel_policy_matches_original_url_bounds_generation_and_mime_contract() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let result = std::process::Command::new(
-            std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()),
-        )
-        .current_dir(root)
-        .env("TSX_DISABLE_CACHE", "1")
-        .args([
-            "--import",
-            "tsx",
-            "native/desktop/src/panels/policy-oracle.ts",
-        ])
-        .output()
-        .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let cases: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let cases: Value = serde_json::from_str(include_str!("cases/policy.json")).unwrap();
         for case in cases.as_array().unwrap() {
             let arg = &case["args"][0];
             let result = match case["name"].as_str().unwrap() {

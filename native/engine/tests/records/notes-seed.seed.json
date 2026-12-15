@@ -1,0 +1,9 @@
+{
+  "rust/.mixcat/notes/notes.sqlite": [
+  "CREATE TABLE note_receipts (id TEXT PRIMARY KEY, request TEXT NOT NULL, note_id TEXT NOT NULL);",
+  "INSERT INTO \"note_receipts\" VALUES('seed','{\"request_id\":\"seed\",\"operation\":\"create\",\"expected_revision\":0,\"id\":\"root\",\"title\":\" 原笔记 \",\"body\":\"# 原文\\r\\n中文\"}','root');",
+  "CREATE TABLE notes_state (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL);",
+  "INSERT INTO \"notes_state\" VALUES(1,1,1,'[{\"id\":\"root\",\"title\":\"原笔记\",\"body\":\"# 原文\\r\\n中文\",\"parentId\":null,\"order\":0,\"relatedIds\":[],\"revision\":1,\"createdAt\":\"2026-12-15T01:48:30.503Z\",\"updatedAt\":\"2026-12-15T01:48:30.503Z\"}]');",
+  "CREATE INDEX note_receipts_note_id ON note_receipts(note_id);"
+]
+}

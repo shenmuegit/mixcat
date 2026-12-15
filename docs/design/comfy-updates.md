@@ -46,7 +46,7 @@ node scripts/comfy-maintain.mjs $comfyProject rollback $comfyCandidate.sourceVer
 
 ## 配置检查与验收边界
 
-`node scripts/verify-comfy-live.mjs --project PROJECT --provider CONNECTION_ID` 只读现有项目身份与供应商配置元数据，输出连接修订、协议、模型与 `liveValidated: false`；不会解密 Key、请求供应商或创建生成任务。缺少模型返回 `missing_models`，缺少连接或试图传入生成开关会明确失败。真实厂商调用应在用户明确授权的原生工作流中进行，以实际 runId、远端状态、本地原生产物和反馈验收；本地假供应商证据不能替代账号权限、额度或质量验证。
+`node scripts/verify-comfy-live.mjs --project PROJECT --provider CONNECTION_ID` 调用已构建的 Rust 引擎，只读现有项目身份与供应商配置元数据，输出连接修订、协议、模型与 `liveValidated: false`；不会解密 Key、请求供应商或创建生成任务。旧连接需重新录入原密钥时返回 `needs_restore` 和 `configured: false`。已配置的连接缺少模型返回 `missing_models`，缺少连接或试图传入生成开关会明确失败。真实厂商调用应在用户明确授权的原生工作流中进行，以实际 runId、远端状态、本地原生产物和反馈验收；本地假供应商证据不能替代账号权限、额度或质量验证。
 
 `scripts/verify-comfy-native-live.ts` 的验收夹具使用Rust 引擎、工作台账号和原生 Codex 工具，从新项目空图创建参考图生成流程，再验证同线程新轮次读取手动控件改动。假供应商仅接受两次 image 创建，最终结果需由原生 ImageScale/SaveImage 产生并验证尺寸与 SHA-256。原生控件回调与真正 Windows 键盘输入分别记录，结果中的 `modelPassed`、`keyboardPassed`、`nativeVideoPassed` 是独立证据。
 

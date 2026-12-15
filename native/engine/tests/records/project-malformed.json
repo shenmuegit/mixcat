@@ -1,0 +1,3 @@
+{
+  "snapshot": {"projects":[{"id":"unavailable-3a836abfd75cbf75e69eae16","root":"@ROOT@\\项目 空间","name":"项目 空间","status":"blocked","mode":"codex","updatedAt":"","unavailable":"Cannot create property 'model' on number '17'"}],"selected":null,"account":{"connected":false,"authenticated":false,"accountLabel":null,"error":null,"mode":"codex"},"runtime":null}
+}

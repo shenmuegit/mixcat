@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, createReadStream, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 
 interface StagingOptions {
   root: string;

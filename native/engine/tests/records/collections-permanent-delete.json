@@ -1,0 +1,25 @@
+{
+  "results": [
+  {"ok":true,"value":{"admission":{"accepted":true,"requestId":"remove-create","collectionId":"$c","runId":"$initial"},"collection":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$c","name":"Remove","instruction":"Goal","instructionRevision":1,"revision":1,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null}}},
+  {"ok":true,"value":{"admission":{"accepted":true,"requestId":"remove-queued","collectionId":"$c","runId":"$queued"}}},
+  {"ok":true,"value":{"run":{"id":"$queued","collectionId":"$c","trigger":"message","status":"cancelled","dispatchState":"not_sent","inputSnapshot":{"text":"Queued","materials":[]},"instructionSnapshot":null,"sourcePreferencesSnapshot":null,"instructionRevision":null,"capabilitiesSnapshot":null,"threadId":null,"turnId":null,"createdAt":"2026-12-13T01:00:00.000Z","startedAt":null,"completedAt":"2026-12-13T01:00:00.000Z","error":null,"counts":{"new":0,"duplicate":0,"suppressed":0,"failed":0},"outcome":null}}},
+  {"ok":true,"value":{"admission":{"accepted":true,"requestId":"other-create","collectionId":"$other","runId":"$other-run"},"collection":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$other","name":"Other","instruction":"Other goal","instructionRevision":1,"revision":1,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null}}},
+  {"ok":false,"error":"采集任务版本冲突。"},
+  {"ok":false,"error":"删除前必须先安全停止并核对当前运行。"},
+  {"ok":false,"error":"删除前必须先安全停止并核对当前运行。"},
+  {"ok":true,"value":{}},
+  {"ok":true,"value":{}},
+  {"ok":false,"error":"请求对应的内容已经永久删除。"},
+  {"ok":false,"error":"请求对应的内容已经永久删除。"},
+  {"ok":false,"error":"请求对应的内容已经永久删除。"},
+  {"ok":false,"error":"采集任务不存在。"},
+  {"ok":false,"error":"采集任务不存在。"},
+  {"ok":false,"error":"信息条目不存在。"},
+  {"ok":true,"value":{"entry":{"id":"shared","title":"Saved material","body":"Exact source text","aiSummary":null,"sourceUrl":null,"publishedAt":null,"coverage":"full","referenceEntryIds":[],"revision":3,"firstCollectedAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z","readAt":null,"starred":false,"note":"","answerOrigin":null,"discoveries":{"items":[{"id":3,"actor":{"kind":"agent","collectionId":"$other","runId":"$other-run","threadId":"thread-b","turnId":"turn-b","callId":"save"},"collectedAt":"2026-12-13T01:00:00.000Z","collection":{"id":"$other","name":"Other"},"runId":"$other-run","historyAvailable":false}],"nextCursor":null,"revision":10},"references":[]}}},
+  {"ok":true,"value":{"entry":{"id":"manual","title":"Saved material","body":"Exact source text","aiSummary":null,"sourceUrl":null,"publishedAt":null,"coverage":"full","referenceEntryIds":[],"revision":3,"firstCollectedAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z","readAt":null,"starred":false,"note":"","answerOrigin":null,"discoveries":{"items":[{"id":5,"actor":{"kind":"user"},"collectedAt":"2026-12-13T01:00:00.000Z","collection":null,"runId":null,"historyAvailable":false}],"nextCursor":null,"revision":10},"references":[]}}}
+],
+  "saved": [
+  {"detail":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$other","name":"Other","instruction":"Other goal","instructionRevision":1,"revision":1,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null},"runs":[{"id":"$other-run","collectionId":"$other","trigger":"message","status":"queued","dispatchState":"not_sent","inputSnapshot":{"text":"Other","materials":[]},"instructionSnapshot":null,"sourcePreferencesSnapshot":null,"instructionRevision":null,"capabilitiesSnapshot":null,"threadId":null,"turnId":null,"createdAt":"2026-12-13T01:00:00.000Z","startedAt":null,"completedAt":null,"error":null,"counts":{"new":0,"duplicate":0,"suppressed":0,"failed":0},"outcome":null}],"history":[{"id":"input:$other-run","seq":3,"collectionId":"$other","runId":"$other-run","threadId":null,"turnId":null,"itemId":null,"source":"user","text":"Other","createdAt":"2026-12-13T01:00:00.000Z","completed":true,"revision":1}]}
+],
+  "revision": 10
+}

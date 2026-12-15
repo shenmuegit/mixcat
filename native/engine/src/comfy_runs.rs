@@ -710,11 +710,7 @@ mod tests {
     }
     #[test]
     fn comfy_runs_accepts_provider_work_from_the_existing_run_seam() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runs-oracle.ts",
-            "text",
-            &fixture_path("runs-oracle"),
-        );
+        let expected = crate::test_records::run("comfy-runs", "text", &fixture_path("runs-oracle"));
         let store = Arc::new(Mutex::new(
             ComfyStore::open(fixture_path("runs-text"), "p").unwrap(),
         ));
@@ -818,11 +814,7 @@ mod tests {
     }
     #[test]
     fn comfy_runs_text_replay_and_public_results_match_typescript() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runs-oracle.ts",
-            "text",
-            &fixture_path("runs-oracle"),
-        );
+        let expected = crate::test_records::run("comfy-runs", "text", &fixture_path("runs-oracle"));
         let server = Server::text();
         let store = Arc::new(Mutex::new(
             ComfyStore::open(fixture_path("runs-text"), "p").unwrap(),
@@ -902,11 +894,8 @@ mod tests {
     }
     #[test]
     fn comfy_runs_native_inspection_and_confirmed_removal_match_typescript_and_reopen() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runs-oracle.ts",
-            "native",
-            &fixture_path("runs-native-oracle"),
-        );
+        let expected =
+            crate::test_records::run("comfy-runs", "native", &fixture_path("runs-native-oracle"));
         let root = fixture_path("runs-native");
         let store = Arc::new(Mutex::new(ComfyStore::open(&root, "p").unwrap()));
         let run = stage(&store.lock().unwrap(), "text");
@@ -935,8 +924,8 @@ mod tests {
     }
     #[test]
     fn comfy_runs_recovery_only_queries_the_saved_remote_identity_and_coalesces_reads() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runs-oracle.ts",
+        let expected = crate::test_records::run(
+            "comfy-runs",
             "recovery",
             &fixture_path("runs-recovery-oracle"),
         );

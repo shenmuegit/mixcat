@@ -12,7 +12,7 @@
 
 2026-10-21 的 [MCP 协作设计](2026-10-21-mcp-collaboration-design.md)已实施；2026-10-24 的[动态条件边 MCP](2026-10-24-dynamic-edge-mcp.md)覆盖其中无连线发送与固定发送接口。当前按各节点出边生成可见工具，调用直接保存投递；下文旧接口和分阶段状态保留为历史记录。
 
-正文的行为规则描述正式目标；下方原型观察与历史验证保留当时范围，不从历史原型能力推断完成。原型源码与运行入口归档至 `prototypes/desktop/`，静态界面图与渲染源归档至 `prototypes/ui/`；设计文档保留在 `docs/design/`，历史计划在 `docs/plans/`，真实项目数据和登录材料不随原型归档搬迁。
+正文的行为规则描述正式目标；下方原型观察与历史验证保留当时范围，不从历史原型能力推断完成。原型源码与运行入口归档至 [桌面原型历史版本](https://github.com/shenmuegit/mixcat/tree/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop)，静态界面图与渲染源归档至 `prototypes/ui/`；设计文档保留在 `docs/design/`，历史计划在 `docs/plans/`，真实项目数据和登录材料不随原型归档搬迁。
 
 本文使用以下状态标记：
 
@@ -529,9 +529,9 @@ SQLite 事务保存兼容迁移；升级不能清空旧任务、成果、会话�
 - [节点状态专项](2026-10-19-node-controls.md)：四控制覆盖及暂停续接规则。
 - [会话工作台专项](2026-10-19-session-workbench-design.md)：会话、能力和面板扩展背景。
 - [初始技术架构](2026-10-19-mixcat-technical-architecture.md)：Electron、后台、Codex 与存储边界，陈旧约束以本文为准。
-- [共享对象与命令](../../prototypes/desktop/src/shared/types.ts)：节点状态、消息、关联边及客户端命令。
-- [核心引擎](../../prototypes/desktop/src/core/engine.ts)：会话调度、状态转换、交接与恢复。
-- [历史与存储](../../prototypes/desktop/src/core/history.ts)、[项目存储](../../prototypes/desktop/src/core/store.ts)：原始记录、迁移及持久化。
-- [工作台界面](../../prototypes/desktop/src/renderer/Workbench.tsx)、[节点配置](../../prototypes/desktop/src/renderer/NodeSettings.tsx)：画布、四控制和配置入口。
-- [会话展示](../../prototypes/desktop/src/renderer/Conversation.tsx)、[原生请求](../../prototypes/desktop/src/renderer/NativeRequests.tsx)、[工作面板](../../prototypes/desktop/src/renderer/NodePanels.tsx)：输入输出、审批及侧栏。
-- [桌面面板宿主](../../prototypes/desktop/src/desktop/panels.ts)：网页/文件视图、节点归属和生命周期。
+- [共享对象与命令](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/shared/types.ts)：节点状态、消息、关联边及客户端命令。
+- [核心引擎](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/engine.ts)：会话调度、状态转换、交接与恢复。
+- [历史与存储](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/history.ts)、[项目存储](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/store.ts)：原始记录、迁移及持久化。
+- [工作台界面](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/Workbench.tsx)、[节点配置](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/NodeSettings.tsx)：画布、四控制和配置入口。
+- [会话展示](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/Conversation.tsx)、[原生请求](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/NativeRequests.tsx)、[工作面板](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/NodePanels.tsx)：输入输出、审批及侧栏。
+- [桌面面板宿主](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/desktop/panels.ts)：网页/文件视图、节点归属和生命周期。

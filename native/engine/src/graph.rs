@@ -1646,23 +1646,8 @@ mod tests {
 
     #[test]
     fn every_user_graph_command_matches_the_typescript_engine_success_and_failure_outcomes() {
-        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let output = std::process::Command::new("node")
-            .current_dir(&repo)
-            .env("TSX_DISABLE_CACHE", "1")
-            .env("NODE_DISABLE_COMPILE_CACHE", "1")
-            .env("TEMP", repo.join(".runtime/client/tmp"))
-            .env("TMP", repo.join(".runtime/client/tmp"))
-            .env("TMPDIR", repo.join(".runtime/client/tmp"))
-            .args(["--import", "tsx", "native/engine/tests/graph-oracle.ts"])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let oracle: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let oracle: Value =
+            serde_json::from_str(include_str!("../tests/records/graph.json")).unwrap();
         let mut state = oracle["initial"].clone();
         for step in oracle["steps"].as_array().unwrap() {
             let result = edit(&mut state, &step["command"]);

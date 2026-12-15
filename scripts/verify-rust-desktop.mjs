@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 import { desktopExecutable } from './desktop-binaries.ts';
 import { buildDesktop, dir, env, root, run, scratch, target } from './native-build.mjs';
 

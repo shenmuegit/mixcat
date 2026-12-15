@@ -5,7 +5,7 @@ import { createConnection } from 'node:net';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 import { bundledEngine } from './desktop-binaries.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -299,9 +299,7 @@ async function verify() {
     copyFileSync(insideProject(root,join(root,'tests','fixtures','comfy-preview.mp4')),insideProject(workbench,join(projectRoot,'clip.mp4')));
     const source = insideProject(workbench, join(projectRoot,'sound.wav'));
     writeFileSync(source, wav);
-    const { tsImport } = await import('tsx/esm/api');
-    const { importAttachment } = await tsImport('../tests/fixtures/legacy-desktop/panel-files.ts', import.meta.url);
-    environment.MIXCAT_VERIFY_AUDIO = importAttachment(projectRoot, source, expected.nodes[0].id).mixcatAttachment.artifact_id;
+    environment.MIXCAT_VERIFY_AUDIO_NODE = expected.nodes[0].id;
   }
   let scheduled;
   if (lifecycle || background) {

@@ -41,7 +41,7 @@ mod state;
 mod storage;
 mod templates;
 #[cfg(test)]
-mod test_oracle;
+mod test_records;
 mod workflow;
 mod workflow_state;
 

@@ -1,7 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collaborationFixture } from './collaboration-fixture.js';
-import { edgeToolName } from '../src/core/mcp.js';
 import { toWorkflowEdges } from '../src/renderer/Workbench.js';
 import type { MessageSummary, NodeView, TaskView, WorkflowEdge } from '../src/shared/types.js';
 
@@ -9,28 +7,6 @@ const nodes: NodeView[] = ['plan', 'implement', 'review'].map((id, i) => ({ id, 
 const edge: WorkflowEdge = { id: 'route', sourceNodeId: 'plan', targetNodeId: 'implement', condition: 'Ready', revision: 1 };
 const message: MessageSummary = { message_id: 'message', target_task_id: 'original', accepted_at: '', sourceTaskId: 'sender', fromNodeId: 'plan', fromName: 'plan', toNodeId: 'implement', toName: 'implement', replyTo: null, edgeSnapshot: edge };
 const task = (id: string, status: TaskView['status'], incomingMessageId?: string): TaskView => ({ id, nodeId: 'implement', instruction: '', status, threadId: null, turnId: null, attempt: 1, input: null, result: null, error: null, createdAt: '', finishedAt: null, incomingMessageId });
-
-test('public message summaries expose the accepted condition snapshot without rewriting it on edge edits', async t => {
-  const f = await collaborationFixture(t);
-  const edge = { id: 'working-route', sourceNodeId: 'plan', targetNodeId: 'implement', condition: 'Build the accepted plan', revision: 0 };
-  const saved = (await f.engine.command({ type: 'save_edge', projectId: f.projectId, edge })).snapshot.selected!.edges!.find(item => item.id === edge.id)!;
-  await f.engine.command({ type: 'pause_node', projectId: f.projectId, nodeId: 'implement' });
-  await f.active('plan');
-  const receipt = await f.invoke('plan', edgeToolName(saved.id, saved.targetNodeId), { request_id: 'canvas-delivery', content: 'Build it', reason: 'Ready' }, 'canvas-delivery');
-  const snapshot = async () => (await f.engine.command({ type: 'snapshot' })).snapshot.selected!;
-  const accepted = (await snapshot()).messages!.find(message => message.message_id === receipt.message_id)!;
-  assert.deepEqual(accepted.edgeSnapshot, saved);
-  assert.equal((await snapshot()).tasks.find(task => task.id === receipt.target_task_id)!.incomingMessageId, receipt.message_id);
-  await f.engine.command({ type: 'save_edge', projectId: f.projectId, edge: { ...saved, condition: 'Different condition' } });
-  assert.deepEqual((await snapshot()).messages!.find(message => message.message_id === receipt.message_id)!.edgeSnapshot, saved);
-  accepted.edgeSnapshot!.condition = 'mutated outside';
-  assert.deepEqual((await snapshot()).messages!.find(message => message.message_id === receipt.message_id)!.edgeSnapshot, saved);
-  await f.engine.command({ type: 'delete_edge', projectId: f.projectId, edgeId: saved.id });
-  await f.engine.command({ type: 'save_edge', projectId: f.projectId, edge: { ...edge, condition: 'Recreated with a different condition' } });
-  const recreated = await snapshot();
-  assert.equal(recreated.edges![0].revision, saved.revision);
-  assert.equal(toWorkflowEdges(recreated.edges!, recreated.nodes, () => {}, undefined, recreated)[0].data!.activity, undefined);
-});
 
 test('canvas work follows accepted routes and retry tasks without guessing from adjacent running nodes', () => {
   const definitions = [edge, { ...edge, id: 'alternate' }, { ...edge, id: 'reverse', sourceNodeId: 'implement', targetNodeId: 'plan' }];

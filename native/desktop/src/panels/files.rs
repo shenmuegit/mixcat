@@ -481,33 +481,31 @@ pub(super) mod tests {
         std::fs::create_dir_all(&root).unwrap();
         root
     }
-    pub fn oracle(mode: &str, root: &Path) -> Value {
-        let result = std::process::Command::new(
-            std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()),
-        )
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .env("TSX_DISABLE_CACHE", "1")
-        .args([
-            "--import",
-            "tsx",
-            "native/desktop/src/panels/files-oracle.ts",
-            mode,
-        ])
-        .arg(root)
-        .output()
-        .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        serde_json::from_slice(&result.stdout).unwrap()
-    }
     #[test]
-    fn panel_files_read_legacy_registration_and_native_import_reopens_in_typescript() {
+    fn panel_files_read_old_registrations_and_reopen_fresh_imports() {
         let folder = fixture("panel-files");
-        let expected = oracle("prepare", &folder);
+        let expected: Value =
+            serde_json::from_str(include_str!("cases/panel-files-prepare.json")).unwrap();
         let root = folder.join("project");
+        for dir in [
+            "external",
+            "project/.git",
+            "project/.mixcat/codex",
+            "project/.mixcat/attachments",
+            "project/.mixcat/attachment-previews",
+        ] {
+            std::fs::create_dir_all(folder.join(dir)).unwrap();
+        }
+        for file in [
+            ".mixcat/codex/config.toml",
+            ".git/config",
+            "auth.json",
+            "readme.txt",
+        ] {
+            std::fs::write(root.join(file), "fixture").unwrap();
+        }
+        let png = b"\x89PNG\r\n\x1a\n";
+        std::fs::write(folder.join("external/same-name.png"), png).unwrap();
         for case in expected["paths"].as_array().unwrap() {
             let value = panel_file_path(&root, case["input"].as_str().unwrap());
             if let Some(error) = case["error"].as_str() {
@@ -517,7 +515,8 @@ pub(super) mod tests {
                     value
                         .unwrap()
                         .to_string_lossy()
-                        .replace(root.to_str().unwrap(), "$ROOT"),
+                        .replace(root.to_str().unwrap(), "$ROOT")
+                        .replace('\\', "/"),
                     case["value"].as_str().unwrap()
                 );
             }
@@ -526,8 +525,19 @@ pub(super) mod tests {
             &safe_download_name("../../CON.:secret").unwrap()[37..],
             expected["safeName"].as_str().unwrap()
         );
-        let legacy = &expected["legacy"];
-        let id = &legacy["mixcatAttachment"]["artifact_id"];
+        let id = &expected["id"];
+        let key = id.as_str().unwrap();
+        let filename = format!("{key}-same-name.png");
+        let file = root.join(".mixcat/attachments").join(&filename);
+        std::fs::write(&file, png).unwrap();
+        let identity = record(&open_plain(&file).unwrap()).unwrap().identity;
+        std::fs::write(
+            root.join(".mixcat/attachment-previews")
+                .join(format!("{key}.json")),
+            json!({"nodeId":"node","size":png.len(),"filename":filename,"identity":identity})
+                .to_string(),
+        )
+        .unwrap();
         assert_eq!(
             attachment_preview(&root, "node", id, true).unwrap(),
             expected["preview"]
@@ -536,12 +546,16 @@ pub(super) mod tests {
         let imported =
             import_attachment(&root, &folder.join("external/same-name.png"), "node").unwrap();
         assert_eq!(imported["type"], "localImage");
-        std::fs::write(
-            folder.join("rust.json"),
-            serde_json::to_vec(&imported).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(oracle("read-rust", &folder), expected["preview"]);
+        assert_eq!(
+            attachment_preview(
+                &root,
+                "node",
+                &imported["mixcatAttachment"]["artifact_id"],
+                false
+            )
+            .unwrap(),
+            expected["preview"]
+        );
         let mut other = imported.clone();
         other["mixcatAttachment"]["artifact_id"] = json!("bad");
         assert!(attachment_preview(
@@ -573,9 +587,17 @@ pub(super) mod tests {
     fn attachment_limits_identity_replacements_and_hardlinks_match_legacy_previews() {
         use sha2::{Digest, Sha256};
         let folder = fixture("attachment-security");
-        let expected = oracle("security", &folder);
+        let expected: Value =
+            serde_json::from_str(include_str!("cases/panel-files-security.json")).unwrap();
+        fs::create_dir_all(folder.join("external")).unwrap();
+        fs::create_dir_all(folder.join("project")).unwrap();
         let root = folder.join("project");
         for case in expected.as_array().unwrap() {
+            fs::write(
+                folder.join("external").join(case["name"].as_str().unwrap()),
+                vec![42; case["size"].as_u64().unwrap() as usize],
+            )
+            .unwrap();
             let input = import_attachment(
                 &root,
                 &folder.join("external").join(case["name"].as_str().unwrap()),

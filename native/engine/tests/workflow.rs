@@ -195,6 +195,7 @@ fn workbench_disconnect_keeps_the_original_turn_running_and_the_result_survives_
     let root = workbench();
     let project = root.join("项目 空间");
     let engine = Engine::start(&root);
+    fs::write(project.join("report-plan"), b"").unwrap();
     let admitted = send(&engine, "submit", message());
     let task_id = admitted["selected"]["tasks"][1]["id"]
         .as_str()
@@ -228,6 +229,14 @@ fn workbench_disconnect_keeps_the_original_turn_running_and_the_result_survives_
     fs::write(project.join("release-turn"), b"").unwrap();
     let completed = wait_for(&engine, running, |s| s["tasks"][1]["status"] == "completed");
     assert_eq!(completed["selected"]["tasks"][1]["id"], task_id);
+    let plan = completed["selected"]["conversation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["itemId"] == "plan:turn-1")
+        .unwrap();
+    assert_eq!(plan["planStepReceipts"][0]["step"], "Review");
+    assert!(plan["planStepReceipts"][0]["observedAt"].is_string());
     assert!(completed["selected"]["conversation"]
         .as_array()
         .unwrap()

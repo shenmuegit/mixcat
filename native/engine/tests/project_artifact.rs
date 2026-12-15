@@ -144,7 +144,18 @@ fn pending_project_deletion_prevents_artifact_creation() {
 }
 
 fn legacy_artifact(root: &Path, task: &str, value: &Value) -> std::process::Output {
-    let code = "import {ProjectStore} from './src/core/store.ts'; const store=new ProjectStore(process.argv[1]); try {store.artifact(process.argv[2],JSON.parse(process.argv[3]));} finally {store.close();}";
+    let code = r#"
+        import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+        import { join } from 'node:path';
+        const [root,task,input] = process.argv.slice(1);
+        const dir=join(root,'.mixcat/artifacts');
+        mkdirSync(dir,{recursive:true});
+        const file=join(dir,task+'.json');
+        const body=JSON.stringify(JSON.parse(input),null,2);
+        if (existsSync(file)) {
+          if(readFileSync(file,'utf8')!==body) throw Error('Unexpected artifact bytes');
+        } else writeFileSync(file,body,{flag:'wx'});
+    "#;
     Command::new("node")
         .args(["--import", "tsx", "--input-type=module", "-e", code])
         .arg(root)

@@ -2,7 +2,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { cpSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 import { stageWindowsCefRuntime } from './tauri-cef-runtime.ts';
 import {
   bundledEngine,

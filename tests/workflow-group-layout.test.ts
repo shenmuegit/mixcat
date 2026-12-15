@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWebProductTemplate } from '../src/core/web-product.js';
+import { createWebProductTemplate } from './web-template-fixture.js';
 import { arrangeWorkflow } from '../src/shared/workflow-layout.js';
 import { anchorPoint, edgeLabelSize, edgeRoute } from '../src/shared/edge-geometry.js';
 import { groupBounds, projectEdgeBounds } from '../src/shared/group-geometry.js';

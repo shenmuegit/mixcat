@@ -3,20 +3,8 @@ mod tests {
     use super::*;
     #[test]
     fn media_ranges_head_empty_and_malformed_ranges_match_typescript() {
-        let root = super::super::files::tests::fixture("media-ranges");
-        let output = std::process::Command::new(
-            std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()),
-        )
-        .args(["--import", "tsx", "src/panels/media-oracle.ts"])
-        .arg(&root)
-        .output()
-        .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let cases: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("cases/media.json")).unwrap();
         for case in cases {
             let plan = plan(
                 case["method"].as_str().unwrap(),

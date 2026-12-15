@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } fro
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 import { parseReviewCatalog } from '../src/renderer/boardui-review/catalog.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));

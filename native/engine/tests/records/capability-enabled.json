@@ -1,0 +1,4 @@
+{
+  "ok": true,
+  "provenance": {"requestedModel":null,"actualModel":null,"requestedReasoningEffort":null,"native":{"executable":null,"version":null,"initialize":null},"skills":[{"name":"writing","path":"@ROOT@\\SKILL.md","contentSha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},{"name":"missing","path":"@ROOT@\\absent\\SKILL.md","contentSha256":null}],"plugins":[{"id":"ecc@official","source":null,"originalSource":null,"manifestPath":null,"manifestVersion":null,"manifestSha256":null}]}
+}

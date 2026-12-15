@@ -587,11 +587,7 @@ mod tests {
     use super::*;
     use rusqlite::params;
     use serde_json::json;
-    use std::{
-        fs,
-        path::Path,
-        process::{Command, Stdio},
-    };
+    use std::{fs, path::Path};
 
     #[test]
     fn collection_lists_details_and_failures_match_typescript_on_legacy_rows() {
@@ -628,53 +624,7 @@ mod tests {
             .join(format!("reads-oracle-{:032x}", u128::from_ne_bytes(bytes)));
         crate::paths::check_path(&root).unwrap();
         fs::create_dir_all(&root).unwrap();
-        let code = r#"import {FeedStore} from './src/core/feed-store.ts';
-import {FeedCollections} from './src/core/feed-collections.ts';
-import {FeedService} from './src/core/feed.ts';
-import {FeedEngine} from './src/core/feed-runtime.ts';
-const store=new FeedStore(process.argv[1]);
-const collections=new FeedCollections(store);
-const service=new FeedService(store);
-const added=collections.create({type:'create_feed_collection',name:'科研原文',instruction:'保留原文',requestId:'seed',input:{text:'开始'}});
-const id=added.collectionId,runId=added.runId;
-const collection=collections.get(id);collection.queueHeld=true;collections.save(collection);
-const run=collections.run(runId);run.status='completed';run.goalChecked=true;run.threadId='thread';run.turnId='turn';collections.saveRun(run);
-collections.historySave({id:'history',collectionId:id,runId,threadId:'thread',turnId:'turn',itemId:'message',source:'assistant',text:'保留完整正文\n\n段落',rawItem:{id:'message',type:'agentMessage',text:'保留完整正文\n\n段落'},completed:true,createdAt:'2026-12-13T00:00:00Z'});
-const manual=service.saveResult('manual',{title:'引用标题',body:'引用正文',coverage:'full'},{kind:'user'});
-const actor={kind:'agent',collectionId:id,runId,threadId:'thread',turnId:'turn',callId:'native'};
-const result=service.saveResult('result',{title:'原题',body:'原始正文\n\n保留段落。',coverage:'full',referenceEntryIds:[manual.entryId]},actor);
-for(let i=0;i<52;i++)store.db.prepare('INSERT INTO feed_discoveries(entry_id,collection_id,actor,collected_at) VALUES(?,?,?,?)').run(result.entryId,id,JSON.stringify(actor),'2026-12-13T00:00:00Z');
-const saved=service.mutate({operation:'saveAnswer',collectionId:id,conversationEntryId:'history',title:'保存的回答',requestId:'save-answer'},{kind:'user'});
-store.db.prepare('INSERT INTO feed_source_failures(run_id,body) VALUES(?,?)').run(runId,JSON.stringify({actor,url:'https://example.org',reason:'证据不足',createdAt:'2026-12-13T00:00:00Z'}));
-const engine=new FeedEngine({store,account:{credentials:async()=>null},executable:'unused'});
-await engine.init();
-try {
- const cases=[{type:'feed_snapshot'},{type:'list_feed_runs',collectionId:id,runId},{type:'read_feed_history',collectionId:id,runId},{type:'list_feed_results',collectionId:id,runId,limit:1},{type:'get_feed_entry',entryId:result.entryId},{type:'get_feed_entry',entryId:saved.entryId}];
- const replies=[];
- for(const command of cases)replies.push(await engine.command(command));
- const page=cases.length;cases.push({type:'list_feed_results',collectionId:id,runId,limit:2,cursor:replies[3].results.nextCursor});replies.push(await engine.command(cases[page]));
- const last=cases.length;cases.push({type:'get_feed_entry',entryId:result.entryId,discoveryCursor:replies[4].entry.discoveries.nextCursor});replies.push(await engine.command(cases[last]));
- process.stdout.write(JSON.stringify({cases,replies}));
-} finally {await engine.close();}"#;
-        let child =
-            Command::new(std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-                .args(["--import", "tsx", "--input-type=module", "-e", code])
-                .arg(&root)
-                .current_dir(&repo)
-                .env("TSX_DISABLE_CACHE", "1")
-                .env("NODE_DISABLE_COMPILE_CACHE", "1")
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let fixture: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let fixture = crate::test_records::run("feed", "reads", &root);
         let db = Connection::open_with_flags(
             root.join(".runtime/client/feed/feed.sqlite"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,

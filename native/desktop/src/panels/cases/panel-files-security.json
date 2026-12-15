@@ -1,0 +1,13 @@
+[
+  {"name":"audio.m4a","size":12,"thumbnail":true,"change":"none","expected":{"value":null}},
+  {"name":"exact-thumbnail.png","size":524288,"thumbnail":true,"change":"none","expected":{"value":{"mime":"image/png","bytes":524288,"sha256":"06434627c4211c52b3f7961d68eec69f49ae759477ca5fff11b4085589e73026"}}},
+  {"name":"large-thumbnail.png","size":524289,"thumbnail":true,"change":"none","expected":{"value":null}},
+  {"name":"exact-preview.png","size":16777216,"thumbnail":false,"change":"none","expected":{"value":{"mime":"image/png","bytes":16777216,"sha256":"22e57c15beae6221c5618a4d5158171cfdba5e66a32cb9165f5887a1d1cfe8e0"}}},
+  {"name":"large-preview.png","size":16777217,"thumbnail":false,"change":"none","expected":{"error":"文件超过 16 MiB，无法在此处预览。可重新选择其他文件。"}},
+  {"name":"replace.png","size":8,"thumbnail":false,"change":"replace","expected":{"error":"附件没有可读取的预览，请重新选择文件。"}},
+  {"name":"identity.png","size":8,"thumbnail":false,"change":"identity","expected":{"error":"附件没有可读取的预览，请重新选择文件。"}},
+  {"name":"size.png","size":8,"thumbnail":false,"change":"size","expected":{"error":"附件没有可读取的预览，请重新选择文件。"}},
+  {"name":"hardlink.png","size":8,"thumbnail":false,"change":"hardlink","expected":{"error":"附件没有可读取的预览，请重新选择文件。"}},
+  {"name":"registration.png","size":8,"thumbnail":false,"change":"registration","expected":{"error":"附件没有可读取的预览，请重新选择文件。"}},
+  {"name":"filename.png","size":8,"thumbnail":false,"change":"filename","expected":{"error":"附件没有可读取的预览，请重新选择文件。"}}
+]

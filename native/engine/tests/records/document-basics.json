@@ -1,0 +1,38 @@
+{
+  "paths": [
+  {"path":"docs/Example.md","result":"docs/Example.md"},
+  {"path":"docs\\nested\\new.MARKDOWN","result":"docs/nested/new.MARKDOWN"},
+  {"path":"../outside.md","error":"文档路径包含保留目录或不安全路径。"},
+  {"path":"/absolute.md","error":"文档必须使用项目内部的相对路径。"},
+  {"path":"C:relative.md","error":"文档必须使用项目内部的相对路径。"},
+  {"path":"docs/.runtime/a.md","error":"文档路径包含保留目录或不安全路径。"},
+  {"path":"docs/CON.md","error":"文档路径包含保留目录或不安全路径。"},
+  {"path":"docs/lpt¹.md","error":"文档路径包含保留目录或不安全路径。"},
+  {"path":"docs/trailing .md","result":"docs/trailing .md"},
+  {"path":"docs/no.txt","error":"文档须为 Markdown 文件。"},
+  {"path":"","error":"文档必须使用项目内部的相对路径。"},
+  {"path":"docs//empty.md","error":"文档路径包含保留目录或不安全路径。"},
+  {"path":"docs/linked.md","error":"文档必须是无链接的普通文件。"}
+],
+  "names": [
+  {"title":"Example","claimed":[],"current":null,"result":"docs/Example 2.md"},
+  {"title":"CON","claimed":[],"current":null,"result":"docs/_CON.md"},
+  {"title":"  ...A:/B?  ","claimed":[],"current":null,"result":"docs/A-B-.md"},
+  {"title":"é","claimed":[],"current":null,"result":"docs/é.md"},
+  {"title":"🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱","claimed":[],"current":null,"result":"docs/🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱🐱.md"},
+  {"title":"   ","claimed":[],"current":null,"result":"docs/未命名.md"},
+  {"title":"Example","claimed":["docs/example 2.markdown"],"current":"docs/Example.md","result":"docs/Example 3.md"},
+  {"title":"Second","claimed":[],"current":"docs/nested/第二.md","result":"docs/nested/Second.md"}
+],
+  "reads": [
+  {"path":"docs/Example.md","result":{"body":"# 资料\r\n🐱","hash":"151e2d1472573a8389064d2efc096308292a15c64709f549040000e70b165cfb","modifiedAt":"2024-01-02T03:04:05.000Z"}},
+  {"path":"docs/bom.md","result":{"body":"﻿#a","hash":"0013f4ec9bb384b02f3b3ecea8852edd4dd3e7bf215ea0d0ae3c17e03b27ecd0","modifiedAt":"2024-01-02T03:04:05.000Z"}},
+  {"path":"docs/precise.md","result":{"body":"fractional mtime","hash":"56f36e53fb308516247c7a3a9d12337ebf685e3ec2fe3b740aa48d618d899d5d","modifiedAt":"2024-01-02T03:04:05.124Z"}},
+  {"path":"docs/invalid.md","error":"文档必须是有效的 UTF-8 文本。"},
+  {"path":"docs/large.md","error":"文档超过 256 KiB，请先拆分后纳入管理。"},
+  {"path":"docs/linked.md","error":"文档必须是无链接的普通文件。"},
+  {"path":"docs/missing.md","error":"文档文件缺失：docs/missing.md"}
+],
+  "hash": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  "scan": {"paths":["docs/Example.markdown","docs/Example.md","docs/bom.md","docs/invalid.md","docs/large.md","docs/nested/第二.md","docs/precise.md"],"warnings":["docs/linked-copy.md：跳过硬链接。","docs/linked.md：跳过硬链接。"]}
+}

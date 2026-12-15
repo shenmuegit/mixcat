@@ -19,6 +19,15 @@ test('native plan progress uses observed step states and preserves unrecognized 
   const render = (entry: ConversationEntry, projectTimeline = false) => renderToStaticMarkup(createElement(ConversationFeed, {
     entries: [entry], nodes: [target], tasks: [task], projectTimeline, onOpen() {},
   }));
+  const observedAt = '2026-01-02T03:04:05.000Z';
+  const recorded = render({ ...event, status: 'completed', planStepReceipts: [
+    { step: '整理素材', status: 'completed', observedAt },
+    { step: '撰写正文', status: 'inProgress', observedAt },
+  ] });
+  assert.match(recorded, /datetime="2026-01-02T03:04:05\.000Z"/i);
+  const legacy = render({ ...event, status: 'completed' });
+  assert.equal((legacy.match(/步骤时间未知/g) ?? []).length, plan.plan.length);
+  assert.doesNotMatch(legacy, /class="native-plan-step-time" datetime=/i);
   const live = render(event);
   assert.match(live, /aria-label="执行步骤"/);
   assert.match(live, /data-live=""/);

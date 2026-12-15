@@ -1,0 +1,14 @@
+{
+  "cases": [
+  {"command":{"action":"request","requestId":"numeric","input":{"expectedRevision":1,"tiny":1e-07,"wide":100000000000000000000,"ordered":{"2":"two","10":"ten","":1,"🐈":2}},"actor":{"kind":"user"},"response":{"proof":"must-not-replace"}},"reply":{"proof":"typescript"}},
+  {"command":{"action":"request","requestId":"pending","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"actor":{"kind":"user"},"response":{"phase":"unknown"}},"reply":{"phase":"unknown"}},
+  {"command":{"action":"check","requestId":"pending","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1}},"reply":null},
+  {"command":{"action":"complete","requestId":"pending","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"response":{"phase":"completed","value":42}},"reply":{"phase":"completed","value":42}},
+  {"command":{"action":"request","requestId":"pending","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"actor":{"kind":"user"},"response":{"phase":"unexpected-replay"}},"reply":{"phase":"completed","value":42}},
+  {"command":{"action":"complete","requestId":"pending","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":2},"response":{}},"error":"请求标识与已保存参数冲突。"},
+  {"command":{"action":"complete","requestId":"unreserved","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"response":{}},"error":"操作意图尚未保存。"},
+  {"command":{"action":"request","requestId":"native-receipt","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"actor":{"kind":"agent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","runId":"31d3c3a2-8e58-414a-8242-cad2c133ce85","threadId":"native-thread","turnId":"native-turn","callId":"save-result"},"response":{"accepted":true}},"reply":{"accepted":true}},
+  {"command":{"action":"request","requestId":"native-receipt","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"actor":{"kind":"agent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","runId":"31d3c3a2-8e58-414a-8242-cad2c133ce85","threadId":"native-thread","turnId":"native-turn","callId":"retry-call"},"response":{"accepted":false}},"reply":{"accepted":true}},
+  {"command":{"action":"request","requestId":"native-receipt","input":{"operation":"externalIntent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","expectedRevision":1},"actor":{"kind":"agent","collectionId":"2a5eea35-2afe-4631-824a-dd77f97533af","runId":"31d3c3a2-8e58-414a-8242-cad2c133ce85","threadId":"forged-thread","turnId":"native-turn","callId":"save-result"},"response":{}},"error":"请求标识与已保存参数冲突。"}
+]
+}

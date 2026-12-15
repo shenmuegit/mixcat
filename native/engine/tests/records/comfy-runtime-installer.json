@@ -1,0 +1,17 @@
+{
+  "manifest": {"id":"runtime-v1","python":{"version":"3.14.10","url":"https://example.invalid/python.zip","sha256":"764884ced8d4b07eac08febddb267116e3422a66ce76eb6dddb016e36d7cd286"},"backend":{"repository":"https://github.com/Comfy-Org/ComfyUI.git","tag":"v0.43.0","version":"0.43.0","commit":"426f5eea52a7ece1dd599fff4cb6cd1f352ddd24"},"frontendVersion":"1.57.4","lockSha256":"01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b","packages":[]},
+  "prepared": {"root":"@ROOT@","directory":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1","python":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\venv\\Scripts\\python.exe","backend":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\backend","data":"@ROOT@\\.mixcat\\comfy\\data","version":"runtime-v1","manifest":{"id":"runtime-v1","python":{"version":"3.14.10","url":"https://example.invalid/python.zip","sha256":"764884ced8d4b07eac08febddb267116e3422a66ce76eb6dddb016e36d7cd286"},"backend":{"repository":"https://github.com/Comfy-Org/ComfyUI.git","tag":"v0.43.0","version":"0.43.0","commit":"426f5eea52a7ece1dd599fff4cb6cd1f352ddd24"},"frontendVersion":"1.57.4","lockSha256":"01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b","packages":[]}},
+  "calls": [
+  {"executable":"tar.exe","args":["-xf","@ROOT@\\.mixcat\\comfy\\downloads\\runtime-v1\\python.zip","-C","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\interpreter"]},
+  {"executable":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\interpreter\\python.exe","args":["-m","venv","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\venv"]},
+  {"executable":"git","args":["clone","--no-hardlinks","--no-checkout","https://github.com/Comfy-Org/ComfyUI.git","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\backend"]},
+  {"executable":"git","args":["-C","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\backend","checkout","--detach","426f5eea52a7ece1dd599fff4cb6cd1f352ddd24"]},
+  {"executable":"git","args":["-C","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\backend","remote","set-url","origin","https://github.com/Comfy-Org/ComfyUI.git"]},
+  {"executable":"git","args":["-C","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\backend","rev-parse","HEAD"]},
+  {"executable":"git","args":["-C","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\backend","status","--porcelain"]},
+  {"executable":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\venv\\Scripts\\python.exe","args":["-m","pip","install","--no-index","--only-binary=:all:","--require-hashes","--find-links","@ROOT@\\.mixcat\\comfy\\downloads\\runtime-v1","-r","@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\requirements.lock"]},
+  {"executable":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\venv\\Scripts\\python.exe","args":["-m","pip","check"]},
+  {"executable":"@ROOT@\\.mixcat\\comfy\\runtime\\runtime-v1\\venv\\Scripts\\python.exe","args":["-c","import importlib.metadata as m,json,platform,struct,sys,sysconfig,torch\nassert platform.python_version()==\"3.14.10\"\nassert struct.calcsize('P')==8 and torch.version.cuda is None and not sysconfig.get_config_var('Py_GIL_DISABLED')\nassert m.version('comfyui-frontend-package')==\"1.57.4\"\nfor name,version in json.loads(sys.argv[1]).items():\n assert m.version(name)==version,(name,m.version(name))\n","{}"]}
+],
+  "lock": "\n"
+}

@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = projectDirectory(root, '.runtime', 'native');

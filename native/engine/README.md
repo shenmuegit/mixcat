@@ -12,7 +12,7 @@
 
 `connect`、`catalog` 和 `read_history` 分别连接原生会话、读取能力目录、补齐已有线程的历史。历史读取中仍可处理暂停和停止。若新线程还没有可读历史，或读取期间项目发生更新，`historyPending` 为真，客户端可以重新查询。确认重置前需先结束未完成任务和待处理的请求。最新的重置回执按项目保留到本次进程结束，重复提交相同编号不会清除后续会话。
 
-引擎从内置 JSON 读取模板定义、预排布局及协作工具声明，运行时无需 TypeScript Worker。用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test business` 验证原版对照、项目重开、原生派发和回执。模板定义变更时可在项目内新建空白验证目录，用 `node --import tsx native/engine/tests/business-fixture.ts export <空白验证目录>` 生成模板候选，再核对项目定义、布局和文档。
+引擎从内置 JSON 读取模板定义、预排布局及协作工具声明，运行时无需 TypeScript Worker。用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test business` 验证原版对照、项目重开、原生派发和回执。模板定义见 `project-templates.json`，验证时核对项目定义、布局和文档。
 
 ## 任务、命令和更新
 
@@ -29,7 +29,7 @@
 {"token":"<ready 中的 token>","id":"request-4","subscribe":true,"projectId":"<项目编号>","generation":1,"revision":2}
 ```
 
-运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test workflow` 验证已有项目执行、控制、重连和原版重新读取。测试使用工作台内的临时项目、测试账号和受控 stdio 子进程。
+运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test workflow` 验证已有项目执行、控制、重连和独立 SQLite 回读。测试使用工作台内的临时项目、测试账号和受控 stdio 子进程。
 
 ## 条件边与节点消息
 
@@ -37,7 +37,7 @@
 
 按节点授权提供 `get_project_context`、`get_delivery`、`read_history`、`complete_task`、`update_workflow`、`request_review` 和 `get_review`。成果文件写入 `.mixcat/artifacts/<任务编号>.json`，执行结束以原生轮次的终态为准。可通过 `get_project_context` 的 `include_capabilities` 查询项目能力目录。发送附件时保留固定副本，提交核对后根据原始文件、已保存副本、工作项和指定评论验证材料。
 
-运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test mcp_workflow`，用真实本机 HTTP 和受控 Codex 验证发送、重放、回复、成果保存、原版读取和引擎重启后的消息记录。
+运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test mcp_workflow`，用真实本机 HTTP 和受控 Codex 验证发送、重放、回复、成果保存、独立 SQLite 回读和引擎重启后的消息记录。
 
 ## 工作台关闭时的定时采集
 
@@ -52,7 +52,7 @@
 {"token":"<ready 中的 token>","id":"feed-next","subscribeFeed":true,"generation":1,"revision":1}
 ```
 
-`cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test schedule --test feed_process` 分别验证时钟推进与事务、独立进程执行与成果读回。测试使用原版 TypeScript 写入计划，受控原生服务经本机 HTTP 提交成果。
+`cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test schedule --test feed_process` 分别验证时钟推进与事务、独立进程执行与成果读回。测试从迁移前的计划样本构建数据库，受控原生服务经本机 HTTP 提交成果。
 
 ## 项目写入库
 
@@ -85,13 +85,13 @@ store.commit(candidate)?;
 {"token":"<ready 中的 token>","id":"request-2","inspectId":"read-project"}
 ```
 
-`tests/project_snapshot.rs` 启动真实引擎进程，并用原 TypeScript `ProjectStore` 和 `WorkflowEngine` 生成期望结果。测试核对完整 AppReply、schema 1–3 的历史转换、不可用项目、历史消息、核对记录、断开重连和拒绝错误 token。fixture 和 Cargo 产物放入项目内的 `.runtime/`。
+`tests/project_snapshot.rs` 启动真实引擎进程，并读取[迁移前记录的输入和预期结果](tests/records/README.md)。测试核对完整 AppReply、schema 1–3 的历史转换、不可用项目、历史消息、核对记录、断开重连和拒绝错误 token。fixture 和 Cargo 产物放入项目内的 `.runtime/`。
 
 ## 笔记、工作项和文档
 
 `get_notes` 和 `update_note` 以工作台为单位读写笔记。项目的 `search_project_items`、`get_project_item` 和 `update_project_item` 同时供用户和获授权的节点使用。搜索和读取会扫描项目的 `docs` 目录。编辑文档时提交读取到的修订号与内容摘要。文件与项目状态之间的中断根据原有事务记录恢复。
 
-画布和媒体沿用原桌面协议。向已认证的引擎连接发送带 `canvases` 或 `documentMedia` 字段的请求，值分别是 `CanvasCommand` 和 `DocumentMediaCommand`。项目文档的媒体目录由已登记项目编号确定。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content` 检查旧版创建、Rust 写入、重启和原版读回。
+画布和媒体沿用原桌面协议。向已认证的引擎连接发送带 `canvases` 或 `documentMedia` 字段的请求，值分别是 `CanvasCommand` 和 `DocumentMediaCommand`。项目文档的媒体目录由已登记项目编号确定。运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content` 检查旧数据导入、Rust 写入、重启和读回。
 
 使用 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test feed_commands --test feed_process` 通过独立进程检查主动运行、插队、暂停队列、补齐历史、断线后主动核对以及桌面关闭期间的定时任务。原生响应使用运行和会话绑定的请求键。接收响应前后都核实采集与原生运行的关联。
 

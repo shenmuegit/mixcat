@@ -330,11 +330,7 @@ mod tests {
     #[test]
     fn installer_matches_original_official_archive_venv_git_lock_and_cpu_verification_commands() {
         let ts_root = fixture();
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runtime-oracle.ts",
-            "installer",
-            &ts_root,
-        );
+        let expected = crate::test_records::run("comfy-runtime", "installer", &ts_root);
         let root = fixture();
         let path = root.join(".mixcat/comfy/runtime/runtime-v1");
         fs::create_dir_all(path.join("venv/Scripts")).unwrap();

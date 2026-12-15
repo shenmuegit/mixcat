@@ -1,0 +1,4 @@
+{
+  "key": "[\"user\",\"goal:collection:new-goal\"]",
+  "input": "{\"actor\":{\"kind\":\"user\"},\"input\":{\"collectionId\":\"collection\",\"goal\":{\"expectedRevision\":1,\"name\":\"新采集\",\"objective\":\"新的长期说明\",\"requestId\":\"new-goal\",\"schedule\":{\"enabled\":true,\"frequency\":\"daily\",\"time\":\"09:00\",\"timeZone\":\"UTC\"}},\"operation\":\"acceptGoal\"}}"
+}

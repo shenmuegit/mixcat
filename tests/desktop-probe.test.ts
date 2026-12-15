@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { projectDirectory } from '../src/core/paths.js';
+import { projectDirectory } from '../scripts/paths.js';
 import { probeReceipt, runDesktopProbe } from '../scripts/desktop-probe.ts';
 
 test('probe keeps a nonzero exit, the complete log tail and a broken receipt independently', async () => {

@@ -90,7 +90,13 @@ pub fn fixture(variant: &str) -> PathBuf {
         .unwrap();
     assert!(
         outcome.success(),
-        "old implementation must generate the fixture"
+        "could not write the compatibility fixture"
     );
     folder
 }
+
+#[allow(dead_code)]
+#[path = "../../src/test_records.rs"]
+mod test_records;
+#[allow(unused_imports)]
+pub use test_records::run as load_record;

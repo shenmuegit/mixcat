@@ -1,0 +1,10 @@
+{
+  "results": [
+  {"ok":true,"value":{"admission":{"accepted":true,"requestId":"create","collectionId":"$c","runId":"$r"},"collection":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$c","name":"Collection","instruction":"Read facts","instructionRevision":1,"revision":1,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null}}},
+  {"ok":false,"error":"采集任务版本冲突。"}
+],
+  "saved": [
+  {"detail":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$c","name":"Collection","instruction":"Read facts","instructionRevision":1,"revision":1,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null},"runs":[{"id":"$r","collectionId":"$c","trigger":"message","status":"queued","dispatchState":"not_sent","inputSnapshot":{"text":"First question","materials":[]},"instructionSnapshot":null,"sourcePreferencesSnapshot":null,"instructionRevision":null,"capabilitiesSnapshot":null,"threadId":null,"turnId":null,"createdAt":"2026-12-13T01:00:00.000Z","startedAt":null,"completedAt":null,"error":null,"counts":{"new":0,"duplicate":0,"suppressed":0,"failed":0},"outcome":null}],"history":[{"id":"input:$r","seq":1,"collectionId":"$c","runId":"$r","threadId":null,"turnId":null,"itemId":null,"source":"user","text":"First question","createdAt":"2026-12-13T01:00:00.000Z","completed":true,"revision":1}]}
+],
+  "revision": 3
+}

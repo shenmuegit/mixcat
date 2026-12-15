@@ -1,0 +1,38 @@
+{
+  "results": [
+  {"ok":true,"value":{"admission":{"accepted":true,"requestId":"validate-create","collectionId":"$c","runId":"$r"},"collection":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$c","name":{"$repeat":"🐈","length":512,"suffix":""},"instruction":"","instructionRevision":1,"revision":1,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null}}},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":false},
+  {"ok":true,"value":{"collection":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$c","name":"Validated","instruction":"","instructionRevision":1,"revision":2,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null}}}
+],
+  "saved": [
+  {"detail":{"notionBusy":false,"collection":{"schedule":{"frequency":"manual"},"scheduleRevision":0,"scheduleCoverageStart":null,"nextDueAt":null,"sourcePreferences":"","id":"$c","name":"Validated","instruction":"","instructionRevision":1,"revision":2,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":false,"createdAt":"2026-12-13T01:00:00.000Z","updatedAt":"2026-12-13T01:00:00.000Z"},"activeRun":null,"queuedCount":1,"attention":[],"requests":[],"runtime":null},"runs":[{"id":"$r","collectionId":"$c","trigger":"message","status":"queued","dispatchState":"not_sent","inputSnapshot":{"text":"","materials":[]},"instructionSnapshot":null,"sourcePreferencesSnapshot":null,"instructionRevision":null,"capabilitiesSnapshot":null,"threadId":null,"turnId":null,"createdAt":"2026-12-13T01:00:00.000Z","startedAt":null,"completedAt":null,"error":null,"counts":{"new":0,"duplicate":0,"suppressed":0,"failed":0},"outcome":null}],"history":[{"id":"input:$r","seq":1,"collectionId":"$c","runId":"$r","threadId":null,"turnId":null,"itemId":null,"source":"user","text":"","createdAt":"2026-12-13T01:00:00.000Z","completed":true,"revision":1}]}
+],
+  "revision": 4
+}

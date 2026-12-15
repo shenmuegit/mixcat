@@ -459,45 +459,6 @@ mod tests {
         assert!(value["plugins"][0]["manifestSha256"].is_null());
     }
 
-    fn oracle(input: &Value) -> Value {
-        use std::{
-            io::Write,
-            process::{Command, Stdio},
-        };
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let root = Path::new(input["root"].as_str().unwrap());
-        let mut process = Command::new("node")
-            .current_dir(&repo)
-            .env("TSX_DISABLE_CACHE", "1")
-            .env("NODE_DISABLE_COMPILE_CACHE", "1")
-            .env("TEMP", root.join("tmp"))
-            .env("TMP", root.join("tmp"))
-            .env("TMPDIR", root.join("tmp"))
-            .args([
-                "--import",
-                "tsx",
-                "native/engine/tests/capability-oracle.ts",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        process
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(serde_json::to_string(input).unwrap().as_bytes())
-            .unwrap();
-        let output = process.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
-    }
-
     #[test]
     fn plugin_validation_and_skill_provenance_match_typescript_success_and_failure() {
         let root = root();
@@ -507,8 +468,11 @@ mod tests {
         for enabled in [true, false] {
             let installed =
                 json!([{"id":"ecc@official","name":"ecc","installed":true,"enabled":enabled}]);
-            let expected =
-                oracle(&json!({"mode":"inputs","root":root,"node":node,"installed":installed}));
+            let expected = crate::test_records::run(
+                "capability",
+                if enabled { "enabled" } else { "disabled" },
+                &root,
+            );
             let result = inputs_with(&root, &node, |method, _| {
                 assert_eq!(method, "plugin/installed");
                 Ok(json!({"marketplaces":[{"plugins":installed}]}))
@@ -533,8 +497,14 @@ mod tests {
             let root = root();
             let hook = json!({"key":"hook","currentHash":"hash","command":"reviewed fixture command","sourcePath":root.join(".codex").join("hooks.json"),"enabled":true,"eventName":"userPromptSubmit"});
             let command = json!({"hooks":[{"key":"hook","currentHash":selection_hash}]});
-            let expected = oracle(
-                &json!({"mode":"trust","root":root,"hook":hook,"command":command,"readbackStatus":readback_status}),
+            let expected = crate::test_records::run(
+                "capability",
+                if selection_hash == "stale" {
+                    "stale"
+                } else {
+                    readback_status
+                },
+                &root,
             );
             let mut writes = Vec::new();
             let actual = trust_hooks_with(

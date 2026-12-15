@@ -1,0 +1,12 @@
+{
+  "connections": [
+  {"id":"connection","name":"Test","revision":1,"models":{"text":"text-model","image":"image-model","video":"video-model"},"protocol":"ark"}
+],
+  "accepted": "submitting",
+  "replayed": "succeeded",
+  "sameJob": true,
+  "conflict": "Provider job input conflict.",
+  "job": {"status":"succeeded","waiting":true,"text":"oracle response","assets":[]},
+  "run": {"status":"queued","assets":[],"recoveredAssets":[],"providerJobs":[{"nodeId":"1","status":"succeeded","waiting":true}]},
+  "posts": 1
+}

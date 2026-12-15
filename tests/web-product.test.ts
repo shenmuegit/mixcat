@@ -1,25 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { projectDirectory } from '../src/core/paths.js';
-import { createWebProductTemplate, initializeWebProductFiles, selectWebProductCapabilities } from '../src/core/web-product.js';
-import { type CapabilityCatalog } from '../src/shared/types.js';
-
-test('new Web workflows let nodes ask the user without preconfigured review gates', async () => {
-  const { createWebProductReviewPolicy } = await import('../src/core/web-product.js');
-  assert.deepEqual(createWebProductReviewPolicy(), { revision: 0, checkpoints: [] });
-  const nodes = createWebProductTemplate().nodes;
-  for (const node of nodes) {
-    assert.match(node.instructions, /主动用 request_review 提问/);
-    assert.match(node.instructions, /省略 checkpoint_id/);
-    assert(node.tools.includes('request_review'));
-    assert(node.tools.includes('get_review'));
-  }
-});
+import { createWebProductTemplate } from './web-template-fixture.js';
 const webTools = ['get_project_context', 'handoff', 'complete_task', 'update_workflow', 'send_message', 'get_delivery', 'read_history', 'request_review', 'get_review', 'search_project_items', 'get_project_item', 'update_project_item'];
-const base = projectDirectory(resolve('.'), '.runtime', 'implementation', 'web-product-team-20261022', 'fixtures');
-const fixture = () => mkdtempSync(resolve(base, 'template-'));
 
 test('product definition groups four independent conversations and exposes iterative routes through one architecture handoff', () => {
   const template = createWebProductTemplate();
@@ -88,94 +70,4 @@ test('product definition guidance preserves independent reports, fixed attachmen
     assert.match(role.instructions, /提问成功.*受理.*不代表用户已回答/);
     assert.match(role.instructions, /等待用户回答/);
   }
-});
-
-test('initialization creates owned documents once and preserves existing user contents on retry', () => {
-  const root = fixture();
-  projectDirectory(root, 'docs', 'design');
-  const brief = resolve(root, 'docs/design/product-brief.md'); writeFileSync(brief, '用户的产品目标\n');
-  const created = initializeWebProductFiles(root, '留言板');
-  assert.ok(created.length >= 8); assert.ok(!created.includes(brief));
-  assert.equal(readFileSync(brief, 'utf8'), '用户的产品目标\n');
-  assert.match(readFileSync(resolve(root, '.planning/mvp-001/task_plan.md'), 'utf8'), /产品经理/);
-  assert.match(readFileSync(resolve(root, 'docs/plans/mvp-001-implementation.md'), 'utf8'), /留言板/);
-  assert.match(readFileSync(resolve(root, 'docs/design/requirements.md'), 'utf8'), /待与用户沟通确认.*调整/);
-  assert.match(readFileSync(resolve(root, 'docs/reports/mvp-001/test-report.md'), 'utf8'), /未验证/);
-  assert.match(readFileSync(resolve(root, 'docs/reports/mvp-001/ui-ue-test-report.md'), 'utf8'), /主要维护者：UI\/UE 测试.*\n.*\n.*未验证/);
-  assert.match(readFileSync(resolve(root, 'docs/design/architecture.md'), 'utf8'), /主要维护者：架构师/);
-  for (const path of ['docs/design/product-brief.md', 'docs/design/requirements.md', 'docs/design/ui-ux.md', 'docs/plans/mvp-001-implementation.md', '.planning/mvp-001/progress.md']) {
-    if (path === 'docs/design/product-brief.md') continue; // user-authored document is preserved
-    assert.match(readFileSync(resolve(root, path), 'utf8'), /人工核对/);
-  }
-  assert.deepEqual(initializeWebProductFiles(root, '不同名称'), []);
-  assert.equal(readFileSync(brief, 'utf8'), '用户的产品目标\n');
-});
-
-test('all target ancestors and existing target files are checked before any initialization writes', () => {
-  for (const obstacle of ['.planning/mvp-001/progress.md', 'docs/plans', 'docs/reports/mvp-001/test-report.md']) {
-    const root = fixture(), path = resolve(root, obstacle);
-    if (obstacle === 'docs/plans') { projectDirectory(root, 'docs'); writeFileSync(path, 'user file'); }
-    else mkdirSync(path, { recursive: true });
-    assert.throws(() => initializeWebProductFiles(root, '产品'), /目录|文件/);
-    assert.equal(existsSync(resolve(root, 'docs/design/product-brief.md')), false);
-  }
-});
-
-test('initialization rejects directory junctions and dangling file links without writing through them', () => {
-  for (const dangling of [false, true]) {
-    const root = fixture(), target = fixture();
-    if (dangling) {
-      projectDirectory(root, '.planning', 'mvp-001');
-      symlinkSync(resolve(target, 'missing.md'), resolve(root, '.planning/mvp-001/progress.md'), 'file');
-    } else symlinkSync(target, resolve(root, '.planning'), 'junction');
-    assert.throws(() => initializeWebProductFiles(root, '产品'), /链接|联接/);
-    assert.equal(existsSync(resolve(root, 'docs')), false);
-    assert.equal(existsSync(resolve(target, 'missing.md')), false);
-  }
-  assert.throws(() => initializeWebProductFiles('C:/invalid', '产品'), /非 C/);
-});
-
-test('capability selection resolves actual catalog entries and preserves user selections and model', () => {
-  const nodes = createWebProductTemplate().nodes;
-  nodes[0].skills = [{ name: 'custom', path: 'G:/user/custom/SKILL.md' }];
-  nodes[0].plugins = [{ name: 'Custom', id: 'custom@user' }];
-  nodes[1].model = 'user-selected-model';
-  const designTest = nodes.find(node => node.id === 'design-test')!;
-  designTest.model = 'user-design-test-model';
-  designTest.skills = [{ name: 'user-testing', path: 'G:/user/testing/SKILL.md' }];
-  designTest.plugins = [{ name: 'User testing', id: 'testing@user' }];
-  const names = ['product-lens', 'ecc:product-capability', 'impeccable', 'frontend-patterns', 'backend-patterns', 'e2e-testing', 'planning-with-files', 'ponytail:ponytail', 'gitnexus-exploring', 'gitnexus-impact-analysis', 'ecc:architecture-decision-records'];
-  const catalog: CapabilityCatalog = {
-    models: [{ id: 'catalog-model', name: 'Actual model' }],
-    skills: names.map((name, index) => ({ name, path: `G:/actual/skill-${index}/SKILL.md` })),
-    plugins: [{ id: 'ecc@actual', name: 'Everything Claude Code' }, { id: 'superpowers@actual', name: 'Superpowers' }, { id: 'ponytail@actual', name: 'Ponytail', installed: true }], errors: [],
-  };
-  const before = structuredClone(nodes), result = selectWebProductCapabilities(nodes, catalog);
-  assert.deepEqual(nodes, before); assert.deepEqual(result.missing, []);
-  assert.equal(result.nodes[0].model, null); assert.equal(result.nodes[1].model, 'user-selected-model');
-  assert.deepEqual(result.nodes.find(node => node.id === 'design-test'), designTest);
-  assert.ok(result.nodes[0].skills!.some(skill => skill.path === 'G:/user/custom/SKILL.md'));
-  assert.ok(result.nodes[0].plugins!.some(plugin => plugin.id === 'custom@user'));
-  assert.ok(result.nodes[0].skills!.some(skill => skill.name === 'product-lens'));
-  assert.ok(result.nodes[3].skills!.some(skill => skill.name === 'ponytail:ponytail'));
-  assert.ok(result.nodes[3].plugins!.some(plugin => plugin.id === 'ponytail@actual'));
-  assert.ok(result.nodes.find(node => node.id === 'architect')!.skills!.some(skill => skill.name === 'ecc:architecture-decision-records'));
-  assert.deepEqual(selectWebProductCapabilities(result.nodes, catalog), result);
-});
-
-test('missing capability entries stay visibly missing without invented selections', () => {
-  const nodes = createWebProductTemplate().nodes;
-  const { nodes: selected, missing } = selectWebProductCapabilities(nodes, { models: [], skills: [], plugins: [], errors: ['offline'] });
-  assert.ok(missing.some(item => item.includes('product') && item.includes('product-lens')));
-  assert.ok(missing.some(item => item.includes('frontend') && item.includes('ponytail')));
-  assert.ok(missing.some(item => item.includes('superpowers')));
-  assert.ok(selected.every(node => node.model === null && !node.skills?.length && !node.plugins?.length));
-});
-
-test('a different skill namespace does not accidentally activate a similarly named role skill', () => {
-  const result = selectWebProductCapabilities(createWebProductTemplate().nodes, {
-    models: [], skills: [{ name: 'other:product-lens', path: 'G:/other/SKILL.md' }], plugins: [], errors: [],
-  });
-  assert.ok(result.missing.includes('product: skill ecc:product-lens'));
-  assert.deepEqual(result.nodes[0].skills, []);
 });

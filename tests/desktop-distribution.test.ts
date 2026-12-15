@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { projectDirectory } from '../src/core/paths.ts';
+import { projectDirectory } from '../scripts/paths.ts';
 import { bundledEngine, desktopExecutable, windowsBundle, stageMediaTool } from '../scripts/desktop-binaries.ts';
 
 function distribution() {
@@ -70,7 +70,7 @@ test('production desktop and template installers have no Electron or business Wo
     'scripts/native-build.mjs',
     'scripts/comfy-maintain.mjs',
     'native/engine/src/templates.rs',
-    'src/core/template-skill-install.ts',
+    'scripts/verify-comfy-live.mjs',
   ]) {
     const source = readFileSync(file, 'utf8');
     assert.ok(!/electron|core\/worker|desktop\/main\.cjs/i.test(source), file + ' still references the old runtime');

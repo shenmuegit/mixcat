@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, appe
 import { dirname, join } from 'node:path';
 import { bundledEngine, installedDesktop } from './desktop-binaries.ts';
 import { dir, env, root, run, target } from './native-build.mjs';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 
 if (process.argv[2] !== '--install') throw Error('Use --install to verify a newly built installer.');
 const windows = process.platform === 'win32';

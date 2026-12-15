@@ -186,8 +186,18 @@ pub async fn verification_panel(
         return Ok(Value::Null);
     };
     let Some(id) = id else {
+        let session = state
+            .report_path
+            .as_ref()
+            .and_then(|path| path.parent())
+            .ok_or("Missing verification session")?;
+        let root = session.join("workbench/项目 空间");
+        let node =
+            std::env::var("MIXCAT_VERIFY_AUDIO_NODE").map_err(|_| "Missing audio fixture node")?;
+        let imported =
+            crate::panels::files::import_attachment(&root, &root.join("sound.wav"), &node)?;
         return Ok(
-            json!({"origin":format!("http://127.0.0.1:{port}"),"artifact":std::env::var("MIXCAT_VERIFY_AUDIO").ok()}),
+            json!({"origin":format!("http://127.0.0.1:{port}"),"artifact":imported["mixcatAttachment"]["artifact_id"]}),
         );
     };
     if matches!(id.as_str(), "excalidraw" | "png" | "svg") {

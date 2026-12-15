@@ -1010,7 +1010,6 @@ mod tests {
     use super::*;
     use std::{
         env, fs,
-        process::Command,
         sync::atomic::{AtomicUsize, Ordering},
     };
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1033,23 +1032,7 @@ mod tests {
             ));
         crate::paths::check_root(&root).unwrap();
         fs::create_dir_all(&root).unwrap();
-        let result = Command::new(env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-            .current_dir(&checkout)
-            .args([
-                "--import",
-                "tsx",
-                "native/engine/tests/feed-notion-oracle.ts",
-                "connection",
-            ])
-            .arg(&root)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let sample: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let sample = crate::test_records::run("feed-notion", "connection", &root);
         assert_eq!(sample["cases"][0]["reply"], json!({"connected":false}));
         assert_eq!(sample["cases"][4]["error"], "Workspace unauthorized");
         let first_write = sample["calls"]
@@ -1100,24 +1083,7 @@ mod tests {
                 ));
             crate::paths::check_root(&root).unwrap();
             fs::create_dir_all(&root).unwrap();
-            let result =
-                Command::new(env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-                    .current_dir(&checkout)
-                    .args([
-                        "--import",
-                        "tsx",
-                        "native/engine/tests/feed-notion-oracle.ts",
-                        mode,
-                    ])
-                    .arg(&root)
-                    .output()
-                    .unwrap();
-            assert!(
-                result.status.success(),
-                "{}",
-                String::from_utf8_lossy(&result.stderr)
-            );
-            let sample: Value = serde_json::from_slice(&result.stdout).unwrap();
+            let sample = crate::test_records::run("feed-notion", mode, &root);
             let store = mixcat_engine::feed_store::FeedStore::open(&root).unwrap();
             store
                 .db()

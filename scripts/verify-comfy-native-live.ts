@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { projectDirectory, insideProject } from '../src/core/paths.ts';
+import { projectDirectory, insideProject } from './paths.ts';
 import { root, nativeBinaries, runNative, existingProject } from './comfy-maintain.mjs';
 
 async function main() {

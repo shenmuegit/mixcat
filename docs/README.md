@@ -30,7 +30,7 @@
 | --- | --- |
 | `docs/design/` | 架构、功能和专项设计，不放原型。 |
 | `docs/plans/` | 历史实施计划与执行记录，不作为另一套产品需求。 |
-| `prototypes/desktop/` | 归档客户端源码、测试和启动配置，供后续设计参考与验证。 |
+| [桌面原型历史版本](https://github.com/shenmuegit/mixcat/tree/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop) | 归档客户端源码、测试和启动配置，供后续设计参考与验证。 |
 | `prototypes/ui/` | 静态界面图与渲染源，包括极简和像素风方向。 |
 | 现有项目 `.runtime/` 与项目内 `.mixcat/` | 既有运行证据、真实项目数据、会话与登录材料；不随原型源码归档搬迁或清理。 |
 

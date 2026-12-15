@@ -1,0 +1,9 @@
+{
+  "status": "needs_reconciliation",
+  "waiting": false,
+  "cancelOutcome": "record_deleted",
+  "runWaiting": false,
+  "posts": 1,
+  "queries": 1,
+  "cancellations": 1
+}

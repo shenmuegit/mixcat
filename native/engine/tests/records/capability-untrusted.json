@@ -1,0 +1,7 @@
+{
+  "ok": false,
+  "error": "原生信任尚未生效或 Hook 内容再次变化，请重新审核。",
+  "writes": [
+  {"edits":[{"keyPath":"hooks.state","value":{"hook":{"trusted_hash":"hash"}},"mergeStrategy":"upsert"}],"filePath":null,"expectedVersion":null,"reloadUserConfig":true}
+]
+}

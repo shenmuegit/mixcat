@@ -203,21 +203,4 @@ export interface DesktopApi {
   previewAttachment?(projectId: string, nodeId: string, artifactId: string, thumbnail: boolean): Promise<import('./attachment-preview.js').AttachmentPreview | null>;
   choosePanelFile(projectId: string, nodeId: string, generation: number): Promise<string | null>;
 }
-export interface NativeEvent { method: string; params: any; }
-export interface NativeClientOptions { executable: string; home: string; cwd: string; onEvent(event: NativeEvent): void; onDisconnect(error: string): void; onRequest?(request: NativeServerRequest): void; }
-export interface CodexPort {
-  info?(): NativeRuntimeInfo;
-  connect(): Promise<void>;
-  rpc(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<any>;
-  respond?(id: number | string, result: unknown): void;
-  reject?(id: number | string, error: { code: number; message: string }): void;
-  close(): Promise<void>;
-}
-export interface McpIdentity { token: string; projectId: string; nodeId: string; tools: WorkflowTool[]; resultSchema: JsonObject; edges?: WorkflowEdge[]; comfy?: boolean; }
-export interface McpCallContext { identity: McpIdentity; threadId: string; turnId: string; callId: string; edge?: WorkflowEdge; }
-export interface McpGatewayOptions {
-  resolveIdentity(token: string): McpIdentity | undefined;
-  invoke(name: WorkflowTool, args: Record<string, unknown>, context: McpCallContext): Promise<unknown>;
-}
-export interface McpGateway { url: string; close(): Promise<void>; }
 declare global { interface Window { mixcat: DesktopApi; } }

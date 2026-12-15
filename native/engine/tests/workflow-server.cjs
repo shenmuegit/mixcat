@@ -134,6 +134,9 @@ async function serve() {
       clearInterval(timer);
       active.delete(turnId);
       if (status === 'completed') {
+        if (existsSync('report-plan')) {
+          notify('turn/plan/updated', { threadId, turnId, plan: [{ step: 'Review', status: 'completed' }] });
+        }
         const item = { id: 'output-' + turnId, type: 'agentMessage', text: '独立引擎执行完成' };
         notify('item/completed', {threadId, turnId, item});
       }

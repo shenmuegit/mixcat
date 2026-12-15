@@ -1,0 +1,10 @@
+{
+  "projectId": "0809a9a9-7317-4063-8b8b-be6269c82e95",
+  "edit": {"requestId":"edit","beforeVersionId":"acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b","afterVersionId":"ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237","observation":{"projectId":"0809a9a9-7317-4063-8b8b-be6269c82e95","instanceId":"native-instance","workflowId":"graph","tabId":"first","revision":"v2"}},
+  "run": {"id":"ce5c3c5a-8de3-40d4-b16d-a2342e572a36","observation":{"projectId":"0809a9a9-7317-4063-8b8b-be6269c82e95","instanceId":"native-instance","workflowId":"graph","tabId":"first","revision":"v1"},"requestId":"old","status":"submitting","assets":[{"id":"1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7","relativePath":".mixcat\\comfy\\artifacts\\1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7.txt","mime":"text/plain","sha256":"d41e238fb605a39de78bece10dd348f0693f6d5b0fc5fd5d7d25db0baec638dc","bytes":12}]},
+  "file": {"id":"1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7","relativePath":".mixcat\\comfy\\artifacts\\1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7.txt","bytes":12,"sha256":"d41e238fb605a39de78bece10dd348f0693f6d5b0fc5fd5d7d25db0baec638dc","mime":"text/plain"},
+  "versions": [
+  "ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237",
+  "acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b"
+]
+}

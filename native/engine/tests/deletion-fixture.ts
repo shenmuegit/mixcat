@@ -1,8 +1,9 @@
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureProjectDirectory } from '../../../src/core/paths.js';
-import { prepareProjectDeletion, stageProjectDeletion } from '../../../src/core/project-deletion.js';
+import { ensureProjectDirectory } from '../../../scripts/paths.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 const [input, mode, projectId] = process.argv.slice(2);
 const fixture = ensureProjectDirectory(input ?? '');
@@ -14,8 +15,19 @@ if (relative(allowed, dirname(fixture)) !== '' || !/^case-[a-f0-9]{32}$/.test(ba
 const workbench = ensureProjectDirectory(join(fixture, 'workbench'));
 const root = ensureProjectDirectory(join(fixture, 'project'));
 const identity = lstatSync(root, { bigint: true });
-const record = prepareProjectDeletion(workbench, { id: projectId, name: 'Selected project', root }, [], undefined,
-  { device: identity.dev.toString(), inode: identity.ino.toString() });
-if (mode === 'stage') stageProjectDeletion(record);
-else writeFileSync(join(workbench, '.runtime/client/project-deletions', `${record.key}.json`), JSON.stringify({ ...record, waitForUnlock: true }));
-process.stdout.write(JSON.stringify(record));
+const db = new DatabaseSync(join(root, '.mixcat/state/workflow.sqlite'), { readOnly: true });
+const row = db.prepare('SELECT schema_version,body FROM project_state WHERE id=1').get()!;
+db.close();
+const key = randomUUID();
+const record = {
+  key, project: { id: projectId, name: 'Selected project', root },
+  device: String(identity.dev), inode: String(identity.ino),
+  stateHash: createHash('sha256').update(String(row.schema_version) + ':' + row.body).digest('hex'),
+  ...(mode === 'defer' ? { waitForUnlock: true } : {})
+};
+const saved = join(workbench, '.runtime/client/project-deletions');
+mkdirSync(saved, { recursive: true });
+writeFileSync(join(saved, key + '.json'), JSON.stringify(record), { flag: 'wx' });
+writeFileSync(join(root, '.mixcat/state/project-deletion.lock'), key, { flag: 'wx' });
+if (mode === 'stage') renameSync(root, join(fixture, '.mixcat-deleting-' + key));
+console.log(JSON.stringify(record));

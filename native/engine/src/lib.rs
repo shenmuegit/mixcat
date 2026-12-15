@@ -12,3 +12,6 @@ mod history;
 mod paths;
 mod state;
 pub mod store;
+
+#[cfg(test)]
+mod test_records;

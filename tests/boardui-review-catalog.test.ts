@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { projectDirectory } from '../src/core/paths.js';
+import { projectDirectory } from '../scripts/paths.js';
 import { parseReviewCatalog, reviewEntryAtHash, reviewHref, searchReviewCatalog } from '../src/renderer/boardui-review/catalog.js';
 
 const spec = readFileSync(new URL('../docs/design/2026-11-24-boardui-mixcat-design.md', import.meta.url), 'utf8');
@@ -40,10 +40,10 @@ test('directory search combines numbers, names and identifiers', () => {
 test('a rejected review build preserves the previously published application', () => {
   const root = resolve('.');
   const fixture = mkdtempSync(join(projectDirectory(root, '.runtime', 'boardui-review'), 'publication-'));
-  for (const path of ['scripts', 'src/core', 'src/renderer/boardui-review', 'docs/design']) {
+  for (const path of ['scripts', 'src/shared', 'src/renderer/boardui-review', 'docs/design']) {
     projectDirectory(fixture, ...path.split('/'));
   }
-  for (const file of ['scripts/boardui-review.mjs', 'src/core/paths.ts', 'src/renderer/boardui-review/catalog.ts',
+  for (const file of ['scripts/boardui-review.mjs', 'scripts/paths.ts', 'src/renderer/boardui-review/catalog.ts',
     'src/renderer/boardui-review/index.html', 'docs/design/2026-11-24-boardui-mixcat-design.md']) {
     copyFileSync(join(root, file), join(fixture, file));
   }
@@ -58,11 +58,11 @@ test('a rejected review build preserves the previously published application', (
   const renderer = join(appRoot, buildName, 'renderer.js');
   const previousBytes = readFileSync(renderer);
 
-  writeFileSync(join(fixture, 'src/core/not-for-review.ts'), "console.log('not for review');");
-  writeFileSync(join(fixture, 'src/renderer/boardui-review/main.tsx'), "import '../../core/not-for-review.ts';");
+  writeFileSync(join(fixture, 'src/shared/not-for-review.ts'), "console.log('not for review');");
+  writeFileSync(join(fixture, 'src/renderer/boardui-review/main.tsx'), "import '../../shared/not-for-review.ts';");
   const rejected = build();
   assert.notEqual(rejected.status, 0);
-  assert.match(rejected.stderr, /src\/core\/not-for-review\.ts/);
+  assert.match(rejected.stderr, /src\/shared\/not-for-review\.ts/);
   assert.equal(readFileSync(pointer, 'utf8'), buildName);
   assert.deepEqual(readFileSync(renderer), previousBytes);
 });

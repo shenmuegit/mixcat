@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { ensureProjectDirectory, insideProject, projectDirectory } from '../src/core/paths.js';
-import type { RuntimeManifest } from '../src/core/comfy-runtime.js';
+import { ensureProjectDirectory, insideProject, projectDirectory } from './paths.js';
+import type runtime from '../resources/comfy/runtime-manifest.json';
+type RuntimeManifest = typeof runtime;
 
 // Review is deliberately separate from runtime startup and activation.
 const [project, target, tag, sha] = process.argv.slice(2);

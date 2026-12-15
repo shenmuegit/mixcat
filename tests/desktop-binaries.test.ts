@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { projectDirectory } from '../src/core/paths.ts';
+import { projectDirectory } from '../scripts/paths.ts';
 import { bundledEngine, macEngineBundle } from '../scripts/desktop-binaries.ts';
 
 test('macOS launches the embedded engine, even when a loose release executable exists', () => {

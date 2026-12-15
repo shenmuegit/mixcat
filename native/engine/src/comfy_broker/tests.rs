@@ -97,11 +97,7 @@ fn vendor_waits_for_the_entire_request_when_headers_and_body_arrive_separately()
 #[test]
 fn comfy_broker_real_http_authentication_jobs_artifact_integrity_and_close_match_typescript() {
     let directory = fixture();
-    let oracle = crate::test_oracle::run(
-        "native/engine/tests/comfy-broker-oracle.ts",
-        "http",
-        &directory,
-    );
+    let oracle = crate::test_records::run("comfy-broker", "http", &directory);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let vendor = format!("http://{}", listener.local_addr().unwrap());
