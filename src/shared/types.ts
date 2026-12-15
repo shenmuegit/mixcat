@@ -133,6 +133,9 @@ export type AppCommand =
   | import('./feed.js').FeedCommand
   | import('./feed.js').FeedExecutionComparisonQuery
   | { type: 'get_notes' }
+  | { type: 'get_personal_todos' }
+  | { type: 'save_personal_todo'; item: import('./personal-todos.js').PersonalTodo }
+  | { type: 'delete_personal_todo'; id: string }
   | { type: 'update_note'; input: import('./notes.js').NoteMutation }
   | { type: 'search_project_items'; projectId: string; query?: import('./project-items.js').ItemQuery }
   | { type: 'get_project_item'; projectId: string; itemId: string; cursor?: string; limit?: number; commentId?: string }
@@ -175,7 +178,7 @@ export type AppCommand =
   | { type: 'cancel_account_login'; requestId: string }
   | { type: 'retry_task'; projectId: string; taskId: string; confirmed: boolean }
   | { type: 'create_demo' };
-export interface AppReply { feed?: import('./feed.js').FeedCommandResult; feedExecutionComparison?: import('./feed.js').FeedExecutionComparison; snapshot: AppSnapshot; projectCreated?: boolean; authUrl?: string; catalog?: CapabilityCatalog; historyPending?: boolean; projectItems?: import('./project-items.js').ItemPage; projectItem?: import('./project-items.js').ItemDetail; itemReceipt?: import('./project-items.js').ItemReceipt; notes?: import('./notes.js').NotesSnapshot; noteId?: string; templateSetup?: import('./template-setup.js').TemplateSetupReport; }
+export interface AppReply { feed?: import('./feed.js').FeedCommandResult; feedExecutionComparison?: import('./feed.js').FeedExecutionComparison; snapshot: AppSnapshot; projectCreated?: boolean; authUrl?: string; catalog?: CapabilityCatalog; historyPending?: boolean; projectItems?: import('./project-items.js').ItemPage; projectItem?: import('./project-items.js').ItemDetail; itemReceipt?: import('./project-items.js').ItemReceipt; personalTodos?: import('./personal-todos.js').PersonalTodo[]; notes?: import('./notes.js').NotesSnapshot; noteId?: string; templateSetup?: import('./template-setup.js').TemplateSetupReport; }
 export interface CommandEnvelope { id: string; command: AppCommand; }
 export interface CommandReceipt {
   id: string; status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';

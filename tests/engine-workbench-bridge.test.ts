@@ -42,6 +42,29 @@ test('connected workbench takes project snapshots and receipts from its engine t
   assert.deepEqual(await api.inspect('snapshot-1'), { id: 'snapshot-1', status: 'succeeded', result: reply });
 });
 
+test('personal todos reach the engine independently of projects and keep their identity', async () => {
+  const calls: CommandEnvelope[] = [];
+  const item = { id: 'one', title: '整理例会提纲', status: 'todo', dueDate: null, priority: null, category: null } as const;
+  const api = createDesktopApi({
+    async command(envelope) {
+      calls.push(envelope);
+      return { ...reply, personalTodos: envelope.command.type === 'save_personal_todo' ? [item] : [] };
+    },
+    async inspect(id) { return { id, status: 'unknown' }; },
+    poll: pendingPoll,
+  });
+  const requests: CommandEnvelope[] = [
+    { id: 'list', command: { type: 'get_personal_todos' } },
+    { id: 'save', command: { type: 'save_personal_todo', item } },
+    { id: 'remove', command: { type: 'delete_personal_todo', id: item.id } },
+  ];
+  for (const request of requests) {
+    const result = await api.command(request);
+    assert.deepEqual(result.personalTodos, request.id === 'save' ? [item] : []);
+  }
+  assert.deepEqual(calls, requests);
+});
+
 test('the real feed, account and project commands use the same request IDs as the workbench', async () => {
   const calls: CommandEnvelope[] = [];
   const feed = { generation: 23, revision: 107, unreadCount: 5, collections: [{ id: 'c', name: '原有采集' }], runsNeedingAttention: [], storageError: null };

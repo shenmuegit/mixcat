@@ -59,6 +59,44 @@ fn desktop(engine: &Engine, key: &str, command: Value) -> Value {
 }
 
 #[test]
+fn personal_todos_reopen_without_a_project() {
+    let root = dir();
+    let engine = Engine::start(&root);
+    let item = json!({"id":"one","title":"整理例会提纲","status":"todo",
+                      "dueDate":null,"priority":null,"category":null});
+    let save = json!({"type":"save_personal_todo","item":item});
+    ok(&engine, "save", save.clone());
+    ok(&engine, "retry", save);
+    let list = json!({"type":"get_personal_todos"});
+    assert_eq!(
+        ok(&engine, "list", list.clone())["personalTodos"],
+        json!([item])
+    );
+    let mut edited = item.clone();
+    edited["dueDate"] = json!("2026-12-15");
+    edited["status"] = json!("doing");
+    edited["priority"] = json!("P1");
+    edited["category"] = json!("工作");
+    ok(
+        &engine,
+        "edit",
+        json!({"type":"save_personal_todo","item":edited}),
+    );
+    drop(engine);
+    let reopened = Engine::start(&root);
+    let reply = ok(&reopened, "after-reopen", list.clone());
+    assert_eq!(reply["snapshot"]["projects"], json!([]));
+    assert_eq!(reply["personalTodos"], json!([edited]));
+    let removed = ok(
+        &reopened,
+        "remove",
+        json!({"type":"delete_personal_todo","id":"one"}),
+    );
+    assert_eq!(removed["personalTodos"], json!([]));
+    assert_eq!(ok(&reopened, "empty", list)["personalTodos"], json!([]));
+}
+
+#[test]
 fn legacy_content_is_editable_and_reopens_in_the_native_engine() {
     let root = dir();
     let seed = support::load_record("content", "seed", &root);
