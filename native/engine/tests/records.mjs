@@ -15,7 +15,15 @@ export function record(name, root = '') {
   const data = readFileSync(new URL(name + '.json', records), 'utf8');
   return JSON.parse(data, (_, value) => {
     if (value?.$repeat) return (value.prefix ?? '') + value.$repeat.repeat(value.length) + (value.suffix ?? '');
-    if (typeof value !== 'string' || !value.includes('@')) return value;
+    if (typeof value !== 'string') return value;
+    if (value.startsWith('.mixcat\\') || value.startsWith('$ROOT\\')) {
+      return value.replaceAll('\\', sep);
+    }
+    // The historical artifact rows contain an escaped relative path within JSON.
+    if (name.startsWith('comfy-process-') && name.endsWith('.seed')) {
+      value = value.replace(/"relativePath":"\.mixcat\\\\[^"]+"/g,
+        field => field.replaceAll('\\\\', JSON.stringify(sep).slice(1, -1)));
+    }
     // Replace the serialized path without changing embedded Markdown and JSON escapes.
     if (value.includes('@ROOT@2@')) {
       const prefix = JSON.stringify(root + sep).slice(1, -1);
