@@ -21,6 +21,18 @@ if (suite === 'template') {
   const input = { template: mode, root, nodes, items: expected.report.items };
   expected.report.observation = createHash('sha256').update(JSON.stringify(input)).digest('hex');
 }
+// The original checkpoint hashes include the platform's relative paths.
+// Recreate them from the recorded file contents, independently of Rust.
+if (name === 'comfy-runtime-updates-cycle') {
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const files = Object.keys(expected.assetFiles).sort()
+    .map(file => [join('custom_nodes', 'mixcat', file), hash(expected.assetFiles[file])]);
+  files.push([join('user', 'models', 'kept.json'), hash('owned nested model')], ['workflow.json', hash('old')]);
+  for (const candidate of [expected.candidate, expected.stale, ...expected.final.candidates]) {
+    candidate.sourceParts.files = hash(JSON.stringify(files));
+    candidate.sourceHash = hash(JSON.stringify(candidate.sourceParts));
+  }
+}
 if (expected.rustRoot) mkdirSync(join(dir, 'rust'), { recursive: true });
 if (name === 'document-basics') prepareDocuments(dir);
 if (name === 'document-scan-boundaries') {
