@@ -1,0 +1,7 @@
+{
+  "项目 空间/.mixcat/state/workflow.sqlite": [
+  "CREATE TABLE project_state (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL, body TEXT NOT NULL);",
+  "INSERT INTO \"project_state\" VALUES(1,4,'{\"project\":{\"id\":\"project-fixture\",\"name\":\"已有项目\",\"root\":\"@ROOT@2@\\\\项目 空间\",\"goal\":\"legacy-private-goal\",\"status\":\"idle\",\"mode\":\"codex\",\"updatedAt\":\"2026-12-11T00:00:00.000Z\"},\"nodes\":[{\"id\":\"node-review\",\"name\":\"审阅\",\"role\":\"Review\",\"instructions\":\"Read the document\",\"tools\":[],\"model\":null,\"skills\":[],\"plugins\":[],\"resultSchema\":{},\"position\":{\"x\":0,\"y\":0},\"revision\":1,\"threads\":{},\"status\":\"idle\"}],\"tasks\":[],\"archivedNodes\":[],\"handoffs\":[],\"activities\":[],\"edges\":[],\"groups\":[],\"conversation\":[],\"messages\":[],\"workflowReceipts\":[],\"runId\":null,\"maxSteps\":8,\"reviewPolicy\":{\"revision\":0,\"checkpoints\":[]},\"humanReviews\":[],\"pauseSnapshot\":[]}');"
+],
+  ".runtime/client/projects.json": "[\"@ROOT@2@\\\\项目 空间\"]"
+}

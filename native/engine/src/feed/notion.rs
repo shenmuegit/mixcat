@@ -1036,9 +1036,8 @@ mod tests {
         let result = Command::new(env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
             .current_dir(&checkout)
             .args([
-                "--import",
-                "tsx",
-                "native/engine/tests/feed-notion-oracle.ts",
+                "native/engine/tests/load-record.mjs",
+                "feed-notion",
                 "connection",
             ])
             .arg(&root)
@@ -1103,12 +1102,7 @@ mod tests {
             let result =
                 Command::new(env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
                     .current_dir(&checkout)
-                    .args([
-                        "--import",
-                        "tsx",
-                        "native/engine/tests/feed-notion-oracle.ts",
-                        mode,
-                    ])
+                    .args(["native/engine/tests/load-record.mjs", "feed-notion", mode])
                     .arg(&root)
                     .output()
                     .unwrap();

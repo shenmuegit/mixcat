@@ -1,0 +1,28 @@
+{
+  ".runtime/client/feed/feed.sqlite": [
+  "CREATE TABLE feed_collection_cleanup (collection_id TEXT PRIMARY KEY, directory TEXT, device TEXT NOT NULL, inode TEXT NOT NULL);",
+  "CREATE TABLE feed_collections (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+  "INSERT INTO \"feed_collections\" VALUES('724be979-63f7-48d7-847a-047093eb7e5a','{\"schedule\":{\"frequency\":\"daily\",\"timeZone\":\"UTC\",\"time\":\"01:49\",\"enabled\":true},\"scheduleRevision\":1,\"scheduleCoverageStart\":null,\"nextDueAt\":\"2026-12-15T01:49:00.000Z\",\"sourcePreferences\":\"\",\"id\":\"724be979-63f7-48d7-847a-047093eb7e5a\",\"name\":\"定时验证\",\"instruction\":\"这是空白项目的定时采集验证，仅调用 save_feed_result 一次。参数 requestId 用 live_result，body 用 MIXCAT_FEED_OK，coverage 用 full。不读取任何文件、网页或外部信息，不使用其他工具。受理后只回复已保存。\",\"instructionRevision\":1,\"revision\":1,\"capabilities\":{\"model\":null,\"skills\":[],\"plugins\":[]},\"threadId\":\"existing-feed\",\"queueHeld\":false,\"createdAt\":\"2026-12-15T01:50:01.226Z\",\"updatedAt\":\"2026-12-15T01:50:01.226Z\"}');",
+  "CREATE TABLE feed_discoveries (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT NOT NULL REFERENCES feed_entries(id), collection_id TEXT, actor TEXT NOT NULL, collected_at TEXT NOT NULL);",
+  "CREATE TABLE feed_entries (id TEXT PRIMARY KEY, dedup_key TEXT UNIQUE, body TEXT NOT NULL);",
+  "CREATE TABLE feed_history (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, collection_id TEXT NOT NULL REFERENCES feed_collections(id), thread_id TEXT, turn_id TEXT, item_id TEXT, body TEXT NOT NULL, UNIQUE(collection_id,thread_id,turn_id,item_id));",
+  "INSERT INTO \"feed_history\" VALUES(1,'input:354644c9-212d-4df6-88a2-87e37ee9d539','724be979-63f7-48d7-847a-047093eb7e5a',NULL,NULL,NULL,'{\"id\":\"input:354644c9-212d-4df6-88a2-87e37ee9d539\",\"seq\":0,\"collectionId\":\"724be979-63f7-48d7-847a-047093eb7e5a\",\"runId\":\"354644c9-212d-4df6-88a2-87e37ee9d539\",\"threadId\":null,\"turnId\":null,\"itemId\":null,\"source\":\"user\",\"text\":\"初始化计划\",\"createdAt\":\"2026-12-15T01:50:01.227Z\",\"completed\":true,\"revision\":1}');",
+  "CREATE TABLE feed_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, generation INTEGER NOT NULL);",
+  "INSERT INTO \"feed_meta\" VALUES(1,5,0);",
+  "CREATE TABLE feed_receipts (key TEXT PRIMARY KEY, input TEXT NOT NULL, response TEXT NOT NULL);",
+  "INSERT INTO \"feed_receipts\" VALUES('[\"user\",\"create-feed\"]','{\"actor\":{\"kind\":\"user\"},\"input\":{\"input\":{\"text\":\"初始化计划\"},\"instruction\":\"这是空白项目的定时采集验证，仅调用 save_feed_result 一次。参数 requestId 用 live_result，body 用 MIXCAT_FEED_OK，coverage 用 full。不读取任何文件、网页或外部信息，不使用其他工具。受理后只回复已保存。\",\"name\":\"定时验证\",\"requestId\":\"create-feed\",\"type\":\"create_feed_collection\"}}','{\"accepted\":true,\"requestId\":\"create-feed\",\"collectionId\":\"724be979-63f7-48d7-847a-047093eb7e5a\",\"runId\":\"354644c9-212d-4df6-88a2-87e37ee9d539\"}');",
+  "CREATE TABLE feed_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, collection_id TEXT NOT NULL REFERENCES feed_collections(id), body TEXT NOT NULL);",
+  "INSERT INTO \"feed_runs\" VALUES(1,'354644c9-212d-4df6-88a2-87e37ee9d539','724be979-63f7-48d7-847a-047093eb7e5a','{\"id\":\"354644c9-212d-4df6-88a2-87e37ee9d539\",\"collectionId\":\"724be979-63f7-48d7-847a-047093eb7e5a\",\"trigger\":\"message\",\"status\":\"completed\",\"dispatchState\":\"not_sent\",\"inputSnapshot\":{\"text\":\"初始化计划\",\"materials\":[]},\"instructionSnapshot\":null,\"sourcePreferencesSnapshot\":null,\"instructionRevision\":null,\"capabilitiesSnapshot\":null,\"threadId\":null,\"turnId\":null,\"createdAt\":\"2026-12-15T01:50:01.227Z\",\"startedAt\":null,\"completedAt\":\"2026-12-15T01:50:01.315Z\",\"error\":null,\"counts\":{\"new\":0,\"duplicate\":0,\"suppressed\":0,\"failed\":0},\"outcome\":null,\"goalChecked\":true}');",
+  "CREATE TABLE feed_source_failures (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES feed_runs(id), body TEXT NOT NULL);",
+  "CREATE INDEX feed_discoveries_entry ON feed_discoveries(entry_id,id);",
+  "CREATE INDEX feed_discoveries_collection ON feed_discoveries(collection_id,entry_id);",
+  "CREATE INDEX feed_runs_collection ON feed_runs(collection_id,seq);",
+  "CREATE INDEX feed_history_collection ON feed_history(collection_id,seq);",
+  "CREATE INDEX feed_receipts_run ON feed_receipts(json_extract(input,'$.actor.runId'));",
+  "CREATE INDEX feed_source_failures_run ON feed_source_failures(run_id);",
+  "DELETE FROM \"sqlite_sequence\";",
+  "INSERT INTO \"sqlite_sequence\" VALUES('feed_runs',2);",
+  "INSERT INTO \"sqlite_sequence\" VALUES('feed_history',1);",
+  "PRAGMA user_version=3;"
+]
+}

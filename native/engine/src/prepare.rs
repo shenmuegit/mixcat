@@ -3,6 +3,17 @@ use crate::comfy_runtime::PreparationIo;
 use serde_json::Value;
 use std::{ffi::OsString, path::Path};
 pub fn handle(args: &[OsString]) -> Option<Result<Value, String>> {
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--check-comfy-provider")
+    {
+        return Some(match args {
+            [_, root, id] => check_provider(Path::new(root), &id.to_string_lossy()),
+            _ => {
+                Err("Usage: mixcat-engine --check-comfy-provider <project> <connection-id>".into())
+            }
+        });
+    }
     if !args.first().is_some_and(|a| a == "--prepare-comfy") {
         return None;
     }
@@ -23,6 +34,38 @@ pub fn handle(args: &[OsString]) -> Option<Result<Value, String>> {
         prepare(Path::new(&args[1]), &assets, None)
     })())
 }
+// Use the same profile decoder as the workbench. No host, key access or model requests.
+fn check_provider(root: &Path, id: &str) -> Result<Value, String> {
+    let project = crate::project::Project::open(root)?;
+    if project.state()["project"]["template"] != "comfyui" {
+        return Err("Comfy 项目身份不匹配。".into());
+    }
+    let profiles = crate::comfy_vault::Vault::new(root).profiles()?;
+    let profile = profiles
+        .as_array()
+        .and_then(|entries| entries.iter().find(|p| p["id"] == id))
+        .ok_or("连接不存在，请在供应商设置中配置。")?;
+    let status = if profile["configured"] != true {
+        "needs_restore"
+    } else if profile["models"]
+        .as_object()
+        .is_none_or(|models| models.is_empty())
+    {
+        "missing_models"
+    } else {
+        "configured_only"
+    };
+    let mut result = serde_json::json!({
+        "status": status, "projectId": project.id(), "connectionId": id, "liveValidated": false
+    });
+    for key in ["revision", "protocol", "configured", "models", "videoApi"] {
+        if let Some(value) = profile.get(key) {
+            result[key] = value.clone();
+        }
+    }
+    Ok(result)
+}
+
 fn prepare(root: &Path, assets: &Path, io: Option<&dyn PreparationIo>) -> Result<Value, String> {
     crate::paths::check_path(assets)?;
     let manifest: Value = serde_json::from_slice(

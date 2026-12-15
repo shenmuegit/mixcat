@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use support::Engine;
 
@@ -21,27 +20,14 @@ fn directory() -> PathBuf {
         .trim_start_matches(r"\\?\")
         .into()
 }
-fn legacy(path: &Path, mode: &str, id: &str) -> Value {
-    let result = Command::new("node")
-        .args([
-            "--import",
-            "tsx",
-            "native/engine/tests/business-fixture.ts",
-            mode,
-        ])
-        .arg(path)
-        .arg(id)
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .env("TSX_DISABLE_CACHE", "1")
-        .env("NODE_DISABLE_COMPILE_CACHE", "1")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    serde_json::from_slice(&result.stdout).unwrap()
+fn reopen(root: &Path, id: &str) -> Value {
+    let engine = Engine::start(root);
+    ok(
+        &engine,
+        "reopened",
+        json!({"type":"snapshot","projectId":id}),
+    )["snapshot"]
+        .take()
 }
 fn send(engine: &Engine, key: &str, command: Value) -> Value {
     engine.request(json!({"id":key,"envelope":{"id":key,"command":command}}))
@@ -60,7 +46,8 @@ fn comparable(mut selected: Value) -> Value {
 
 #[test]
 fn original_project_templates_match_including_layout_and_existing_files() {
-    let examples = legacy(&directory(), "templates", "");
+    let examples =
+        serde_json::from_str::<Value>(include_str!("records/business-templates.json")).unwrap();
     let root = directory();
     let engine = Engine::start(&root);
     for (template, original) in examples.as_object().unwrap() {
@@ -130,7 +117,8 @@ fn damaged_project_cannot_be_recreated_and_is_not_discarded_when_registering_ano
 
 #[test]
 fn create_rename_and_reopen_match_the_original_public_commands() {
-    let original = legacy(&directory(), "cases", "");
+    let original =
+        serde_json::from_str::<Value>(include_str!("records/business-cases.json")).unwrap();
     assert_eq!(original["first"]["projectCreated"], true);
     assert_eq!(original["renamed"]["selected"]["project"]["name"], "新名称");
     assert!(original["invalid"]["error"].is_string());
@@ -192,7 +180,7 @@ fn create_rename_and_reopen_match_the_original_public_commands() {
     );
     drop(next);
     assert_eq!(
-        legacy(&root, "read", id)["selected"],
+        reopen(&root, id)["selected"],
         reopened["snapshot"]["selected"]
     );
 }
@@ -289,7 +277,7 @@ fn original_thread_dispatch_history_and_confirmed_reset_use_the_same_project() {
     });
     assert_eq!(later["selected"]["tasks"][0]["threadId"], "thread-new");
     drop(engine);
-    let previous = legacy(&root, "read", id);
+    let previous = reopen(&root, id);
     assert_eq!(previous["selected"]["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(previous["selected"]["tasks"][0]["threadId"], "thread-new");
 }
@@ -366,7 +354,7 @@ fn a_new_project_can_ask_for_a_decision_then_resume_on_its_own_thread() {
     assert_eq!(result["selected"]["tasks"][1]["turnId"], "turn-2");
     assert_eq!(ok(&engine, "answer", decision), admitted);
     drop(engine);
-    let reopened = legacy(&root, "read", id);
+    let reopened = reopen(&root, id);
     assert_eq!(
         reopened["selected"]["humanReviews"][0]["decision"]["comment"],
         "选 B"
@@ -411,13 +399,40 @@ fn demonstration_finishes_the_revision_cycle_without_an_account() {
     );
     assert_eq!(history["historyPending"], false);
     drop(engine);
-    let old = legacy(&root, "read", id);
+    let old = reopen(&root, id);
     assert_eq!(old["selected"]["messages"].as_array().unwrap().len(), 4);
     assert_eq!(old["selected"]["tasks"][4]["result"]["verdict"], "approved");
 }
 
 #[test]
-fn workflow_edits_keep_revisions_and_the_legacy_reader_sees_the_committed_graph() {
+fn grouped_workflow_survives_restart_with_its_coordinator_and_edges() {
+    let root = support::fixture("edges");
+    let engine = Engine::start(&root);
+    let project = "project-fixture";
+    let saved = ok(
+        &engine,
+        "group",
+        json!({"type":"save_group","projectId":project,
+        "group":{"id":"team","name":"Review","nodeIds":["node-review","node-write"],
+        "coordinatorNodeId":"node-review","revision":0}}),
+    );
+    let graph = &saved["snapshot"]["selected"];
+    assert_eq!(graph["groups"][0]["coordinatorNodeId"], "node-review");
+    assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
+    drop(engine);
+    let reopened = Engine::start(&root);
+    let reply = ok(
+        &reopened,
+        "snapshot",
+        json!({"type":"snapshot","projectId":project}),
+    );
+    for key in ["nodes", "edges", "groups"] {
+        assert_eq!(reply["snapshot"]["selected"][key], graph[key], "{key}");
+    }
+}
+
+#[test]
+fn workflow_edits_keep_revisions_and_a_fresh_engine_sees_the_committed_graph() {
     let root = directory();
     let project = root.join("graph");
     fs::create_dir(&project).unwrap();
@@ -468,7 +483,7 @@ fn workflow_edits_keep_revisions_and_the_legacy_reader_sees_the_committed_graph(
     let last = edit("delete", json!({"type":"delete_node","nodeId":"audit"}));
     assert_eq!(last["archivedNodes"][0]["id"], "audit");
     drop(engine);
-    let old = legacy(&root, "read", id);
+    let old = reopen(&root, id);
     for key in ["archivedNodes", "edges", "groups", "activities"] {
         assert_eq!(old["selected"][key], last[key]);
     }

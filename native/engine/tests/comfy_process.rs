@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use support::Engine;
 
@@ -41,23 +40,6 @@ fn root() -> PathBuf {
     fs::create_dir(&path).unwrap();
     path
 }
-fn legacy(root: &Path, mode: &str, id: &str) -> Value {
-    let result = Command::new("node")
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .args(["--import", "tsx", "native/engine/tests/comfy-process.ts"])
-        .arg(root)
-        .args([mode, id])
-        .env("TSX_DISABLE_CACHE", "1")
-        .env("NODE_DISABLE_COMPILE_CACHE", "1")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    serde_json::from_slice(&result.stdout).unwrap()
-}
 fn selected(engine: &Engine, id: &str) {
     let reply=engine.request(json!({"id":"select","envelope":{"id":"select","command":{"type":"snapshot","projectId":id}}}));
     assert_eq!(reply["result"]["snapshot"]["selected"]["project"]["id"], id);
@@ -65,7 +47,7 @@ fn selected(engine: &Engine, id: &str) {
 #[test]
 fn verified_candidate_uses_the_persisted_iso_qualification_time() {
     let base = root();
-    let existing = legacy(&base, "seed", "");
+    let existing = support::load_record("comfy-process", "seed", &base);
     let id = existing["projectId"].as_str().unwrap();
     let project = base.join("图像项目");
     let version = "a".repeat(64);
@@ -88,7 +70,7 @@ fn verified_candidate_uses_the_persisted_iso_qualification_time() {
 fn maintenance_cannot_switch_an_unqualified_or_unresolved_project() {
     for mode in ["pending", "seed"] {
         let base = root();
-        let existing = legacy(&base, mode, "");
+        let existing = support::load_record("comfy-process", mode, &base);
         let id = existing["projectId"].as_str().unwrap();
         let engine = Engine::start(&base);
         let request = json!({"projectId":id,"operation":"activate","root":base.join("图像项目"),"versionId":"1".repeat(64)});
@@ -107,7 +89,7 @@ fn maintenance_cannot_switch_an_unqualified_or_unresolved_project() {
 #[test]
 fn assistant_turn_lists_original_tools_and_reads_the_project_run_without_private_fields() {
     let base = root();
-    let existing = legacy(&base, "image", "");
+    let existing = support::load_record("comfy-process", "image", &base);
     let id = existing["projectId"].as_str().unwrap();
     let path = base.join("图像项目");
     let home = base.join("host-codex");
@@ -172,7 +154,7 @@ fn command(engine: &Engine, project: &str, mut input: Value) -> Value {
 #[test]
 fn original_comfy_records_are_readable_without_starting_the_graph_editor() {
     let root = root();
-    let existing = legacy(&root, "seed", "");
+    let existing = support::load_record("comfy-process", "seed", &root);
     let project = existing["projectId"].as_str().unwrap();
     let run = &existing["run"]["id"];
     let engine = Engine::start(&root);
@@ -211,7 +193,11 @@ fn original_comfy_records_are_readable_without_starting_the_graph_editor() {
     assert!(wrong["error"].is_string());
     drop(engine);
     assert_eq!(
-        legacy(&root, "read", project)["versions"],
+        {
+            let reopened = Engine::start(&root);
+            selected(&reopened, project);
+            command(&reopened, project, json!({"type":"versions"}))["versions"].clone()
+        },
         versions["versions"]
     );
 }
@@ -219,7 +205,7 @@ fn original_comfy_records_are_readable_without_starting_the_graph_editor() {
 fn unfinished_native_submission_fences_deletion_but_clean_projects_can_close_and_delete() {
     for mode in ["pending", "seed"] {
         let base = root();
-        let existing = legacy(&base, mode, "");
+        let existing = support::load_record("comfy-process", mode, &base);
         let id = existing["projectId"].as_str().unwrap();
         let path = base.join("图像项目");
         let engine = Engine::start(&base);

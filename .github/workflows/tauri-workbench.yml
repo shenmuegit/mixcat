@@ -7,6 +7,7 @@ on:
       - .github/workflows/tauri-workbench.yml
       - native/**
       - scripts/native-build.mjs
+      - scripts/paths.ts
       - scripts/build.mjs
       - scripts/package-desktop.mjs
       - scripts/verify-installed-desktop.mjs

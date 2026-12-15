@@ -1,0 +1,10 @@
+{
+  "projectId": "33ceeca3-0801-430e-8a31-ef29065f225a",
+  "edit": {"requestId":"edit","beforeVersionId":"acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b","afterVersionId":"ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237","observation":{"projectId":"33ceeca3-0801-430e-8a31-ef29065f225a","instanceId":"native-instance","workflowId":"graph","tabId":"first","revision":"v2"}},
+  "run": {"id":"595a214d-9c68-4eff-9fe2-8ab838a99063","observation":{"projectId":"33ceeca3-0801-430e-8a31-ef29065f225a","instanceId":"native-instance","workflowId":"graph","tabId":"first","revision":"v1"},"requestId":"old","status":"succeeded","assets":[{"id":"d391535a-6b69-4330-9bdf-c198a54418da","relativePath":".mixcat\\comfy\\artifacts\\d391535a-6b69-4330-9bdf-c198a54418da.png","mime":"image/png","sha256":"431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460","bytes":68}]},
+  "file": {"id":"d391535a-6b69-4330-9bdf-c198a54418da","relativePath":".mixcat\\comfy\\artifacts\\d391535a-6b69-4330-9bdf-c198a54418da.png","bytes":68,"sha256":"431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460","mime":"image/png"},
+  "versions": [
+  "ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237",
+  "acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b"
+]
+}

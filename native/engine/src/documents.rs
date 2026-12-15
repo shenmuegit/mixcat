@@ -515,7 +515,7 @@ mod tests {
         path
     }
     fn oracle(mode: &str, root: &Path) -> Value {
-        crate::test_oracle::run("native/engine/tests/document-oracle.ts", mode, root)
+        crate::test_records::run("document", mode, root)
     }
     fn result(value: Result<Value, String>) -> Value {
         match value {

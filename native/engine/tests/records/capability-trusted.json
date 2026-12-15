@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "writes": [
+  {"edits":[{"keyPath":"hooks.state","value":{"hook":{"trusted_hash":"hash"}},"mergeStrategy":"upsert"}],"filePath":null,"expectedVersion":null,"reloadUserConfig":true}
+],
+  "catalog": {"models":[],"skills":[],"plugins":[],"errors":[],"hooks":[{"eventName":"userPromptSubmit","enabled":true,"trustStatus":"trusted","sourcePath":"@ROOT@\\.codex\\hooks.json","key":"hook","currentHash":"hash","command":"reviewed fixture command"}],"mcpServers":[]}
+}

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
-import { projectDirectory } from '../src/core/paths.ts';
+import { projectDirectory } from './paths.ts';
 import { bundledEngine, desktopExecutable } from './desktop-binaries.ts';
 
 const root = resolve(process.cwd());

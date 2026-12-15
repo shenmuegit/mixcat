@@ -1,0 +1,10 @@
+{
+  "rust/.mixcat/canvases/canvases.sqlite": [
+  "CREATE TABLE canvas_library (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, body TEXT NOT NULL);",
+  "CREATE TABLE canvas_receipts (id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL);",
+  "INSERT INTO \"canvas_receipts\" VALUES('seed','420545d79e4134bb0f595ea7925da62e76fb883fbac350c4cddf35bbc317f235','{\"canvas\":{\"id\":\"ec6a8265-306f-4e11-b19b-b1c264a91492\",\"name\":\"原画布\",\"revision\":1,\"createdAt\":\"2026-12-15T01:46:38.264Z\",\"updatedAt\":\"2026-12-15T01:46:38.264Z\",\"scene\":{\"elements\":[],\"appState\":{},\"files\":{}}}}');",
+  "INSERT INTO \"canvas_receipts\" VALUES('save','56505e6bd1ecfd4a9db7b9b35ea4f7405da75979d963b86087325153dc2b9ad8','{\"saved\":{\"id\":\"ec6a8265-306f-4e11-b19b-b1c264a91492\",\"name\":\"原画布\",\"revision\":2,\"createdAt\":\"2026-12-15T01:46:38.264Z\",\"updatedAt\":\"2026-12-15T01:46:38.388Z\"}}');",
+  "CREATE TABLE canvases (id TEXT PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, scene TEXT NOT NULL);",
+  "INSERT INTO \"canvases\" VALUES('ec6a8265-306f-4e11-b19b-b1c264a91492','原画布',2,'2026-12-15T01:46:38.264Z','2026-12-15T01:46:38.388Z','{\"elements\":[{\"id\":\"live\",\"type\":\"image\",\"fileId\":\"shared\",\"x\":1,\"y\":2}],\"appState\":{\"2\":2,\"10\":1,\"theme\":\"dark\",\"zoom\":{\"value\":1e-7},\"🐱\":\"cat\",\"\":\"private\"},\"files\":{\"shared\":{\"id\":\"shared\",\"mimeType\":\"image/png\",\"dataURL\":\"data:image/png;base64,iVBORw0KGgo=\",\"created\":1}}}');"
+]
+}

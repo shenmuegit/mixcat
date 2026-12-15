@@ -30,7 +30,7 @@ Mixcat 的网关采用无会话、每请求独立的 MCP transport。现在对�
 
 - `tests/mcp.test.ts`：使用保活客户端验证完整响应、显式连接关闭、后续调用不复用旧连接及身份隔离；该回归在修复前失败，修复后通过。
 - `tests/project-items-mcp.test.ts`、`tests/dynamic-edge-mcp.test.ts`：覆盖实际 HTTP 写入、回执重放、条件边交接和并发调用。
-- `scripts/verify-mcp-transport-native.ts`：设置 `MIXCAT_CODEX` 和 `MIXCAT_MODEL_CATALOG` 后，以 Node 24+ 和 `--import tsx` 执行。后者指向已有原生模型目录 JSON；脚本仅提取 Code Mode 模型元数据，在项目内建立一次性本机模型服务，不复制账号身份，也不请求真实模型服务。验证 17 次间隔调用及 2 次并行调用，包含 8 次带原生来源标识的写入工具调用。业务持久化由上述集成测试验证。
+- [迁移前的验证脚本](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/scripts/verify-mcp-transport-native.ts)：设置 `MIXCAT_CODEX` 和 `MIXCAT_MODEL_CATALOG` 后，以 Node 24+ 和 `--import tsx` 执行。后者指向已有原生模型目录 JSON；脚本仅提取 Code Mode 模型元数据，在项目内建立一次性本机模型服务，不复制账号身份，也不请求真实模型服务。验证 17 次间隔调用及 2 次并行调用，包含 8 次带原生来源标识的写入工具调用。业务持久化由上述集成测试验证。
 
 原始诊断与对照报告保存在本项目 `.runtime/implementation/mcp-transport/`，不提交原生会话、账号数据或捕获的请求正文。
 

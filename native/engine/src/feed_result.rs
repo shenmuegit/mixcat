@@ -614,25 +614,8 @@ mod tests {
         );
     }
 
-    fn node(repo: &std::path::Path, script: &str, args: &[String]) -> Value {
-        let output = std::process::Command::new("node")
-            .args(["--import", "tsx", "--input-type=module", "-e", script])
-            .args(args)
-            .current_dir(repo)
-            .env("TSX_DISABLE_CACHE", "1")
-            .env("NODE_DISABLE_COMPILE_CACHE", "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
-    }
-
     #[test]
-    fn existing_typescript_receipts_replay_and_native_results_are_readable_by_typescript() {
+    fn recorded_receipts_replay_and_native_results_survive_reopening() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -644,23 +627,7 @@ mod tests {
             .join(uuid().unwrap());
         crate::paths::check_path(&root).unwrap();
         std::fs::create_dir_all(&root).unwrap();
-        let location = root.to_str().unwrap().to_owned();
-        let create = r#"
-import {FeedStore} from './src/core/feed-store.ts';
-import {FeedService} from './src/core/feed.ts';
-const store=new FeedStore(process.argv[1]);
-try {
- const collection={id:'collection',name:'旧版采集',revision:1,threadId:'native-thread'};
- const run={id:'run',collectionId:'collection',status:'completed',threadId:'native-thread',turnId:'native-turn'};
- store.db.prepare('INSERT INTO feed_collections VALUES(?,?)').run('collection',JSON.stringify(collection));
- store.db.prepare('INSERT INTO feed_runs(id,collection_id,body) VALUES(?,?,?)').run('run','collection',JSON.stringify(run));
- const service=new FeedService(store);
- const {requestId,...input}=JSON.parse(process.argv[2]);
- const receipt=service.saveResult(requestId,input,{kind:'agent',collectionId:'collection',runId:'run',threadId:'native-thread',turnId:'native-turn',callId:'old-call'});
- process.stdout.write(JSON.stringify({...receipt,title:service.getEntry(receipt.entryId).title}));
-} finally {store.close();}
-"#;
-        let original = node(repo, create, &[location.clone(), input().to_string()]);
+        let original = crate::test_records::run("feed", "result", &root);
         let db = Connection::open(root.join(".runtime/client/feed/feed.sqlite")).unwrap();
         assert_eq!(submit(&db, &input(), "native-retry").unwrap(), original);
         db.execute(
@@ -673,17 +640,11 @@ try {
         next["body"] = json!("Rust 原始正文\n\n原文不能丢失");
         let receipt = submit(&db, &next, "native-call").unwrap();
         drop(db);
-        let inspect = r#"
-import {FeedStore} from './src/core/feed-store.ts';
-import {FeedService} from './src/core/feed.ts';
-const store=new FeedStore(process.argv[1]);
-try {
- const service=new FeedService(store),{requestId,...input}=JSON.parse(process.argv[2]);
- const receipt=service.saveResult(requestId,input,{kind:'agent',collectionId:'collection',runId:'run',threadId:'native-thread',turnId:'native-turn',callId:'legacy-retry'});
- process.stdout.write(JSON.stringify({receipt:{...receipt,title:service.getEntry(receipt.entryId).title},entry:service.getEntry(receipt.entryId)}));
-} finally {store.close();}
-"#;
-        let observed = node(repo, inspect, &[location, next.to_string()]);
+        let db = Connection::open(root.join(".runtime/client/feed/feed.sqlite")).unwrap();
+        let replay = submit(&db, &next, "other-retry").unwrap();
+        let entry =
+            crate::feed_reads::entry(&db, receipt["entryId"].as_str().unwrap(), None).unwrap();
+        let observed = json!({"receipt":replay,"entry":entry});
         assert_eq!(observed["receipt"], receipt);
         assert_eq!(observed["entry"]["body"], next["body"]);
         assert_eq!(

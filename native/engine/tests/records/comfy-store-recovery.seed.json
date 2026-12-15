@@ -1,0 +1,17 @@
+{
+  "rust/.mixcat/comfy/state.sqlite": [
+  "CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), project_id TEXT NOT NULL, runtime_port INTEGER, graph_initialized INTEGER NOT NULL DEFAULT 0);",
+  "INSERT INTO \"metadata\" VALUES(1,'comfy-oracle',NULL,0);",
+  "CREATE TABLE operations (request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, body TEXT NOT NULL, kind TEXT, input_hash TEXT, intent TEXT);",
+  "INSERT INTO \"operations\" VALUES('original','original','{\"requestId\":\"original\",\"fingerprint\":\"original\",\"status\":\"pending\"}','edit','8c87367a7081650b164ec6d33b595ad4cfa1e8a05c3635d70399a5f1ace50f91','{\"requestId\":\"original\",\"beforeVersionId\":\"11f1edc149b221d5f2825a62c345c3b131973ee2e89fc79f2efde6fe7ccef9ce\",\"observation\":{\"projectId\":\"comfy-oracle\",\"instanceId\":\"instance\",\"workflowId\":\"workflow\",\"tabId\":\"tab\",\"revision\":\"revision-1\"},\"state\":\"recovery_required\"}');",
+  "INSERT INTO \"operations\" VALUES('unrelated','unrelated','{\"requestId\":\"unrelated\",\"fingerprint\":\"unrelated\",\"status\":\"pending\"}','edit','8c87367a7081650b164ec6d33b595ad4cfa1e8a05c3635d70399a5f1ace50f91','{\"requestId\":\"unrelated\",\"beforeVersionId\":\"11f1edc149b221d5f2825a62c345c3b131973ee2e89fc79f2efde6fe7ccef9ce\",\"observation\":{\"projectId\":\"comfy-oracle\",\"instanceId\":\"instance\",\"workflowId\":\"workflow\",\"tabId\":\"tab\",\"revision\":\"revision-1\"},\"state\":\"recovery_required\"}');",
+  "CREATE TABLE provider_jobs (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, sequence INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(run_id,node_id,sequence));",
+  "CREATE TABLE run_artifacts (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body TEXT NOT NULL);",
+  "CREATE TABLE runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);",
+  "CREATE TABLE runtime_records (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+  "CREATE TABLE versions (id TEXT PRIMARY KEY);",
+  "INSERT INTO \"versions\" VALUES('11f1edc149b221d5f2825a62c345c3b131973ee2e89fc79f2efde6fe7ccef9ce');",
+  "DELETE FROM \"sqlite_sequence\";"
+],
+  "rust/.mixcat/comfy/workflows/11f1edc149b221d5f2825a62c345c3b131973ee2e89fc79f2efde6fe7ccef9ce.json": "{\"2\":\"二\",\"10\":1e-7,\"nodes\":[],\"scale\":1e+21}"
+}

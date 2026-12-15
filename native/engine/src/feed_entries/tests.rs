@@ -15,12 +15,7 @@ pub(crate) fn oracle(mode: &str) -> (PathBuf, Value) {
     fs::create_dir_all(&root).unwrap();
     let output =
         Command::new(std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-            .args([
-                "--import",
-                "tsx",
-                "native/engine/tests/feed-entries-oracle.ts",
-                mode,
-            ])
+            .args(["native/engine/tests/load-record.mjs", "feed-entries", mode])
             .arg(&root)
             .current_dir(&repo)
             .env("TSX_DISABLE_CACHE", "1")

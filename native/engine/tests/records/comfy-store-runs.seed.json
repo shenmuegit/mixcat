@@ -1,0 +1,16 @@
+{
+  "rust/.mixcat/comfy/state.sqlite": [
+  "CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), project_id TEXT NOT NULL, runtime_port INTEGER, graph_initialized INTEGER NOT NULL DEFAULT 0);",
+  "INSERT INTO \"metadata\" VALUES(1,'comfy-oracle',NULL,0);",
+  "CREATE TABLE operations (request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, body TEXT NOT NULL, kind TEXT, input_hash TEXT, intent TEXT);",
+  "INSERT INTO \"operations\" VALUES('legacy-run','legacy-run','{\"requestId\":\"legacy-run\",\"fingerprint\":\"legacy-run\",\"status\":\"committed\",\"result\":{\"id\":\"run-0\",\"requestId\":\"legacy-run\",\"observation\":{\"projectId\":\"comfy-oracle\",\"instanceId\":\"instance\",\"workflowId\":\"workflow\",\"tabId\":\"tab\",\"revision\":\"revision-1\"},\"status\":\"prepared\",\"assets\":[]}}','run','857c61d5070236ffd5dd78b30991a167fcf0cb2860582195512ffda53b4133ec',NULL);",
+  "CREATE TABLE provider_jobs (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, sequence INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(run_id,node_id,sequence));",
+  "CREATE TABLE run_artifacts (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body TEXT NOT NULL);",
+  "CREATE TABLE runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);",
+  "INSERT INTO \"runs\" VALUES(1,'run-0','{\"id\":\"run-0\",\"requestId\":\"legacy-run\",\"observation\":{\"projectId\":\"comfy-oracle\",\"instanceId\":\"instance\",\"workflowId\":\"workflow\",\"tabId\":\"tab\",\"revision\":\"revision-1\"},\"status\":\"prepared\",\"assets\":[]}');",
+  "CREATE TABLE runtime_records (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+  "CREATE TABLE versions (id TEXT PRIMARY KEY);",
+  "DELETE FROM \"sqlite_sequence\";",
+  "INSERT INTO \"sqlite_sequence\" VALUES('runs',1);"
+]
+}

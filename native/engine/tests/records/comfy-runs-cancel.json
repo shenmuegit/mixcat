@@ -1,0 +1,9 @@
+{
+  "status": "cancelled",
+  "waiting": false,
+  "cancelOutcome": "cancelled",
+  "runWaiting": false,
+  "posts": 1,
+  "queries": 0,
+  "cancellations": 1
+}

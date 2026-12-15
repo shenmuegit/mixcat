@@ -6,7 +6,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { projectDirectory } from '../src/core/paths.js';
+import { projectDirectory } from '../scripts/paths.js';
 import { stageWindowsCefRuntime } from '../scripts/tauri-cef-runtime.js';
 
 const workspace = process.cwd();

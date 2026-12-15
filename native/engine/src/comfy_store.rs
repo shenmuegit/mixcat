@@ -1062,7 +1062,7 @@ mod tests {
         path
     }
     fn oracle(mode: &str, root: &Path) -> Value {
-        crate::test_oracle::run("native/engine/tests/comfy-store-oracle.ts", mode, root)
+        crate::test_records::run("comfy-store", mode, root)
     }
     fn call(store: &ComfyStore, step: &Value) -> Result<Value, String> {
         let args = &step["args"];
@@ -1128,7 +1128,15 @@ mod tests {
             }
         }
         drop(store);
-        assert_eq!(oracle("read-edit", root), expected["reopened"]);
+        let reopened = ComfyStore::open(root, "comfy-oracle").unwrap();
+        let operation = reopened.begin_operation("edit-1", "fingerprint-1").unwrap();
+        let workflow = reopened
+            .read_version(operation["result"]["afterVersionId"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(
+            json!({"operation":operation,"versions":reopened.list_versions().unwrap(),"workflow":workflow}),
+            expected["reopened"]
+        );
     }
     #[test]
     fn comfy_edit_recovery_matches_typescript_and_supersedes_only_linked_failed_attempts() {
@@ -1144,7 +1152,13 @@ mod tests {
             }
         }
         store.close().unwrap();
-        assert_eq!(oracle("read-recovery", root), expected["final"]);
+        let reopened = ComfyStore::open(root, "comfy-oracle").unwrap();
+        let receipts =
+            ["original", "attempt", "restore"].map(|id| reopened.begin_operation(id, id).unwrap());
+        assert_eq!(
+            json!({"edits":reopened.recoverable_edits().unwrap(),"receipts":receipts}),
+            expected["final"]
+        );
     }
     #[test]
     fn comfy_runs_artifacts_provider_jobs_and_runtime_metadata_match_typescript_and_reopen() {
@@ -1160,7 +1174,15 @@ mod tests {
             }
         }
         store.close().unwrap();
-        assert_eq!(oracle("read-runs", root), expected["final"]);
+        let reopened = ComfyStore::open(root, "comfy-oracle").unwrap();
+        assert_eq!(
+            json!({
+              "runs":reopened.list_runs(None,25).unwrap(), "jobs":reopened.provider_jobs(None).unwrap(),
+              "runtime":reopened.runtime_record("runtime").unwrap(), "initialized":reopened.graph_initialized().unwrap(),
+              "port":reopened.get_runtime_port().unwrap(), "hash":reopened.runtime_state_hash().unwrap()
+            }),
+            expected["final"]
+        );
     }
     fn map_values(
         value: &Value,
@@ -1212,8 +1234,20 @@ mod tests {
             }
         }
         store.close().unwrap();
+        let reopened = ComfyStore::open(root, "comfy-oracle").unwrap();
+        let runs = reopened.list_runs(None, 25).unwrap();
+        let submissions: Vec<_> = runs["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                reopened
+                    .submission(r["requestId"].as_str().unwrap())
+                    .unwrap()
+            })
+            .collect();
         assert_eq!(
-            oracle("read-submissions", root),
+            json!({"runs":runs,"submissions":submissions}),
             map_values(&expected["final"], &replacements)
         );
     }

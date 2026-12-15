@@ -1,0 +1,12 @@
+{
+  "executions": [
+  {"messages":null,"reply":{"code":"native_execution_failed","message":"Native execution failed; no safe node diagnostic was supplied."}},
+  {"messages":[["execution_error",{"prompt_id":"other","node_id":"SECRET_TOKEN","exception_message":"out of memory"}],["execution_error",{"prompt_id":"prompt","node_id":"2","node_type":"KSampler","exception_type":"ValueError","exception_message":"tensor size mismatch PRIVATE https://signed/file"}],["execution_interrupted",{"prompt_id":"prompt","node_id":"3","node_type":"secret_node","exception_message":"Bearer PRIVATE"}]],"reply":{"code":"native_execution_failed","message":"2 · KSampler · ValueError · tensor shape mismatch\n3 · Native execution interrupted"}},
+  {"messages":[["execution_error",{"prompt_id":"prompt","node_id":"a","node_type":"Loader","exception_type":"TimeoutError","exception_message":"operation timed out PRIVATE"}]],"reply":{"code":"native_execution_failed","message":"a · Loader · TimeoutError · operation timed out"}}
+],
+  "validations": [
+  {"body":null,"reply":{"code":"native_validation_failed","message":"Native prompt validation failed (unrecognized details withheld)"}},
+  {"body":{"error":{"type":"no_prompt"},"node_errors":{}},"reply":{"code":"native_validation_failed","message":"no_prompt · No prompt provided"}},
+  {"body":{"error":{"type":"PRIVATE_TOKEN"},"node_errors":{"2":{"class_type":"Sampler","errors":[{"type":"exception_during_validation","extra_info":{"input_name":"seed","exception_type":"ValueError","exception_message":"division by zero PRIVATE"}}]},"10":{"class_type":"TokenNode","errors":[{"type":"unrecognized","extra_info":{"input_name":"sk-private"}}]}}},"reply":{"code":"native_validation_failed","message":"2 · Sampler · seed · exception_during_validation · Exception during input validation · ValueError · division by zero\n10 · unrecognized · Native input validation failed (unrecognized details withheld)"}}
+]
+}

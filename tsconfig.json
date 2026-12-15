@@ -5,6 +5,5 @@
     "strict": true, "esModuleInterop": true, "skipLibCheck": true,
     "resolveJsonModule": true, "noEmit": true, "allowImportingTsExtensions": true, "types": ["node"]
   },
-  "include": ["src", "tests", "native/desktop/frontend", "vite.config.ts"],
-  "exclude": ["tests/fixtures/legacy-desktop/panels.ts"]
+  "include": ["src", "tests", "native/desktop/frontend", "vite.config.ts"]
 }

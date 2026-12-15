@@ -1,0 +1,58 @@
+{
+  "0-rust/.mixcat/state/document-transaction.json": "{\"id\":\"62690fad-c31d-443a-9443-61b7231d8333\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/created.md\",\"target\":\"docs/created.md\",\"beforeHash\":null,\"afterHash\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "0-rust/docs/created.md": "",
+  "1-rust/.mixcat/state/document-transaction-ebbd83fb-5f8c-4d0e-a971-2a9f963db0c7-original.md": "original",
+  "1-rust/.mixcat/state/document-transaction.json": "{\"id\":\"ebbd83fb-5f8c-4d0e-a971-2a9f963db0c7\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "1-rust/docs/source.md": "updated",
+  "10-rust/.mixcat/state/document-transaction-874f2178-678e-41ae-8f29-a6e3787d998f-original.md": "original",
+  "10-rust/.mixcat/state/document-transaction.json": "{\"id\":\"874f2178-678e-41ae-8f29-a6e3787d998f\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "10-rust/docs/source.md": "external edit",
+  "11-rust/.mixcat/state/document-transaction-9592ba76-02bc-4ef7-9534-e27024157c1a-original.md": "external edit",
+  "11-rust/.mixcat/state/document-transaction.json": "{\"id\":\"9592ba76-02bc-4ef7-9534-e27024157c1a\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/Renamed.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "11-rust/docs/Renamed.md": {
+    "link": "11-rust/.mixcat/state/document-transaction-9592ba76-02bc-4ef7-9534-e27024157c1a-original.md"
+  },
+  "12-rust/.mixcat/state/cleanup-blocker.md": {
+    "link": "12-rust/.mixcat/state/document-transaction-8f75bee2-6623-45ca-9adb-641dd8a5fbfe-original.md"
+  },
+  "12-rust/.mixcat/state/document-transaction-8f75bee2-6623-45ca-9adb-641dd8a5fbfe-original.md": "original",
+  "12-rust/.mixcat/state/document-transaction.json": "{\"id\":\"8f75bee2-6623-45ca-9adb-641dd8a5fbfe\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "12-rust/docs/source.md": "updated",
+  "13-rust/.mixcat/state/cleanup-blocker.md": {
+    "link": "13-rust/.mixcat/state/document-transaction-57257067-8860-45b4-bb61-3f9a52f0d249-original.md"
+  },
+  "13-rust/.mixcat/state/document-transaction-57257067-8860-45b4-bb61-3f9a52f0d249-original.md": "original",
+  "13-rust/.mixcat/state/document-transaction.json": "{\"id\":\"57257067-8860-45b4-bb61-3f9a52f0d249\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":null}",
+  "14-rust/.mixcat/state/document-transaction-f78beae8-d78d-4645-8d57-549996f41b51-original.md": "original",
+  "14-rust/.mixcat/state/document-transaction.json": "{\"id\":\"../unsafe\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "14-rust/docs/source.md": "updated",
+  "15-rust/.mixcat/state/document-transaction-389e1879-9243-497c-8e8a-51e0f663b744-original.md": "original",
+  "15-rust/.mixcat/state/document-transaction.json": "{\"id\":\"389e1879-9243-497c-8e8a-51e0f663b744\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "15-rust/.mixcat/state/document-transaction.tmp": "incomplete metadata",
+  "15-rust/docs/source.md": "updated",
+  "2-rust/.mixcat/state/document-transaction-bee41e06-ece3-4b6b-9432-bb4474e98436-original.md": "original",
+  "2-rust/.mixcat/state/document-transaction.json": "{\"id\":\"bee41e06-ece3-4b6b-9432-bb4474e98436\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/Renamed.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "2-rust/docs/Renamed.md": {
+    "link": "2-rust/.mixcat/state/document-transaction-bee41e06-ece3-4b6b-9432-bb4474e98436-original.md"
+  },
+  "3-rust/.mixcat/state/document-transaction-0a3083ed-f710-42e6-a901-073ff012850d-original.md": "original",
+  "3-rust/.mixcat/state/document-transaction.json": "{\"id\":\"0a3083ed-f710-42e6-a901-073ff012850d\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/Renamed.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "3-rust/docs/Renamed.md": "updated",
+  "4-rust/.mixcat/state/document-transaction-a0ec26ed-bbc2-43e9-9fcc-8625049ed692-original.md": "original",
+  "4-rust/.mixcat/state/document-transaction.json": "{\"id\":\"a0ec26ed-bbc2-43e9-9fcc-8625049ed692\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":null}",
+  "5-rust/.mixcat/state/document-transaction.json": "{\"id\":\"6fc4830e-0826-4269-85d9-ffea910be67b\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/created.md\",\"target\":\"docs/created.md\",\"beforeHash\":null,\"afterHash\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "5-rust/docs/created.md": "",
+  "6-rust/.mixcat/state/document-transaction-802e5c38-ee06-4dda-bb2c-09fbe4c1e02d-original.md": "original",
+  "6-rust/.mixcat/state/document-transaction.json": "{\"id\":\"802e5c38-ee06-4dda-bb2c-09fbe4c1e02d\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"27eb5e51506c911f6fc4bb345c0d9db6f60415fceab7c18e1e9b862637415777\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "6-rust/docs/source.md": "updated",
+  "7-rust/.mixcat/state/document-transaction-b6fead82-ac75-4c76-90ae-564849a9a8c8-original.md": "original",
+  "7-rust/.mixcat/state/document-transaction.json": "{\"id\":\"b6fead82-ac75-4c76-90ae-564849a9a8c8\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/Renamed.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "7-rust/docs/Renamed.md": {
+    "link": "7-rust/.mixcat/state/document-transaction-b6fead82-ac75-4c76-90ae-564849a9a8c8-original.md"
+  },
+  "8-rust/.mixcat/state/document-transaction-66a39ec7-817c-4794-b8a2-63ee8e28cf4d-original.md": "original",
+  "8-rust/.mixcat/state/document-transaction.json": "{\"id\":\"66a39ec7-817c-4794-b8a2-63ee8e28cf4d\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/source.md\",\"target\":\"docs/source.md\",\"beforeHash\":\"0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5\",\"afterHash\":null}",
+  "9-rust/.mixcat/state/document-transaction-f2e1172b-8246-4d35-9735-355fcc68ca36-staged.md": "",
+  "9-rust/.mixcat/state/document-transaction.json": "{\"id\":\"f2e1172b-8246-4d35-9735-355fcc68ca36\",\"projectId\":\"recovery-project\",\"itemId\":\"document-item\",\"receiptKey\":\"user::crash\",\"source\":\"docs/created.md\",\"target\":\"docs/created.md\",\"beforeHash\":null,\"afterHash\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"published\":{\"device\":\"@DEVICE@\",\"inode\":\"@INODE@\"}}",
+  "9-rust/docs/created.md": ""
+}

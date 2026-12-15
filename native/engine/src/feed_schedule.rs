@@ -226,80 +226,13 @@ fn parse(schedule: &Value) -> Result<Option<(TimeZone, Time, Option<i8>)>, Strin
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::{
-        io::Write,
-        path::Path,
-        process::{Command, Stdio},
-    };
-
     #[test]
-    fn supported_schedule_queries_match_the_existing_typescript_implementation() {
-        let mut cases = Vec::new();
-        for zone in [
-            "UTC",
-            "Asia/Shanghai",
-            "America/New_York",
-            "Australia/Lord_Howe",
-            "Asia/Kathmandu",
-            "Pacific/Apia",
-            "US/Eastern",
-            "Etc/GMT+8",
-        ] {
-            for at in [
-                "2026-03-08T05:00:00Z",
-                "2026-11-01T05:45:00Z",
-                "2026-12-31T23:59:00Z",
-                "2028-02-28T23:59:00Z",
-            ] {
-                for frequency in ["daily", "weekly"] {
-                    let mut schedule = json!({"frequency":frequency,"enabled":true,"time":"02:30","timeZone":zone});
-                    if frequency == "weekly" {
-                        schedule["weekday"] = json!(0.0);
-                    }
-                    for operation in ["next", "previous"] {
-                        cases.push(json!({"operation":operation,"schedule":schedule,"at":at}));
-                    }
-                }
-                cases.push(json!({"operation":"date","at":at,"zone":zone}));
-            }
-        }
-        for at in [
-            "0100-01-01T00:00:00Z",
-            "1970-01-01T08:00:00.123456789012+08:00",
-            "1969-12-31T23:59:59.9999Z",
-            "9999-12-31T23:59:59Z",
-        ] {
-            cases.push(json!({"operation":"timestamp","at":at}));
-        }
-        let code = r#"import {readFileSync} from 'node:fs';
-import {nextDueAt,previousDueAt,localScheduleDate,scheduleTimestamp} from './src/core/feed-scheduler.ts';
-const cases=JSON.parse(readFileSync(0,'utf8'));
-const result=cases.map(c=>{try{return {ok:true,value:c.operation==='next'?nextDueAt(c.schedule,c.at):c.operation==='previous'?previousDueAt(c.schedule,c.at):c.operation==='date'?localScheduleDate(c.at,c.zone):scheduleTimestamp(c.at)}}catch{return {ok:false}}});
-process.stdout.write(JSON.stringify(result));"#;
-        let mut child =
-            Command::new(std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-                .args(["--import", "tsx", "--input-type=module", "-e", code])
-                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-                .env("TSX_DISABLE_CACHE", "1")
-                .env("NODE_DISABLE_COMPILE_CACHE", "1")
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(serde_json::to_string(&cases).unwrap().as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let expected: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+    fn time_zone_boundaries_match_recorded_legacy_answers() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/records/schedule.json")).unwrap();
+        let cases = fixture["queries"].as_array().unwrap();
+        let expected = fixture["answers"].as_array().unwrap();
+        assert_eq!(cases.len(), expected.len());
         for (case, want) in cases.iter().zip(expected) {
             let at = case["at"].as_str().unwrap();
             let actual = match case["operation"].as_str().unwrap() {
@@ -312,7 +245,7 @@ process.stdout.write(JSON.stringify(result));"#;
                 Ok(value) => json!({"ok":true,"value":value}),
                 Err(_) => json!({"ok":false}),
             };
-            assert_eq!(actual, want, "{case}");
+            assert_eq!(&actual, want, "{case}");
         }
     }
 

@@ -604,32 +604,8 @@ mod tests {
             collection["scheduleCoverageStart"]
         );
         assert_eq!(body(&db, "feed_runs", "automatic")["status"], "queued");
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        let script = r#"
-import {readFeedGoal} from './src/core/feed-goal.ts';
-const goal=readFeedGoal(process.argv[1]);
-const key=JSON.stringify(['user','goal:collection:'+goal.requestId]);
-const input=JSON.stringify({input:{operation:'acceptGoal',collectionId:'collection',goal},actor:{kind:'user'}},(_key,child)=>child&&typeof child==='object'&&!Array.isArray(child)?Object.fromEntries(Object.keys(child).sort().map(key=>[key,child[key]])):child);
-process.stdout.write(JSON.stringify({key,input}));
-"#;
-        let output = std::process::Command::new("node")
-            .args(["--import", "tsx", "--input-type=module", "-e", script])
-            .arg(&root)
-            .current_dir(repo)
-            .env("TSX_DISABLE_CACHE", "1")
-            .env("NODE_DISABLE_COMPILE_CACHE", "1")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let expected: Value =
+            serde_json::from_str(include_str!("../tests/records/goal.json")).unwrap();
         let stored: (String, String) = db
             .query_row("SELECT key,input FROM feed_receipts", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))

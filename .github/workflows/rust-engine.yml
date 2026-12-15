@@ -7,7 +7,7 @@ on:
       - native/connection/**
       - native/Cargo.toml
       - native/Cargo.lock
-      - src/core/**
+      - scripts/paths.ts
       - src/shared/**
       - .github/workflows/rust-engine.yml
 permissions:

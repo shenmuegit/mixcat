@@ -1,0 +1,29 @@
+{
+  ".runtime/client/feed/feed.sqlite": [
+    "CREATE TABLE feed_collection_cleanup (collection_id TEXT PRIMARY KEY, directory TEXT, device TEXT NOT NULL, inode TEXT NOT NULL);",
+    "CREATE TABLE feed_collections (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+    "INSERT INTO \"feed_collections\" VALUES('collection','{\"id\":\"collection\",\"name\":\"旧版采集\",\"revision\":1,\"threadId\":\"native-thread\"}');",
+    "CREATE TABLE feed_discoveries (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT NOT NULL REFERENCES feed_entries(id), collection_id TEXT, actor TEXT NOT NULL, collected_at TEXT NOT NULL);",
+    "INSERT INTO \"feed_discoveries\" VALUES(1,'a8156d46-da46-46dd-a71c-055c2ef971e9','collection','{\"kind\":\"agent\",\"collectionId\":\"collection\",\"runId\":\"run\",\"threadId\":\"native-thread\",\"turnId\":\"native-turn\",\"callId\":\"old-call\"}','2026-12-15T01:58:10.833Z');",
+    "CREATE TABLE feed_entries (id TEXT PRIMARY KEY, dedup_key TEXT UNIQUE, body TEXT NOT NULL);",
+    "INSERT INTO \"feed_entries\" VALUES('a8156d46-da46-46dd-a71c-055c2ef971e9',NULL,'{\"id\":\"a8156d46-da46-46dd-a71c-055c2ef971e9\",\"title\":\"旧版采集_2026-12-15 09:58\",\"body\":\"原始正文\\n\\n来源与限制。\",\"aiSummary\":\"简要说明\",\"sourceUrl\":\"https://example.com/a?q=原文\",\"publishedAt\":\"2026-12-12T20:00:00+08:00\",\"coverage\":\"partial\",\"referenceEntryIds\":[],\"firstCollectedAt\":\"2026-12-15T01:58:10.833Z\",\"updatedAt\":\"2026-12-15T01:58:10.833Z\",\"readAt\":null,\"starred\":false,\"note\":\"\",\"revision\":1}');",
+    "CREATE TABLE feed_history (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, collection_id TEXT NOT NULL REFERENCES feed_collections(id), thread_id TEXT, turn_id TEXT, item_id TEXT, body TEXT NOT NULL, UNIQUE(collection_id,thread_id,turn_id,item_id));",
+    "CREATE TABLE feed_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, generation INTEGER NOT NULL);",
+    "INSERT INTO \"feed_meta\" VALUES(1,1,0);",
+    "CREATE TABLE feed_receipts (key TEXT PRIMARY KEY, input TEXT NOT NULL, response TEXT NOT NULL);",
+    "INSERT INTO \"feed_receipts\" VALUES('[\"collection\",\"run\",\"report\"]','{\"actor\":{\"collectionId\":\"collection\",\"kind\":\"agent\",\"runId\":\"run\",\"threadId\":\"native-thread\",\"turnId\":\"native-turn\"},\"input\":{\"input\":{\"aiSummary\":\"简要说明\",\"body\":\"原始正文\\n\\n来源与限制。\",\"coverage\":\"partial\",\"publishedAt\":\"2026-12-12T20:00:00+08:00\",\"sourceUrl\":\"HTTPS://Example.COM:443/a?q=原文#fragment\"},\"operation\":\"createText\",\"requestId\":\"report\"}}','{\"accepted\":true,\"requestId\":\"report\",\"entryId\":\"a8156d46-da46-46dd-a71c-055c2ef971e9\",\"outcome\":\"new\",\"revision\":1}');",
+    "CREATE TABLE feed_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, collection_id TEXT NOT NULL REFERENCES feed_collections(id), body TEXT NOT NULL);",
+    "INSERT INTO \"feed_runs\" VALUES(1,'run','collection','{\"id\":\"run\",\"collectionId\":\"collection\",\"status\":\"completed\",\"threadId\":\"native-thread\",\"turnId\":\"native-turn\"}');",
+    "CREATE TABLE feed_source_failures (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES feed_runs(id), body TEXT NOT NULL);",
+    "CREATE INDEX feed_discoveries_entry ON feed_discoveries(entry_id,id);",
+    "CREATE INDEX feed_discoveries_collection ON feed_discoveries(collection_id,entry_id);",
+    "CREATE INDEX feed_runs_collection ON feed_runs(collection_id,seq);",
+    "CREATE INDEX feed_history_collection ON feed_history(collection_id,seq);",
+    "CREATE INDEX feed_receipts_run ON feed_receipts(json_extract(input,'$.actor.runId'));",
+    "CREATE INDEX feed_source_failures_run ON feed_source_failures(run_id);",
+    "DELETE FROM \"sqlite_sequence\";",
+    "INSERT INTO \"sqlite_sequence\" VALUES('feed_runs',1);",
+    "INSERT INTO \"sqlite_sequence\" VALUES('feed_discoveries',1);",
+    "PRAGMA user_version=3;"
+  ]
+}

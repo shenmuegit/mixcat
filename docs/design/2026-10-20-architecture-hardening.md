@@ -209,7 +209,7 @@ MCP 协作方案同步：2026-10-21（UTC+08:00）。
 
 代码只用于理解原型及问题位置，不作为上述设计已实现的证据；后续实施仍需重新检查。
 
-- [核心引擎](../../prototypes/desktop/src/core/engine.ts)、[项目存储](../../prototypes/desktop/src/core/store.ts)：交接、运行时、状态和持久化。
-- [后台入口](../../prototypes/desktop/src/core/worker.ts)、[桌面入口](../../prototypes/desktop/src/desktop/main.ts)：命令转发、等待和退出。
-- [会话历史](../../prototypes/desktop/src/core/history.ts)、[会话展示](../../prototypes/desktop/src/renderer/Conversation.tsx)：来源、原文及合并。
-- [原生客户端](../../prototypes/desktop/src/core/codex.ts)、[请求界面](../../prototypes/desktop/src/renderer/NativeRequests.tsx)：当前协议接入和人工回应。
+- [核心引擎](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/engine.ts)、[项目存储](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/store.ts)：交接、运行时、状态和持久化。
+- [后台入口](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/worker.ts)、[桌面入口](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/desktop/main.ts)：命令转发、等待和退出。
+- [会话历史](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/history.ts)、[会话展示](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/Conversation.tsx)：来源、原文及合并。
+- [原生客户端](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/core/codex.ts)、[请求界面](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/src/renderer/NativeRequests.tsx)：当前协议接入和人工回应。

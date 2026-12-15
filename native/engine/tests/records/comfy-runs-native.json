@@ -1,0 +1,9 @@
+{
+  "first": "running",
+  "stopped": {"status":"cancelled","waiting":false,"nativeStop":"removed"},
+  "replay": "cancelled",
+  "after": "cancelled",
+  "inspections": 1,
+  "stops": 1,
+  "canClose": true
+}

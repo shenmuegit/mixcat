@@ -292,11 +292,7 @@ mod tests {
     }
     #[test]
     fn runtime_selection_immutable_combination_and_workspace_content_match_original_typescript() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runtime-oracle.ts",
-            "updates-initialize",
-            &fixture(),
-        );
+        let expected = crate::test_records::run("comfy-runtime", "updates-initialize", &fixture());
         let root = Path::new(expected["rustRoot"].as_str().unwrap());
         let assets = root.join("assets");
         for (file, body) in expected["assetFiles"].as_object().unwrap() {
@@ -462,11 +458,7 @@ mod tests {
     }
     #[test]
     fn native_candidate_activation_rollback_and_failed_qualification_match_typescript_and_reopen() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runtime-oracle.ts",
-            "updates-cycle",
-            &fixture(),
-        );
+        let expected = crate::test_records::run("comfy-runtime", "updates-cycle", &fixture());
         let root = Path::new(expected["rustRoot"].as_str().unwrap());
         let assets = root.join("assets");
         for (file, body) in expected["assetFiles"].as_object().unwrap() {

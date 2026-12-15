@@ -57,7 +57,6 @@ fn directory(root: &Path, relative: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::{fs, path::PathBuf};
     fn fixture() -> PathBuf {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -71,28 +70,15 @@ mod tests {
         path
     }
     #[test]
-    fn runtime_lifecycle_lease_excludes_typescript_and_other_rust_owners_until_dropped() {
+    fn runtime_lifecycle_lease_excludes_sqlite_and_other_rust_owners_until_dropped() {
         let root = fixture();
         let lease = LifecycleLease::acquire(&root).unwrap();
         assert!(LifecycleLease::acquire(&root).is_err());
-        let result = crate::test_oracle::run(
-            "native/engine/tests/comfy-runtime-oracle.ts",
-            "lease",
-            &root,
-        );
-        assert_eq!(
-            result,
-            json!({"error":"Comfy 项目正由另一个宿主准备、运行或维护。"})
-        );
+        let db = rusqlite::Connection::open(root.join(".mixcat/comfy/lifecycle.sqlite")).unwrap();
+        db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        assert!(db.execute_batch("BEGIN EXCLUSIVE").is_err());
         drop(lease);
-        assert_eq!(
-            crate::test_oracle::run(
-                "native/engine/tests/comfy-runtime-oracle.ts",
-                "lease",
-                &root
-            ),
-            json!({"ok":true})
-        );
+        db.execute_batch("BEGIN EXCLUSIVE; ROLLBACK").unwrap();
         drop(LifecycleLease::acquire(&root).unwrap());
     }
 }

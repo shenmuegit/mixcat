@@ -1,0 +1,7 @@
+{
+  "same": true,
+  "status": "submission_unknown",
+  "failure": "submission_unknown",
+  "guard": "供应商连接仍被持久任务引用，不能修改或移除。",
+  "posts": 1
+}

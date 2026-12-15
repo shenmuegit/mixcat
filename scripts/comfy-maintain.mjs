@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { desktopExecutable, bundledEngine } from './desktop-binaries.ts';
-import { insideProject } from '../src/core/paths.ts';
+import { insideProject } from './paths.ts';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const usage =

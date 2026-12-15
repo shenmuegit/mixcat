@@ -11,11 +11,7 @@ fn comfy_artifacts_registration_snapshot_and_integrity_match_typescript() {
         ));
     crate::paths::check_root(&directory).unwrap();
     std::fs::create_dir_all(&directory).unwrap();
-    let oracle = crate::test_oracle::run(
-        "native/engine/tests/comfy-providers-oracle.ts",
-        "artifacts",
-        &directory,
-    );
+    let oracle = crate::test_records::run("comfy-providers", "artifacts", &directory);
     let root = directory.join("rust");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(

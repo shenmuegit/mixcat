@@ -1,0 +1,12 @@
+{
+  "rust/.mixcat/notes/notes.sqlite": [
+  "CREATE TABLE note_receipts (id TEXT PRIMARY KEY, request TEXT NOT NULL, note_id TEXT NOT NULL);",
+  "INSERT INTO \"note_receipts\" VALUES('seed-0','sha256:12c01f60937fc5c84233d77734a57454f70a307e60c13451a614ef7e6e583042','a');",
+  "INSERT INTO \"note_receipts\" VALUES('seed-1','sha256:0354263a6e4b0f6e8050a1863d86ab58c4c6192bfb396b70a13182ed6d2bd80c','A');",
+  "INSERT INTO \"note_receipts\" VALUES('seed-2','sha256:61963b4122730a4af844d2eb5bfe0b6c18855b705b94ef6e709d492605b1c569','_');",
+  "INSERT INTO \"note_receipts\" VALUES('seed-3','sha256:8e85a8886b4676525128c41e3430adb9ea96d14177e5d670405bee1669e736b1','-');",
+  "CREATE TABLE notes_state (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL);",
+  "INSERT INTO \"notes_state\" VALUES(1,1,4,'[{\"id\":\"a\",\"title\":\"a\",\"body\":\"\",\"parentId\":null,\"order\":0,\"relatedIds\":[],\"revision\":1,\"createdAt\":\"2026-12-15T01:48:27.396Z\",\"updatedAt\":\"2026-12-15T01:48:27.396Z\"},{\"id\":\"A\",\"title\":\"A\",\"body\":\"\",\"parentId\":null,\"order\":0,\"relatedIds\":[],\"revision\":1,\"createdAt\":\"2026-12-15T01:48:27.478Z\",\"updatedAt\":\"2026-12-15T01:48:27.478Z\"},{\"id\":\"_\",\"title\":\"_\",\"body\":\"\",\"parentId\":null,\"order\":0,\"relatedIds\":[],\"revision\":1,\"createdAt\":\"2026-12-15T01:48:27.557Z\",\"updatedAt\":\"2026-12-15T01:48:27.557Z\"},{\"id\":\"-\",\"title\":\"-\",\"body\":\"\",\"parentId\":null,\"order\":0,\"relatedIds\":[],\"revision\":1,\"createdAt\":\"2026-12-15T01:48:27.687Z\",\"updatedAt\":\"2026-12-15T01:48:27.687Z\"}]');",
+  "CREATE INDEX note_receipts_note_id ON note_receipts(note_id);"
+]
+}

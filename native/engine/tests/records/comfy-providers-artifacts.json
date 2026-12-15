@@ -1,0 +1,14 @@
+{
+  "artifactSteps": [
+  {"call":"register","args":["input.png",false],"expected":{"value":{"id":"$ID","relativePath":"input.png","bytes":68,"sha256":"3a06eac56206aa56918627a37c9600c10344bce2525e46361409649c8c3dd180","mime":"image/png"}}},
+  {"call":"register","args":["input.png",true],"expected":{"value":{"id":"$ID","relativePath":".mixcat\\comfy\\artifacts\\$ID.png","bytes":68,"sha256":"3a06eac56206aa56918627a37c9600c10344bce2525e46361409649c8c3dd180","mime":"image/png"},"bytes":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6pFkAAAAASUVORK5CYII="}},
+  {"call":"register","args":["input.unknown",false],"expected":{"error":"Unsupported native artifact type."}},
+  {"call":"register","args":["../outside.png",false],"expected":{"error":"工作数据必须放在所属项目内部。"}},
+  {"call":"verified","args":[{"id":"50451110-9abd-4ea5-a088-6c708f7361ac","relativePath":"input.png","bytes":68,"sha256":"3a06eac56206aa56918627a37c9600c10344bce2525e46361409649c8c3dd180","mime":"image/png"}],"expected":{"value":"$ROOT\\input.png"}},
+  {"call":"verified","args":[{"id":"50451110-9abd-4ea5-a088-6c708f7361ac","relativePath":"input.png","bytes":1,"sha256":"3a06eac56206aa56918627a37c9600c10344bce2525e46361409649c8c3dd180","mime":"image/png"}],"expected":{"error":"Artifact integrity check failed."}},
+  {"call":"verified","args":[{"id":"50451110-9abd-4ea5-a088-6c708f7361ac","relativePath":"input.png","bytes":68,"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","mime":"image/png"}],"expected":{"error":"Artifact integrity check failed."}},
+  {"call":"verified","args":[{"id":"50451110-9abd-4ea5-a088-6c708f7361ac","relativePath":"input.png","bytes":68,"sha256":"3a06eac56206aa56918627a37c9600c10344bce2525e46361409649c8c3dd180","mime":"image/jpeg"}],"expected":{"error":"Artifact integrity check failed."}},
+  {"call":"verified","args":[{"id":"50451110-9abd-4ea5-a088-6c708f7361ac","relativePath":"../outside.png","bytes":68,"sha256":"3a06eac56206aa56918627a37c9600c10344bce2525e46361409649c8c3dd180","mime":"image/png"}],"expected":{"error":"工作数据必须放在所属项目内部。"}}
+],
+  "png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6pFkAAAAASUVORK5CYII="
+}

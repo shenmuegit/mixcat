@@ -205,11 +205,7 @@ fn fixture(
     (root, store, run, runs)
 }
 fn oracle(mode: &str) -> Value {
-    crate::test_oracle::run(
-        "native/engine/tests/comfy-runs-oracle.ts",
-        mode,
-        &fixture_path("runs-regression-oracle"),
-    )
+    crate::test_records::run("comfy-runs", mode, &fixture_path("runs-regression-oracle"))
 }
 fn seed_remote(store: &ComfyStore, run: &Value, waiting: bool) {
     store.insert_provider_job(&json!({"id":"saved-job","runId":run["id"],"fingerprint":"saved-fingerprint","input":input(run,"video"),"credentialRevision":1,"status":"remote_running","createdAt":now(),"updatedAt":now(),"waiting":waiting,"assets":[],"remote":{"protocol":"ark-video","id":"known-video"},"nextPollAt":0})).unwrap();

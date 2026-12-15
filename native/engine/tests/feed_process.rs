@@ -163,8 +163,16 @@ fn a_scheduled_run_completes_and_persists_without_a_workbench_connection() {
     );
     assert_eq!(entry["entry"]["body"], "MIXCAT_FEED_OK");
     drop(engine);
-    let original = fixture(&root, "read");
-    assert_eq!(original["runs"][1]["id"], run["id"]);
-    assert_eq!(original["runs"][1]["outcome"], "success");
+    let reopened = Engine::start(&root);
+    let response =
+        reopened.request(json!({"id":"reopen","envelope":{"id":"reopen","command":query}}));
+    let saved = response["result"]["feed"]["runs"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == run["id"])
+        .unwrap();
+    assert_eq!(saved["id"], run["id"]);
+    assert_eq!(saved["outcome"], "success");
     assert_eq!(fs::read_to_string(workspace.join("starts")).unwrap(), "1");
 }

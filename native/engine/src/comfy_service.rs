@@ -606,11 +606,7 @@ mod tests {
     }
     #[test]
     fn comfy_service_edits_match_typescript_conflicts_recovery_deadlines_and_reopen() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-store-oracle.ts",
-            "service-edits",
-            &fixture(),
-        );
+        let expected = crate::test_records::run("comfy-store", "service-edits", &fixture());
         let store = Arc::new(Mutex::new(
             ComfyStore::open(
                 expected["rustRoot"].as_str().unwrap(),
@@ -807,11 +803,7 @@ mod tests {
     }
     #[test]
     fn comfy_service_queue_matches_typescript_admission_batch_replay_uncertainty_and_reopen() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-store-oracle.ts",
-            "service-queue",
-            &fixture(),
-        );
+        let expected = crate::test_records::run("comfy-store", "service-queue", &fixture());
         let root = Path::new(expected["rustRoot"].as_str().unwrap());
         let store = Arc::new(Mutex::new(ComfyStore::open(root, "comfy-oracle").unwrap()));
         let host = queue_host();

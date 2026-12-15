@@ -48,11 +48,7 @@ mod tests {
     fn native_diagnostics_match_typescript_and_withhold_raw_inputs_and_exception_text() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.runtime/verification/storetmp");
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-store-oracle.ts",
-            "diagnostics",
-            &root,
-        );
+        let expected = crate::test_records::run("comfy-store", "diagnostics", &root);
         for sample in expected["executions"].as_array().unwrap() {
             assert_eq!(
                 native_execution_error(&sample["messages"], "prompt"),

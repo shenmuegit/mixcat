@@ -1,0 +1,42 @@
+{
+  "preview": {
+    "mime": "image/png",
+    "url": "data:image/png;base64,iVBORw0KGgo="
+  },
+  "paths": [
+    {
+      "input": "readme.txt",
+      "value": "$ROOT/readme.txt"
+    },
+    {
+      "input": ".mixcat/codex/config.toml",
+      "error": "运行凭据和私密配置不能作为面板资源打开。"
+    },
+    {
+      "input": ".git/config",
+      "error": "运行凭据和私密配置不能作为面板资源打开。"
+    },
+    {
+      "input": "auth.json",
+      "error": "运行凭据和私密配置不能作为面板资源打开。"
+    },
+    {
+      "input": "readme.txt:secret",
+      "error": "文件路径不正确。"
+    },
+    {
+      "input": "../external/same-name.png",
+      "error": "工作数据必须放在所属项目内部。"
+    },
+    {
+      "input": "https://example.test/file",
+      "error": "文件路径不正确。"
+    },
+    {
+      "input": "\\\\?\\G:\\private",
+      "error": "文件路径不正确。"
+    }
+  ],
+  "safeName": "CON._secret",
+  "id": "7307af94-3028-4702-9397-adb2e8fa591d"
+}

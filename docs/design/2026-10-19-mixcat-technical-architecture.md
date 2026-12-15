@@ -7,7 +7,7 @@
 
 配套历史文档：[项目工作流设计](2026-10-19-mixcat-workflow-design.md)。本文保留独立桌面、项目级原生进程、持久任务和 MCP 身份边界的设计来源，不替代现行功能说明。
 
-文中历史实现进度保留验证原型的观察，原型归档见 [桌面原型](../../prototypes/desktop/README.md)。当前根目录正式实现和证据统一见 [交付矩阵](2026-10-20-delivery-status.md)，架构修正契约见 [可靠性与边界修订](2026-10-20-architecture-hardening.md)；八项任务及最终独立整体复核已通过。
+文中历史实现进度保留验证原型的观察，原型归档见 [桌面原型](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/README.md)。当前根目录正式实现和证据统一见 [交付矩阵](2026-10-20-delivery-status.md)，架构修正契约见 [可靠性与边界修订](2026-10-20-architecture-hardening.md)；八项任务及最终独立整体复核已通过。
 
 ## 现行实现对初始方案的更新
 

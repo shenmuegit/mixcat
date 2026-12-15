@@ -3,7 +3,7 @@ import { runDesktopProbe } from './desktop-probe.ts';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { insideProject, projectDirectory } from '../src/core/paths.ts';
+import { insideProject, projectDirectory } from './paths.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = insideProject(root, resolve(process.env.CARGO_TARGET_DIR ?? join(root, '.runtime/migration-task1/target')));

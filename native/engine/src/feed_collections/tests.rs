@@ -1,12 +1,7 @@
 use super::*;
 use crate::feed_store::{uuid, FeedStore};
 use serde_json::json;
-use std::{
-    fs,
-    io::Write,
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::{fs, path::PathBuf};
 
 struct Fixture(PathBuf);
 impl Fixture {
@@ -25,39 +20,23 @@ impl Drop for Fixture {
     }
 }
 
-fn oracle_input(input: Value) -> Value {
-    let mut child =
-        Command::new(std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-            .args([
-                "--import",
-                "tsx",
-                "native/engine/tests/feed-collections-oracle.ts",
-            ])
-            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .env("TSX_DISABLE_CACHE", "1")
-            .env("NODE_DISABLE_COMPILE_CACHE", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+fn queue_cleanup(root: &Path, ids: &[&str]) {
+    let store = FeedStore::open(root).unwrap();
+    for id in ids {
+        let path = collection_data_path(root, id, None);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("private.txt"), "fixture data").unwrap();
+        let (_, (device, inode)) = cleanup_directory(store.db(), root, id, None)
+            .unwrap()
             .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.to_string().as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-fn oracle(root: &Path, steps: Value) -> Value {
-    oracle_input(json!({"root":root,"steps":steps}))
+        store
+            .db()
+            .execute(
+                "INSERT INTO feed_collection_cleanup(collection_id,device,inode) VALUES(?,?,?)",
+                params![id, device, inode],
+            )
+            .unwrap();
+    }
 }
 
 fn map_values(value: &Value, aliases: &[(String, String)], normalize: bool) -> Value {
@@ -90,11 +69,11 @@ fn map_values(value: &Value, aliases: &[(String, String)], normalize: bool) -> V
     }
 }
 
-fn compare_trace(steps: Value) -> Value {
+fn compare_trace(name: &str, steps: Value) -> Value {
     let fixture = Fixture::new();
     let ts = fixture.0.join("ts");
     fs::create_dir(&ts).unwrap();
-    let expected = oracle(&ts, steps.clone());
+    let expected = crate::test_records::run("collections", name, &ts);
     let rust = fixture.0.join("rust");
     fs::create_dir(&rust).unwrap();
     let store = FeedStore::open(&rust).unwrap();
@@ -252,48 +231,54 @@ fn admissions_freeze_materials_and_capabilities_while_only_equivalent_collection
     let mut conflict = collect.clone();
     conflict["input"]["text"] = json!("Conflicting text");
     let edit = json!({"type":"edit_feed_collection","collectionId":"$c","requestId":"edit-input","expectedRevision":2,"changes":{"name":" Renamed ","sourcePreferences":"Primary sources"}});
-    compare_trace(json!([
-        {"seed":{"entry":material("material")}},
-        {"command":create,"collectionAlias":"$c","runAlias":"$research"},
-        {"command":collect,"runAlias":"$collect"},
-        {"command":repeated},
-        {"command":{"type":"send_feed_message","collectionId":"$c","requestId":"message","input":{"text":"Collect","materialEntryIds":["material"],"capabilities":a}},"runAlias":"$message"},
-        {"command":collect},
-        {"command":conflict},
-        {"command":edit},
-        {"command":edit},
-        {"command":create},
-        {"command":{"type":"send_feed_message","collectionId":"$c","requestId":"choose-b","input":{"text":"Next","capabilities":b}},"runAlias":"$b"},
-        {"command":{"type":"run_feed_collection","collectionId":"$c","requestId":"missing","input":{"text":"Missing","materialEntryIds":["missing"]}}}
-    ]));
+    compare_trace(
+        "missing",
+        json!([
+            {"seed":{"entry":material("material")}},
+            {"command":create,"collectionAlias":"$c","runAlias":"$research"},
+            {"command":collect,"runAlias":"$collect"},
+            {"command":repeated},
+            {"command":{"type":"send_feed_message","collectionId":"$c","requestId":"message","input":{"text":"Collect","materialEntryIds":["material"],"capabilities":a}},"runAlias":"$message"},
+            {"command":collect},
+            {"command":conflict},
+            {"command":edit},
+            {"command":edit},
+            {"command":create},
+            {"command":{"type":"send_feed_message","collectionId":"$c","requestId":"choose-b","input":{"text":"Next","capabilities":b}},"runAlias":"$b"},
+            {"command":{"type":"run_feed_collection","collectionId":"$c","requestId":"missing","input":{"text":"Missing","materialEntryIds":["missing"]}}}
+        ]),
+    );
 }
 
 #[test]
 fn queued_inputs_cancel_once_and_held_queues_wait_for_reconciliation_before_continuing() {
     let cancel = json!({"type":"cancel_feed_run","runId":"$first","requestId":"cancel-first"});
     let resume = json!({"type":"continue_feed_queue","collectionId":"$c","requestId":"continue"});
-    compare_trace(json!([
-        {"command":{"type":"create_feed_collection","requestId":"queue-create","name":"Queue","instruction":"Goal","input":{"text":"First"}},"collectionAlias":"$c","runAlias":"$first"},
-        {"seed":{"collectionId":"$c","changes":{"queueHeld":true},"remove":["sourcePreferences","schedule","scheduleRevision","scheduleCoverageStart","nextDueAt"]}},
-        {"seed":{"runId":"$first","changes":{"status":"waiting_account"},"remove":["dispatchState","sourcePreferencesSnapshot"]}},
-        {"command":cancel},
-        {"command":cancel},
-        {"command":{"type":"send_feed_message","collectionId":"$c","requestId":"second","input":{"text":"Second"}},"runAlias":"$second"},
-        {"seed":{"runId":"$second","changes":{"dispatchState":"unknown"}}},
-        {"command":{"type":"cancel_feed_run","runId":"$second","requestId":"cancel-unknown"}},
-        {"seed":{"runId":"$second","changes":{"dispatchState":"not_sent","turnId":"turn-started"}}},
-        {"command":{"type":"cancel_feed_run","runId":"$second","requestId":"cancel-turn"}},
-        {"seed":{"runId":"$second","changes":{"status":"needs_reconciliation","turnId":null}}},
-        {"command":{"type":"continue_feed_queue","collectionId":"$c","requestId":"continue-unknown"}},
-        {"seed":{"runId":"$second","changes":{"status":"stopping"}}},
-        {"command":{"type":"continue_feed_queue","collectionId":"$c","requestId":"continue-stopping"}},
-        {"seed":{"runId":"$second","changes":{"status":"failed"}}},
-        {"command":resume},
-        {"seed":{"collectionId":"$c","changes":{"queueHeld":true}}},
-        {"command":resume},
-        {"command":{"type":"cancel_feed_run","runId":"$first","requestId":"already-cancelled"}},
-        {"command":{"type":"cancel_feed_run","runId":"$second","requestId":"cancel-first"}}
-    ]));
+    compare_trace(
+        "cancel-first",
+        json!([
+            {"command":{"type":"create_feed_collection","requestId":"queue-create","name":"Queue","instruction":"Goal","input":{"text":"First"}},"collectionAlias":"$c","runAlias":"$first"},
+            {"seed":{"collectionId":"$c","changes":{"queueHeld":true},"remove":["sourcePreferences","schedule","scheduleRevision","scheduleCoverageStart","nextDueAt"]}},
+            {"seed":{"runId":"$first","changes":{"status":"waiting_account"},"remove":["dispatchState","sourcePreferencesSnapshot"]}},
+            {"command":cancel},
+            {"command":cancel},
+            {"command":{"type":"send_feed_message","collectionId":"$c","requestId":"second","input":{"text":"Second"}},"runAlias":"$second"},
+            {"seed":{"runId":"$second","changes":{"dispatchState":"unknown"}}},
+            {"command":{"type":"cancel_feed_run","runId":"$second","requestId":"cancel-unknown"}},
+            {"seed":{"runId":"$second","changes":{"dispatchState":"not_sent","turnId":"turn-started"}}},
+            {"command":{"type":"cancel_feed_run","runId":"$second","requestId":"cancel-turn"}},
+            {"seed":{"runId":"$second","changes":{"status":"needs_reconciliation","turnId":null}}},
+            {"command":{"type":"continue_feed_queue","collectionId":"$c","requestId":"continue-unknown"}},
+            {"seed":{"runId":"$second","changes":{"status":"stopping"}}},
+            {"command":{"type":"continue_feed_queue","collectionId":"$c","requestId":"continue-stopping"}},
+            {"seed":{"runId":"$second","changes":{"status":"failed"}}},
+            {"command":resume},
+            {"seed":{"collectionId":"$c","changes":{"queueHeld":true}}},
+            {"command":resume},
+            {"command":{"type":"cancel_feed_run","runId":"$first","requestId":"already-cancelled"}},
+            {"command":{"type":"cancel_feed_run","runId":"$second","requestId":"cancel-first"}}
+        ]),
+    );
 }
 
 #[test]
@@ -340,7 +325,7 @@ fn schedule_changes_preserve_manual_or_dispatched_work_and_match_existing_revisi
         json!({"command":set}),
         json!({"command":{"type":"resume_feed_schedule","collectionId":"$c","requestId":"stale-schedule","expectedRevision":1}}),
     ]);
-    let expected = compare_trace(json!(steps));
+    let expected = compare_trace("stale-schedule", json!(steps));
     assert_eq!(
         expected["saved"][0]["detail"]["collection"]["scheduleRevision"],
         3
@@ -358,38 +343,41 @@ fn permanent_collection_removal_retires_receipts_and_only_removes_its_exclusive_
     let actor_b = json!({"kind":"agent","collectionId":"$other","runId":"$other-run","threadId":"thread-b","turnId":"turn-b","callId":"save"});
     let mut shared = material("shared");
     shared["answerOrigin"] = json!({"collectionId":"$c","runId":"$initial","threadId":"thread-a","turnId":"turn-a","conversationEntryId":"answer"});
-    let expected = compare_trace(json!([
-        {"command":create,"collectionAlias":"$c","runAlias":"$initial"},
-        {"command":queued,"runAlias":"$queued"},
-        {"command":cancel},
-        {"command":{"type":"create_feed_collection","requestId":"other-create","name":"Other","instruction":"Other goal","input":{"text":"Other"}},"collectionAlias":"$other","runAlias":"$other-run"},
-        {"seed":{"entry":material("owned")}},
-        {"seed":{"entry":shared}},
-        {"seed":{"entry":material("manual")}},
-        {"seed":{"discoveries":[
-            {"entryId":"owned","collectionId":"$c","actor":actor_a},
-            {"entryId":"shared","collectionId":"$c","actor":actor_a},
-            {"entryId":"shared","collectionId":"$other","actor":actor_b},
-            {"entryId":"manual","collectionId":"$c","actor":actor_a},
-            {"entryId":"manual","collectionId":null,"actor":{"kind":"user"}}
-        ]}},
-        {"command":{"type":"delete_feed_collection","collectionId":"$c","requestId":"stale-remove","expectedRevision":99}},
-        {"seed":{"runId":"$initial","changes":{"status":"running"}}},
-        {"command":{"type":"delete_feed_collection","collectionId":"$c","requestId":"active-remove","expectedRevision":1}},
-        {"seed":{"runId":"$initial","changes":{"status":"steered","dispatchState":"unknown"}}},
-        {"command":{"type":"delete_feed_collection","collectionId":"$c","requestId":"unknown-remove","expectedRevision":1}},
-        {"seed":{"runId":"$initial","changes":{"status":"stopped","dispatchState":"acknowledged"}}},
-        {"command":remove},
-        {"command":remove},
-        {"command":create},
-        {"command":queued},
-        {"command":cancel},
-        {"command":{"type":"get_feed_collection","collectionId":"$c"}},
-        {"command":{"type":"list_feed_runs","collectionId":"$c"}},
-        {"command":{"type":"get_feed_entry","entryId":"owned"}},
-        {"command":{"type":"get_feed_entry","entryId":"shared"}},
-        {"command":{"type":"get_feed_entry","entryId":"manual"}}
-    ]));
+    let expected = compare_trace(
+        "permanent-delete",
+        json!([
+            {"command":create,"collectionAlias":"$c","runAlias":"$initial"},
+            {"command":queued,"runAlias":"$queued"},
+            {"command":cancel},
+            {"command":{"type":"create_feed_collection","requestId":"other-create","name":"Other","instruction":"Other goal","input":{"text":"Other"}},"collectionAlias":"$other","runAlias":"$other-run"},
+            {"seed":{"entry":material("owned")}},
+            {"seed":{"entry":shared}},
+            {"seed":{"entry":material("manual")}},
+            {"seed":{"discoveries":[
+                {"entryId":"owned","collectionId":"$c","actor":actor_a},
+                {"entryId":"shared","collectionId":"$c","actor":actor_a},
+                {"entryId":"shared","collectionId":"$other","actor":actor_b},
+                {"entryId":"manual","collectionId":"$c","actor":actor_a},
+                {"entryId":"manual","collectionId":null,"actor":{"kind":"user"}}
+            ]}},
+            {"command":{"type":"delete_feed_collection","collectionId":"$c","requestId":"stale-remove","expectedRevision":99}},
+            {"seed":{"runId":"$initial","changes":{"status":"running"}}},
+            {"command":{"type":"delete_feed_collection","collectionId":"$c","requestId":"active-remove","expectedRevision":1}},
+            {"seed":{"runId":"$initial","changes":{"status":"steered","dispatchState":"unknown"}}},
+            {"command":{"type":"delete_feed_collection","collectionId":"$c","requestId":"unknown-remove","expectedRevision":1}},
+            {"seed":{"runId":"$initial","changes":{"status":"stopped","dispatchState":"acknowledged"}}},
+            {"command":remove},
+            {"command":remove},
+            {"command":create},
+            {"command":queued},
+            {"command":cancel},
+            {"command":{"type":"get_feed_collection","collectionId":"$c"}},
+            {"command":{"type":"list_feed_runs","collectionId":"$c"}},
+            {"command":{"type":"get_feed_entry","entryId":"owned"}},
+            {"command":{"type":"get_feed_entry","entryId":"shared"}},
+            {"command":{"type":"get_feed_entry","entryId":"manual"}}
+        ]),
+    );
     assert_eq!(expected["saved"].as_array().unwrap().len(), 1);
 }
 
@@ -450,7 +438,7 @@ fn strict_command_validation_rejects_bad_fields_and_limits_before_consuming_rece
         steps.push(json!({"command":command,"schema":true}));
     }
     steps.push(json!({"command":{"type":"edit_feed_collection","collectionId":"$c","requestId":"bad-edit","expectedRevision":1,"changes":{"name":"Validated"}}}));
-    let expected = compare_trace(json!(steps));
+    let expected = compare_trace("bad-edit", json!(steps));
     assert_eq!(expected["revision"], 4);
 }
 
@@ -464,22 +452,22 @@ fn oversized_material_snapshots_roll_back_creation_and_leave_the_request_availab
     }
     steps.push(json!({"command":{"type":"create_feed_collection","requestId":"large","name":"Large","instruction":"Goal","input":{"text":"","materialEntryIds":["material-0","material-1","material-2","material-3"]}}}));
     steps.push(json!({"command":{"type":"create_feed_collection","requestId":"large","name":"Large","instruction":"Goal","input":{"text":"Retry"}},"collectionAlias":"$c","runAlias":"$r"}));
-    let expected = compare_trace(json!(steps));
+    let expected = compare_trace("large", json!(steps));
     assert_eq!(expected["results"][0]["error"], "输入素材总量超过 1 MiB。");
     assert_eq!(expected["revision"], 3);
 }
 
 #[test]
-fn original_receipts_remain_replayable_across_rust_writes_and_typescript_reopening() {
+fn original_receipts_remain_replayable_across_writes_and_reopening() {
     let fixture = Fixture::new();
     let root = fixture.0.join("shared");
     fs::create_dir(&root).unwrap();
     let create = json!({"type":"create_feed_collection","requestId":"legacy-create","name":" Legacy ","instruction":"Original goal","input":{"text":"Original input"}});
-    let expected = oracle(&root, json!([{"command":create}]));
+    let expected = crate::test_records::run("collections", "legacy-create", &root);
     let admission = &expected["results"][0]["value"]["admission"];
     let id = admission["collectionId"].as_str().unwrap();
     let schedule = json!({"type":"set_feed_schedule","collectionId":id,"requestId":"legacy-schedule","expectedRevision":1.0,"schedule":{"frequency":"weekly","enabled":true,"time":"09:00","timeZone":"UTC","weekday":1.0}});
-    let scheduled = oracle(&root, json!([{"command":schedule}]));
+    let scheduled = crate::test_records::run("collections", "legacy-schedule", &root);
     let store = FeedStore::open(&root).unwrap();
     let replay = store
         .transaction(|db| command(db, &root, &create, "2026-12-13T01:00:00.000Z"))
@@ -494,13 +482,16 @@ fn original_receipts_remain_replayable_across_rust_writes_and_typescript_reopeni
         .transaction(|db| command(db, &root, &edit, "2026-12-13T01:00:00.000Z"))
         .unwrap();
     drop(store);
-    let reopened = oracle(&root, json!([{"command":create},{"command":edit}]));
-    assert_eq!(reopened["results"][0]["value"]["admission"], *admission);
-    assert_eq!(
-        reopened["results"][0]["value"]["collection"],
-        edited["collection"]
-    );
-    assert_eq!(reopened["results"][1]["value"], edited);
+    let store = FeedStore::open(&root).unwrap();
+    let first = store
+        .transaction(|db| command(db, &root, &create, "2026-12-13T01:00:00.000Z"))
+        .unwrap();
+    let second = store
+        .transaction(|db| command(db, &root, &edit, "2026-12-13T01:00:00.000Z"))
+        .unwrap();
+    assert_eq!(first["admission"], *admission);
+    assert_eq!(first["collection"], edited["collection"]);
+    assert_eq!(second, edited);
 }
 
 #[test]
@@ -512,11 +503,15 @@ fn custom_workspaces_are_normalized_and_confirmed_cleanup_survives_a_writer_hand
     fs::create_dir(&workspace).unwrap();
     fs::create_dir(workspace.join("child")).unwrap();
     let create = json!({"type":"create_feed_collection","requestId":"node-directory","name":"Directory","instruction":"Goal","directory":workspace.join("child/.."),"input":{"text":"First"}});
-    let baseline = oracle(&root, json!([{"command":create}]));
-    let expected_directory =
-        baseline["results"][0]["value"]["collection"]["collection"]["directory"].clone();
-    assert!(expected_directory.is_string());
+    let expected_directory = json!(workspace
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\"));
     let store = FeedStore::open(&root).unwrap();
+    store
+        .transaction(|db| command(db, &root, &create, "2026-12-13T01:00:00.000Z"))
+        .unwrap();
     let mut rust_create = create.clone();
     rust_create["requestId"] = json!("rust-directory");
     let created = store
@@ -549,8 +544,16 @@ fn custom_workspaces_are_normalized_and_confirmed_cleanup_survives_a_writer_hand
         .unwrap();
     assert!(owned.exists());
     drop(store);
-    let reopened = oracle(&root, json!([]));
-    assert_eq!(reopened["saved"].as_array().unwrap().len(), 1);
+    let store = FeedStore::open(&root).unwrap();
+    finish_cleanup(store.db(), &root).unwrap();
+    assert_eq!(
+        store
+            .db()
+            .query_row("SELECT count(*) FROM feed_collections", [], |row| row
+                .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
     assert!(!owned.exists());
     assert_eq!(
         fs::read_to_string(workspace.join("keep.txt")).unwrap(),
@@ -578,7 +581,7 @@ fn directory_admission_rejects_relative_missing_c_drive_and_confirmed_deletion_r
     ] {
         steps.push(json!({"command":{"type":"create_feed_collection","requestId":"invalid-directory","name":"Directory","instruction":"Goal","directory":directory,"input":{"text":"First"}},"schema":true}));
     }
-    let expected = compare_trace(json!(steps));
+    let expected = compare_trace("invalid-directory", json!(steps));
     assert_eq!(expected["revision"], 0);
     assert_eq!(expected["saved"], json!([]));
 }
@@ -589,7 +592,7 @@ fn creation_and_revision_conflict_match_the_existing_command_boundary() {
         {"command":{"type":"create_feed_collection","requestId":"create","name":"  Collection  ","instruction":"Read facts","input":{"text":"First question"}},"collectionAlias":"$c","runAlias":"$r"},
         {"command":{"type":"edit_feed_collection","collectionId":"$c","requestId":"stale","expectedRevision":9,"changes":{"name":"Rejected"}}}
     ]);
-    let expected = compare_trace(steps);
+    let expected = compare_trace("stale", steps);
     assert_eq!(expected["results"][1]["error"], "采集任务版本冲突。");
 }
 
@@ -599,10 +602,7 @@ fn reopening_finishes_the_directory_cleanup_confirmed_by_the_existing_workbench(
     let root = fixture.0.join("workbench");
     fs::create_dir(&root).unwrap();
     let id = "11111111-1111-4111-8111-111111111111";
-    assert_eq!(
-        oracle_input(json!({"root":root,"queueCleanup":{"id":id}}))["queued"],
-        json!([id])
-    );
+    queue_cleanup(&root, &[id]);
     fs::write(root.join("keep.txt"), "user data").unwrap();
     let store = FeedStore::open(&root).unwrap();
     finish_cleanup(store.db(), &root).unwrap();
@@ -623,7 +623,7 @@ fn cleanup_preserves_a_replaced_directory_and_a_nested_collection_workspace() {
     let root = fixture.0.join("workbench");
     fs::create_dir(&root).unwrap();
     let id = "11111111-1111-4111-8111-111111111111";
-    oracle_input(json!({"root":root,"queueCleanup":{"id":id}}));
+    queue_cleanup(&root, &[id]);
     let owned = root.join(".runtime/client/feed/collections").join(id);
     let original = owned.with_extension("original");
     fs::rename(&owned, &original).unwrap();
@@ -668,7 +668,7 @@ fn a_blocked_cleanup_does_not_prevent_recovery_of_other_confirmed_deletions() {
     fs::create_dir(&root).unwrap();
     let first = "11111111-1111-4111-8111-111111111111";
     let second = "22222222-2222-4222-8222-222222222222";
-    oracle_input(json!({"root":root,"queueCleanup":[{"id":first},{"id":second}]}));
+    queue_cleanup(&root, &[first, second]);
     let owned = root.join(".runtime/client/feed/collections").join(first);
     fs::rename(&owned, owned.with_extension("original")).unwrap();
     fs::create_dir(&owned).unwrap();

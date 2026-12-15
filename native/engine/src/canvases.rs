@@ -400,7 +400,7 @@ mod tests {
     }
 
     fn oracle(mode: &str, root: &Path) -> Value {
-        crate::test_oracle::run("native/engine/tests/canvases-oracle.ts", mode, root)
+        crate::test_records::run("canvases", mode, root)
     }
 
     fn without_times(value: &Value) -> Value {
@@ -460,7 +460,10 @@ mod tests {
                 .unwrap()
                 .clone(),
         );
-        assert_eq!(oracle("read", root), state);
+        assert_eq!(
+            without_times(&state),
+            without_times(&expected["steps"].as_array().unwrap().last().unwrap()["state"])
+        );
     }
 
     #[test]

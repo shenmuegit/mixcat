@@ -1,0 +1,22 @@
+{
+  "revision": 8,
+  "generation": 1,
+  "collections": [
+  {"schedule":{"frequency":"daily","enabled":true,"time":"09:00","timeZone":"Asia/Shanghai"},"scheduleRevision":1,"scheduleCoverageStart":"2026-10-29T01:00:00.000Z","nextDueAt":"2026-10-30T01:00:00.000Z","sourcePreferences":"","id":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","name":"已配置计划","instruction":"收集有来源的新闻","instructionRevision":1,"revision":2,"capabilities":{"model":null,"skills":[],"plugins":[]},"threadId":null,"queueHeld":true,"createdAt":"2026-12-15T02:01:08.405Z","updatedAt":"2026-10-29T01:00:30Z"}
+],
+  "runs": [
+  {"id":"934944ea-95c8-4e11-a61e-2f4017244e17","collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","trigger":"message","status":"completed","dispatchState":"not_sent","inputSnapshot":{"text":"首轮","materials":[]},"instructionSnapshot":null,"sourcePreferencesSnapshot":null,"instructionRevision":null,"capabilitiesSnapshot":null,"threadId":null,"turnId":null,"createdAt":"2026-12-15T02:01:08.406Z","startedAt":null,"completedAt":null,"error":null,"counts":{"new":0,"duplicate":0,"suppressed":0,"failed":0},"outcome":"zero","goalChecked":true},
+  {"id":"09ecb6f1-f055-4f27-bb7a-ac913dd6584f","collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","trigger":"catchup","status":"queued","dispatchState":"not_sent","coverageWindow":{"start":"2026-10-26T02:00:00.000Z","end":"2026-10-29T01:00:00.000Z"},"scheduleRevision":1,"inputSnapshot":{"text":"按保存的长期说明采集本次计划覆盖时段的信息。","materials":[]},"instructionSnapshot":null,"sourcePreferencesSnapshot":null,"instructionRevision":null,"capabilitiesSnapshot":null,"threadId":null,"turnId":null,"createdAt":"2026-12-15T02:01:09.323Z","startedAt":null,"completedAt":null,"error":null,"counts":{"new":0,"duplicate":0,"suppressed":0,"failed":0},"outcome":null}
+],
+  "receipts": [
+  {"key":["user","fixture-create"],"input":{"actor":{"kind":"user"},"input":{"input":{"text":"首轮"},"instruction":"收集有来源的新闻","name":"已配置计划","requestId":"fixture-create","type":"create_feed_collection"}},"response":{"accepted":true,"requestId":"fixture-create","collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","runId":"934944ea-95c8-4e11-a61e-2f4017244e17"}},
+  {"key":["user","schedule-3210e9f4-a9b2-45a4-9492-6949cd3419d1-1-2026-10-27"],"input":{"actor":{"kind":"user"},"input":{"collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","input":{"coverageWindow":{"end":"2026-10-29T01:00:00.000Z","start":"2026-10-26T02:00:00.000Z"},"scheduleRevision":1,"text":"按保存的长期说明采集本次计划覆盖时段的信息。","trigger":"catchup"}}},"response":{"accepted":true,"requestId":"schedule-3210e9f4-a9b2-45a4-9492-6949cd3419d1-1-2026-10-27","collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","runId":"09ecb6f1-f055-4f27-bb7a-ac913dd6584f"}},
+  {"key":"schedule:3210e9f4-a9b2-45a4-9492-6949cd3419d1:1:2026-10-27","input":{"dueAt":"2026-10-27T01:00:00.000Z"},"response":{"runId":"09ecb6f1-f055-4f27-bb7a-ac913dd6584f"}},
+  {"key":"schedule:3210e9f4-a9b2-45a4-9492-6949cd3419d1:1:2026-10-28","input":{"dueAt":"2026-10-28T01:00:00.000Z"},"response":{"runId":"09ecb6f1-f055-4f27-bb7a-ac913dd6584f"}},
+  {"key":"schedule:3210e9f4-a9b2-45a4-9492-6949cd3419d1:1:2026-10-29","input":{"dueAt":"2026-10-29T01:00:00.000Z"},"response":{"runId":"09ecb6f1-f055-4f27-bb7a-ac913dd6584f"}}
+],
+  "history": [
+  {"id":"input:934944ea-95c8-4e11-a61e-2f4017244e17","seq":0,"collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","runId":"934944ea-95c8-4e11-a61e-2f4017244e17","threadId":null,"turnId":null,"itemId":null,"source":"user","text":"首轮","createdAt":"2026-12-15T02:01:08.406Z","completed":true,"revision":1},
+  {"id":"input:09ecb6f1-f055-4f27-bb7a-ac913dd6584f","seq":0,"collectionId":"3210e9f4-a9b2-45a4-9492-6949cd3419d1","runId":"09ecb6f1-f055-4f27-bb7a-ac913dd6584f","threadId":null,"turnId":null,"itemId":null,"source":"user","text":"按保存的长期说明采集本次计划覆盖时段的信息。","createdAt":"2026-12-15T02:01:09.323Z","completed":true,"revision":1}
+]
+}

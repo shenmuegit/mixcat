@@ -1,0 +1,13 @@
+{
+  "projectId": "4090c946-746e-4d61-9dde-26690bd01fad",
+  "issue": {"accepted":true,"requestId":"create-issue","itemId":"474f0ffc-2241-4af2-b6c9-14317187695e","revision":1},
+  "document": {"type":"update_project_item","projectId":"4090c946-746e-4d61-9dde-26690bd01fad","input":{"operation":"create","request_id":"create-doc","kind":"document","title":"指南","body":"# 旧版正文","path":"docs/指南.md"}},
+  "receipt": {"accepted":true,"requestId":"create-doc","itemId":"3980d514-7a27-4f2d-a4f4-e3b651b38d5f","revision":1},
+  "conflict": {"error":"请求编号已用于不同内容，发生冲突。"},
+  "note": {"type":"update_note","input":{"operation":"create","request_id":"seed","id":"n1","title":"旧笔记","body":"笔记原文","expected_revision":0}},
+  "notes": {"revision":1,"notes":[{"id":"n1","title":"旧笔记","body":"笔记原文","parentId":null,"order":0,"relatedIds":[],"revision":1,"createdAt":"2026-12-15T01:49:30.879Z","updatedAt":"2026-12-15T01:49:30.879Z"}]},
+  "noteConflict": {"error":"同一笔记请求编号不能用于不同内容。"},
+  "canvas": {"id":"686d2d86-18e9-4672-a18d-d6f66c63f6b9","name":"流程","revision":1,"createdAt":"2026-12-15T01:49:30.942Z","updatedAt":"2026-12-15T01:49:30.942Z","scene":{"elements":[],"appState":{},"files":{}}},
+  "read": {"operation":"read","source":{"kind":"project","projectId":"4090c946-746e-4d61-9dde-26690bd01fad","path":"docs/指南.md"},"href":"mixcat-asset:4b5c5c92cec3b23e6a294fc0eea43234ef5126c5a64f4c6c531ac8430ab0b844.png"},
+  "asset": {"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="}
+}

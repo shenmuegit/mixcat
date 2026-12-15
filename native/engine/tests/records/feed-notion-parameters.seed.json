@@ -1,0 +1,30 @@
+{
+  ".runtime/client/feed/feed.sqlite": [
+    "CREATE TABLE feed_collection_cleanup (collection_id TEXT PRIMARY KEY, directory TEXT, device TEXT NOT NULL, inode TEXT NOT NULL);",
+    "CREATE TABLE feed_collections (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+    "INSERT INTO \"feed_collections\" VALUES('d7e0e49f-ab67-4b37-9331-90928d4f2bef','{\"schedule\":{\"frequency\":\"manual\"},\"scheduleRevision\":0,\"scheduleCoverageStart\":null,\"nextDueAt\":null,\"sourcePreferences\":\"\",\"id\":\"d7e0e49f-ab67-4b37-9331-90928d4f2bef\",\"name\":\"Notion oracle\",\"instruction\":\"Collect verified text\",\"instructionRevision\":1,\"revision\":2,\"capabilities\":{\"model\":null,\"skills\":[],\"plugins\":[]},\"threadId\":null,\"queueHeld\":true,\"createdAt\":\"2026-12-15T01:48:12.041Z\",\"updatedAt\":\"2026-12-15T01:48:12.237Z\",\"notion\":{}}');",
+    "CREATE TABLE feed_discoveries (id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id TEXT NOT NULL REFERENCES feed_entries(id), collection_id TEXT, actor TEXT NOT NULL, collected_at TEXT NOT NULL);",
+    "CREATE TABLE feed_entries (id TEXT PRIMARY KEY, dedup_key TEXT UNIQUE, body TEXT NOT NULL);",
+    "CREATE TABLE feed_history (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, collection_id TEXT NOT NULL REFERENCES feed_collections(id), thread_id TEXT, turn_id TEXT, item_id TEXT, body TEXT NOT NULL, UNIQUE(collection_id,thread_id,turn_id,item_id));",
+    "INSERT INTO \"feed_history\" VALUES(1,'input:a39de5d7-6d66-44f4-b632-393b999beb3d','d7e0e49f-ab67-4b37-9331-90928d4f2bef',NULL,NULL,NULL,'{\"id\":\"input:a39de5d7-6d66-44f4-b632-393b999beb3d\",\"seq\":0,\"collectionId\":\"d7e0e49f-ab67-4b37-9331-90928d4f2bef\",\"runId\":\"a39de5d7-6d66-44f4-b632-393b999beb3d\",\"threadId\":null,\"turnId\":null,\"itemId\":null,\"source\":\"user\",\"text\":\"\",\"createdAt\":\"2026-12-15T01:48:12.042Z\",\"completed\":true,\"revision\":1}');",
+    "CREATE TABLE feed_meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, generation INTEGER NOT NULL);",
+    "INSERT INTO \"feed_meta\" VALUES(1,5,1);",
+    "CREATE TABLE feed_receipts (key TEXT PRIMARY KEY, input TEXT NOT NULL, response TEXT NOT NULL);",
+    "INSERT INTO \"feed_receipts\" VALUES('[\"user\",\"seed\"]','{\"actor\":{\"kind\":\"user\"},\"input\":{\"input\":{\"text\":\"\"},\"instruction\":\"Collect verified text\",\"name\":\"Notion oracle\",\"requestId\":\"seed\",\"type\":\"create_feed_collection\"}}','{\"accepted\":true,\"requestId\":\"seed\",\"collectionId\":\"d7e0e49f-ab67-4b37-9331-90928d4f2bef\",\"runId\":\"a39de5d7-6d66-44f4-b632-393b999beb3d\"}');",
+    "INSERT INTO \"feed_receipts\" VALUES('[\"user\",\"unicode-title\"]','{\"actor\":{\"kind\":\"user\"},\"input\":{\"collectionId\":\"d7e0e49f-ab67-4b37-9331-90928d4f2bef\",\"expectedRevision\":2,\"parentPageId\":\"https://www.notion.so/11111111111111111111111111111111\",\"requestId\":\"unicode-title\",\"title\":\"新页面\",\"type\":\"create_feed_notion_page\",\"workspaceId\":\"workspace-a\"}}','{\"dispatched\":true,\"result\":{\"connected\":true,\"pending\":false,\"loginId\":\"notion-login\",\"workspace\":{\"id\":\"workspace-a\",\"name\":\"Team A\"},\"createdPage\":{\"id\":\"22222222-2222-2222-2222-222222222222\",\"url\":\"https://www.notion.so/22222222222222222222222222222222\",\"title\":\"新页面\",\"type\":\"page\"}}}');",
+    "INSERT INTO \"feed_receipts\" VALUES('[\"user\",\"valid-unicode\"]','{\"actor\":{\"kind\":\"user\"},\"input\":{\"collectionId\":\"d7e0e49f-ab67-4b37-9331-90928d4f2bef\",\"expectedRevision\":2,\"parentPageId\":\"https://www.notion.so/11111111111111111111111111111111\",\"requestId\":\"valid-unicode\",\"title\":\"🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈\",\"type\":\"create_feed_notion_page\",\"workspaceId\":\"workspace-a\"}}','{\"dispatched\":true,\"result\":{\"connected\":true,\"pending\":false,\"loginId\":\"notion-login\",\"workspace\":{\"id\":\"workspace-a\",\"name\":\"Team A\"},\"createdPage\":{\"id\":\"22222222-2222-2222-2222-222222222222\",\"url\":\"https://www.notion.so/22222222222222222222222222222222\",\"title\":\"🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈🐈\",\"type\":\"page\"}}}');",
+    "CREATE TABLE feed_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, collection_id TEXT NOT NULL REFERENCES feed_collections(id), body TEXT NOT NULL);",
+    "INSERT INTO \"feed_runs\" VALUES(1,'a39de5d7-6d66-44f4-b632-393b999beb3d','d7e0e49f-ab67-4b37-9331-90928d4f2bef','{\"id\":\"a39de5d7-6d66-44f4-b632-393b999beb3d\",\"collectionId\":\"d7e0e49f-ab67-4b37-9331-90928d4f2bef\",\"trigger\":\"message\",\"status\":\"queued\",\"dispatchState\":\"not_sent\",\"inputSnapshot\":{\"text\":\"\",\"materials\":[]},\"instructionSnapshot\":null,\"sourcePreferencesSnapshot\":null,\"instructionRevision\":null,\"capabilitiesSnapshot\":null,\"threadId\":null,\"turnId\":null,\"createdAt\":\"2026-12-15T01:48:12.042Z\",\"startedAt\":null,\"completedAt\":null,\"error\":null,\"counts\":{\"new\":0,\"duplicate\":0,\"suppressed\":0,\"failed\":0},\"outcome\":null}');",
+    "CREATE TABLE feed_source_failures (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES feed_runs(id), body TEXT NOT NULL);",
+    "CREATE INDEX feed_discoveries_entry ON feed_discoveries(entry_id,id);",
+    "CREATE INDEX feed_discoveries_collection ON feed_discoveries(collection_id,entry_id);",
+    "CREATE INDEX feed_runs_collection ON feed_runs(collection_id,seq);",
+    "CREATE INDEX feed_history_collection ON feed_history(collection_id,seq);",
+    "CREATE INDEX feed_receipts_run ON feed_receipts(json_extract(input,'$.actor.runId'));",
+    "CREATE INDEX feed_source_failures_run ON feed_source_failures(run_id);",
+    "DELETE FROM \"sqlite_sequence\";",
+    "INSERT INTO \"sqlite_sequence\" VALUES('feed_runs',1);",
+    "INSERT INTO \"sqlite_sequence\" VALUES('feed_history',1);",
+    "PRAGMA user_version=3;"
+  ]
+}

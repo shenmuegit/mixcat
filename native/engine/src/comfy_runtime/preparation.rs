@@ -502,11 +502,7 @@ mod tests {
     }
     #[test]
     fn preparation_matches_typescript_manifest_environment_ready_hash_reuse_and_conflicts() {
-        let expected = crate::test_oracle::run(
-            "native/engine/tests/comfy-runtime-oracle.ts",
-            "prepare",
-            &fixture(),
-        );
+        let expected = crate::test_records::run("comfy-runtime", "prepare", &fixture());
         for sample in expected["validations"].as_array().unwrap() {
             let result = validate_manifest(&sample["manifest"]);
             if let Some(error) = sample["error"].as_str() {

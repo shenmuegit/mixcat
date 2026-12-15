@@ -1,37 +1,25 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FeedStore } from '../../../src/core/feed-store.js';
-import { FeedCollections } from '../../../src/core/feed-collections.js';
+import { DatabaseSync } from 'node:sqlite';
+import { fixturePath, seed } from './records.mjs';
 
-const [root, mode] = process.argv.slice(2);
-const store = new FeedStore(root);
+const [input, mode] = process.argv.slice(2);
+const root = fixturePath(input);
+if (mode !== 'read') seed(mode === 'cleared-effort' ? 'feed-cleared-effort' : 'feed-seed', root);
+const db = new DatabaseSync(join(root, '.runtime/client/feed/feed.sqlite'));
 try {
-  const service = new FeedCollections(store);
   if (mode === 'read') {
-    const collection = service.list()[0];
-    console.log(JSON.stringify({runs: service.runs(collection.id),results:service.page('results',collection.id)}));
+    const runs = db.prepare('SELECT body FROM feed_runs ORDER BY seq').all().map(row => JSON.parse(String(row.body)));
+    console.log(JSON.stringify({ runs }));
   } else {
     const live = mode === 'live';
-    const added=service.create({type:'create_feed_collection',requestId:'create-feed',name:'定时验证',
-      instruction:'这是空白项目的定时采集验证，仅调用 save_feed_result 一次。参数 requestId 用 live_result，body 用 MIXCAT_FEED_OK，coverage 用 full。不读取任何文件、网页或外部信息，不使用其他工具。受理后只回复已保存。',
-      input:{text:'初始化计划'}});
-    const collection=service.get(added.collectionId);
-    const initial=service.run(added.runId);
-    initial.status='completed';
-    initial.completedAt=new Date().toISOString();
-    initial.goalChecked=true;
-    if(mode==='cleared-effort'){
-      initial.startedAt=initial.completedAt;
-      initial.threadId='existing-feed';
-      initial.capabilitiesSnapshot={model:'fixture',reasoningEffort:'high',skills:[],plugins:[]};
-    }
-    service.saveRun(initial);
+    const collection = JSON.parse(String(db.prepare('SELECT body FROM feed_collections').get()!.body));
     const at=new Date((Math.floor(Date.now()/60000)+(live||mode==='background'?2:mode==='lifecycle'?3:-1))*60000).toISOString();
     collection.schedule={frequency:'daily',timeZone:'UTC',time:at.slice(11,16),enabled:true};
     collection.scheduleRevision=1;
     collection.nextDueAt=at;
     collection.threadId=live?null:'existing-feed';
-    service.save(collection);
+    db.prepare('UPDATE feed_collections SET body=? WHERE id=?').run(JSON.stringify(collection), collection.id);
     if(!live){
       const home=join(root,'host-codex');
       mkdirSync(home,{recursive:true});
@@ -87,4 +75,4 @@ createInterface({input:process.stdin}).on('line',async line=>{
     }
     console.log(JSON.stringify({collectionId:collection.id,at}));
   }
-} finally {store.close();}
+} finally {db.close();}

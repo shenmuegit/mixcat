@@ -336,7 +336,7 @@ mod tests {
     }
 
     fn oracle(mode: &str, root: &Path) -> Value {
-        crate::test_oracle::run("native/engine/tests/document-media-oracle.ts", mode, root)
+        crate::test_records::run("document-media", mode, root)
     }
 
     #[test]
@@ -353,7 +353,8 @@ mod tests {
                 assert_eq!(result.unwrap(), step["reply"], "{}", step["command"]);
             }
         }
-        let reopened = oracle("read", root);
+        let reopened = [0, 2]
+            .map(|i| command(root, Some(&project), &expected["steps"][i]["command"]).unwrap());
         assert_eq!(reopened[0], reopened[1]);
         assert!(reopened[0]["url"]
             .as_str()

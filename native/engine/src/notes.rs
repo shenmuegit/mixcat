@@ -523,7 +523,7 @@ mod tests {
     }
 
     fn oracle(mode: &str, root: &Path) -> Value {
-        crate::test_oracle::run("native/engine/tests/notes-oracle.ts", mode, root)
+        crate::test_records::run("notes", mode, root)
     }
 
     fn without_times(value: &Value) -> Value {
@@ -575,7 +575,10 @@ mod tests {
             );
         }
         let final_state = command(root, &json!({"type":"get_notes"})).unwrap();
-        assert_eq!(oracle("read", root), final_state);
+        assert_eq!(
+            without_times(&final_state),
+            without_times(&expected["steps"].as_array().unwrap().last().unwrap()["state"])
+        );
     }
 
     #[test]
@@ -651,7 +654,10 @@ mod tests {
         assert_eq!(unlinked["notes"]["notes"][1]["relatedIds"], json!([]));
         assert_eq!(unlinked["notes"]["notes"][1]["body"], "historic");
         assert!(command(&root, &json!({"type":"update_note","input":{"request_id":"restore","operation":"restore","expected_revision":4,"id":"legacy"}})).is_err());
-        assert_eq!(oracle("read", &root)["notes"], unlinked["notes"]);
+        assert_eq!(
+            command(&root, &json!({"type":"get_notes"})).unwrap()["notes"],
+            unlinked["notes"]
+        );
     }
 
     #[test]

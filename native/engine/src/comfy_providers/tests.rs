@@ -41,11 +41,7 @@ fn replace(value: &Value, from: &str, to: &str) -> Value {
 fn run_mode(mode: &str) {
     use base64::Engine;
     let directory = fixture();
-    let expected = crate::test_oracle::run(
-        "native/engine/tests/comfy-providers-oracle.ts",
-        mode,
-        &directory,
-    );
+    let expected = crate::test_records::run("comfy-providers", mode, &directory);
     let root = directory.join("rust");
     fs::create_dir(&root).unwrap();
     fs::write(

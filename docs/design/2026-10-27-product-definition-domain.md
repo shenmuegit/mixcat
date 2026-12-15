@@ -44,7 +44,7 @@
 
 当前 `ProjectState` 没有分组定义，Web 模板仍为七个节点，需求直接交架构、设计直接交前端。本方案增加一个 UI/UE 测试节点，形成八节点模板，并调整产品定义阶段的交接路线。
 
-源码入口：[`model.ts`](../../src/core/model.ts)、[`web-product.ts`](../../src/core/web-product.ts)、[`project-items.ts`](../../src/core/project-items.ts)、[`project-items` 类型](../../src/shared/project-items.ts)、[`review-gate.ts`](../../src/shared/review-gate.ts)、[`Workbench.tsx`](../../src/renderer/Workbench.tsx)。
+源码入口：[`model.ts`](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/src/core/model.ts)、[`web-product.ts`](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/src/core/web-product.ts)、[`project-items.ts`](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/src/core/project-items.ts)、[`project-items` 类型](../../src/shared/project-items.ts)、[`review-gate.ts`](../../src/shared/review-gate.ts)、[`Workbench.tsx`](../../src/renderer/Workbench.tsx)。
 
 ## 4. 节点责任与反复协作
 

@@ -4,7 +4,7 @@
 
 日期：2026-10-19。状态：当前会话功能专项设计；完整功能清单及实现状态见 [客户端功能设计](2026-10-19-mixcat-client-functional-design.md)。暂停与启用遵循 [节点状态与暂停覆盖](2026-10-19-node-controls.md)，不引入额外全局控制锁。
 
-本文的已有实现与验证描述保留原型阶段范围，客户端原型归档于 [prototypes/desktop](../../prototypes/desktop/README.md)。根目录正式开发版的当前实现、实际证据和未验证范围统一见 [交付矩阵](2026-10-20-delivery-status.md)；八项任务及最终独立整体复核已通过。
+本文的已有实现与验证描述保留原型阶段范围，客户端原型归档于 [prototypes/desktop](https://github.com/shenmuegit/mixcat/blob/e9d842bed19be88b3211a731a65f31630c18bae6/prototypes/desktop/README.md)。根目录正式开发版的当前实现、实际证据和未验证范围统一见 [交付矩阵](2026-10-20-delivery-status.md)；八项任务及最终独立整体复核已通过。
 
 用户已确定继续使用独立 Mixcat 桌面应用，接入对应浏览器、文件及设计图面板。本轮按用户提出的十三项功能扩展现有基础；工作流 MCP 的新工具签名、条件选择规则和消息调用约定单独讨论。
 

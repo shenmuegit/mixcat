@@ -1,0 +1,30 @@
+{
+  ".runtime/client/projects.json": "[\n  \"@ROOT@2@\\\\图像项目\"\n]",
+  "图像项目/.mixcat/.gitignore": "*\n",
+  "图像项目/.mixcat/comfy/artifacts/1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7.txt": "测试成果",
+  "图像项目/.mixcat/comfy/state.sqlite": [
+  "CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), project_id TEXT NOT NULL, runtime_port INTEGER, graph_initialized INTEGER NOT NULL DEFAULT 0);",
+  "INSERT INTO \"metadata\" VALUES(1,'0809a9a9-7317-4063-8b8b-be6269c82e95',NULL,0);",
+  "CREATE TABLE operations (request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, body TEXT NOT NULL, kind TEXT, input_hash TEXT, intent TEXT);",
+  "INSERT INTO \"operations\" VALUES('edit','edit','{\"requestId\":\"edit\",\"fingerprint\":\"edit\",\"status\":\"committed\",\"result\":{\"requestId\":\"edit\",\"beforeVersionId\":\"acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b\",\"afterVersionId\":\"ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237\",\"observation\":{\"projectId\":\"0809a9a9-7317-4063-8b8b-be6269c82e95\",\"instanceId\":\"native-instance\",\"workflowId\":\"graph\",\"tabId\":\"first\",\"revision\":\"v2\"}}}','edit','3ffa93be8df55064abced09fbd923d70d0d3331f528f3e1e5307904f4fdacd0a',NULL);",
+  "INSERT INTO \"operations\" VALUES('old','old','{\"requestId\":\"old\",\"fingerprint\":\"old\",\"status\":\"committed\",\"result\":{\"id\":\"ce5c3c5a-8de3-40d4-b16d-a2342e572a36\",\"requestId\":\"old\",\"observation\":{\"projectId\":\"0809a9a9-7317-4063-8b8b-be6269c82e95\",\"instanceId\":\"native-instance\",\"workflowId\":\"graph\",\"tabId\":\"first\",\"revision\":\"v1\"},\"status\":\"prepared\",\"assets\":[]}}','run','b0c68fee40eac91ac212201abed9c44d4cafafa15ee106d3995c92f931853b8f',NULL);",
+  "CREATE TABLE provider_jobs (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, sequence INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE(run_id,node_id,sequence));",
+  "CREATE TABLE run_artifacts (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, body TEXT NOT NULL);",
+  "INSERT INTO \"run_artifacts\" VALUES('1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7','ce5c3c5a-8de3-40d4-b16d-a2342e572a36','{\"id\":\"1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7\",\"relativePath\":\".mixcat\\\\comfy\\\\artifacts\\\\1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7.txt\",\"mime\":\"text/plain\",\"sha256\":\"d41e238fb605a39de78bece10dd348f0693f6d5b0fc5fd5d7d25db0baec638dc\",\"bytes\":12}');",
+  "CREATE TABLE runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL);",
+  "INSERT INTO \"runs\" VALUES(1,'ce5c3c5a-8de3-40d4-b16d-a2342e572a36','{\"id\":\"ce5c3c5a-8de3-40d4-b16d-a2342e572a36\",\"observation\":{\"projectId\":\"0809a9a9-7317-4063-8b8b-be6269c82e95\",\"instanceId\":\"native-instance\",\"workflowId\":\"graph\",\"tabId\":\"first\",\"revision\":\"v1\"},\"requestId\":\"old\",\"status\":\"submitting\",\"assets\":[{\"id\":\"1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7\",\"relativePath\":\".mixcat\\\\comfy\\\\artifacts\\\\1eba916e-ed0f-4eaa-a225-66ac7fe4d8a7.txt\",\"mime\":\"text/plain\",\"sha256\":\"d41e238fb605a39de78bece10dd348f0693f6d5b0fc5fd5d7d25db0baec638dc\",\"bytes\":12}]}');",
+  "CREATE TABLE runtime_records (id TEXT PRIMARY KEY, body TEXT NOT NULL);",
+  "CREATE TABLE versions (id TEXT PRIMARY KEY);",
+  "INSERT INTO \"versions\" VALUES('acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b');",
+  "INSERT INTO \"versions\" VALUES('ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237');",
+  "DELETE FROM \"sqlite_sequence\";",
+  "INSERT INTO \"sqlite_sequence\" VALUES('runs',1);"
+],
+  "图像项目/.mixcat/comfy/workflows/acf2fa576acb702442f9d0101673354c398db67315c066ca48be8db8e0d2c75b.json": "{\"nodes\":[]}",
+  "图像项目/.mixcat/comfy/workflows/ea94ae327e399db0f99e70dfe83be854eaa46ce0a234b0448ba43f25aea44237.json": "{\"nodes\":[{\"id\":1}]}",
+  "图像项目/.mixcat/state/workflow.sqlite": [
+  "CREATE TABLE project_state (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL, body TEXT NOT NULL);",
+  "INSERT INTO \"project_state\" VALUES(1,4,'{\"project\":{\"id\":\"0809a9a9-7317-4063-8b8b-be6269c82e95\",\"name\":\"图像项目\",\"root\":\"@ROOT@2@\\\\图像项目\",\"status\":\"idle\",\"mode\":\"codex\",\"updatedAt\":\"2026-12-15T01:49:37.253Z\",\"template\":\"comfyui\"},\"nodes\":[{\"id\":\"comfy-assistant\",\"name\":\"ComfyUI 助手\",\"instructions\":\"根据用户需求搭建、运行和调试当前 ComfyUI 工作流，依据实际画布、运行状态和生成成果回答。人工核对由节点主动向用户提问。需要用户补充信息、选择方案或确认结果时，由你主动用 request_review 提问：省略 checkpoint_id，在 content 中写清实际问题，使用稳定 request_id；多个选项按 A. 选项、B. 选项、C. 选项逐行列出，标号后留空格，供用户直接选择；用户无需创建核对规则。提问成功仅表示问题已受理，不代表用户已回答或确认。提交后正常结束本轮，等待用户回答，回答会送回本节点原会话；不要轮询、猜测回答、替用户批准或自行继续依赖该回答的工作。用户问题也可使用当前可用的原生提问能力。已有旧核对点只在 get_project_context 确实返回规则时适用。\",\"tools\":[\"get_project_context\",\"handoff\",\"complete_task\",\"update_workflow\",\"send_message\",\"get_delivery\",\"read_history\",\"request_review\",\"get_review\",\"search_project_items\",\"get_project_item\",\"update_project_item\",\"get_comfy_workflow\",\"apply_comfy_workflow\",\"restore_comfy_workflow\",\"inspect_comfy_nodes\",\"run_comfy_workflow\",\"get_comfy_run\",\"stop_comfy_run\"],\"resultSchema\":{},\"position\":{\"x\":60,\"y\":160},\"revision\":1,\"threads\":{},\"status\":\"idle\"}],\"tasks\":[],\"handoffs\":[],\"activities\":[],\"edges\":[],\"groups\":[],\"conversation\":[],\"messages\":[],\"workflowReceipts\":[],\"reviewPolicy\":{\"revision\":0,\"checkpoints\":[]},\"humanReviews\":[],\"runId\":null,\"maxSteps\":12}');"
+],
+  "图像项目/output.txt": "测试成果"
+}
