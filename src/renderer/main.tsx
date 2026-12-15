@@ -17,6 +17,7 @@ import './NodeSettings.css';
 import './RemovableTag.css';
 import './SearchField.css';
 import './WorkspaceNavigation.css';
+import './PersonalTodos.css';
 import './AccountAccessCard.css';
 import './ComfyRunHistory.css';
 import './Feedback.css';

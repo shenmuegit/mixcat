@@ -329,6 +329,9 @@ async function verify() {
     const frontend = report.frontend;
     assert.equal(report.ok, true);
     assert.equal(frontend.source, 'rust-engine');
+    assert.equal(frontend.personalTodos?.ok, true, 'Missing personal todo checks');
+    assert.ok(frontend.personalTodos.id);
+    if (phase === 'reopen') assert.equal(frontend.personalTodos.id, summary.launches[0].frontend.personalTodos.id);
     if (phase === 'reopen') assert.ok(frontend.notes, 'Missing notes and shared document checks');
     if (phase === 'open') {
       assert.equal(frontend.panels?.audioMetadata, true);

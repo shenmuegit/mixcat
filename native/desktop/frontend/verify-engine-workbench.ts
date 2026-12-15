@@ -33,6 +33,9 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
   const notes = phase === 'notes'
     ? await (await import('./acceptance/notes')).verifyNotes(api, project.id, node.id, project.root)
     : undefined;
+  const personalTodos = !phase || phase === 'notes'
+    ? await (await import('./acceptance/personal-todos')).verifyPersonalTodos(api, phase ? 'reopen' : 'open')
+    : undefined;
   if (phase === 'running' || phase === 'completed') {
     let current: AppSnapshot = reply.snapshot;
     const unsubscribe = api.subscribe(update => { if (update.kind === 'full') current = update.snapshot; });
@@ -81,7 +84,7 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
       scheduled = { collectionId,runId:run.id,entryId,rendered:true };
     }
   }
-  return { ...frontend, scheduled, panels, notes, source: 'rust-engine', engineProject: {
+  return { ...frontend, scheduled, panels, notes, personalTodos, source: 'rust-engine', engineProject: {
     id: project.id, name: project.name, root: project.root, nodeId: node.id, nodeName: node.name,
     taskIds: selected.tasks.map(task => task.id),
     conversation: (selected.conversation ?? []).map(entry => ({ id: entry.id, text: entry.text })),

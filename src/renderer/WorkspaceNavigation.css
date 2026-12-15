@@ -45,7 +45,7 @@
 
 .app-shell-with-sidebar > .workspace-sidebar:is([data-section=projects], [data-section=knowledge]) > nav { margin-block-start: 36px; }
 
-.app-shell-with-sidebar .workspace-sidebar :is(.notes-sidebar-heading, .canvas-sidebar-heading, .sidebar-feed-list > header) {
+.app-shell-with-sidebar .workspace-sidebar :is(.notes-sidebar-heading, .canvas-sidebar-heading, .todo-sidebar-heading, .sidebar-feed-list > header) {
   position: sticky;
   inset-block-start: 0;
   z-index: 1;
