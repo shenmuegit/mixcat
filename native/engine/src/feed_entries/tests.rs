@@ -1,5 +1,5 @@
 use super::*;
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf};
 
 pub(crate) fn oracle(mode: &str) -> (PathBuf, Value) {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -13,21 +13,8 @@ pub(crate) fn oracle(mode: &str) -> (PathBuf, Value) {
         .join(format!("entries-{}", crate::feed_store::uuid().unwrap()));
     crate::paths::check_path(&root).unwrap();
     fs::create_dir_all(&root).unwrap();
-    let output =
-        Command::new(std::env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()))
-            .args(["native/engine/tests/load-record.mjs", "feed-entries", mode])
-            .arg(&root)
-            .current_dir(&repo)
-            .env("TSX_DISABLE_CACHE", "1")
-            .env("NODE_DISABLE_COMPILE_CACHE", "1")
-            .output()
-            .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (root, serde_json::from_slice(&output.stdout).unwrap())
+    let sample = crate::test_records::run("feed-entries", mode, &root);
+    (root, sample)
 }
 
 #[test]

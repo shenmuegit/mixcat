@@ -1838,6 +1838,23 @@ mod tests {
         notification(&mut state, "turn/plan/updated", &plan);
         assert_eq!(state["conversation"].as_array().unwrap().len(), 4);
         assert_eq!(state["conversation"][3]["itemId"], "plan:turn-1");
+        let first = "2026-01-02T03:04:05.000Z";
+        state["conversation"][3]["planStepReceipts"][0]["observedAt"] = json!(first);
+        let mut changed = plan.clone();
+        changed["plan"] =
+            json!([{"step":"Write","status":"pending"},{"step":"Read","status":"inProgress"}]);
+        notification(&mut state, "turn/plan/updated", &changed);
+        assert_eq!(
+            state["conversation"][3]["planStepReceipts"][1]["observedAt"],
+            first
+        );
+        changed["plan"][1]["status"] = json!("completed");
+        notification(&mut state, "turn/plan/updated", &changed);
+        let steps = state["conversation"][3]["planStepReceipts"].clone();
+        assert!(steps[1]["observedAt"].is_string());
+        assert_ne!(steps[1]["observedAt"], first);
+        notification(&mut state, "turn/plan/updated", &changed);
+        assert_eq!(state["conversation"][3]["planStepReceipts"], steps);
     }
 
     #[test]

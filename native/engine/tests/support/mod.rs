@@ -96,17 +96,7 @@ pub fn fixture(variant: &str) -> PathBuf {
 }
 
 #[allow(dead_code)]
-pub fn load_record(suite: &str, mode: &str, root: &Path) -> Value {
-    let output = Command::new("node")
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .args(["native/engine/tests/load-record.mjs", suite, mode])
-        .arg(root)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
+#[path = "../../src/test_records.rs"]
+mod test_records;
+#[allow(unused_imports)]
+pub use test_records::run as load_record;
