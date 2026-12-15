@@ -50,4 +50,6 @@ test('Monday-based local calendars include leap day and adjacent days across yea
   assert.equal(winter.at(-1), '2027-01-03');
   assert.equal(shiftMonth('2026-12-31', 1), '2027-01-01');
   assert.equal(shiftMonth('2027-01-01', -1), '2026-12-01');
+  assert(monthDays('2027-01-31').includes('2027-02-01'), 'drag from Sunday to next month');
+  assert(monthDays('2027-02-01').includes('2027-01-31'), 'drag back from Monday');
 });

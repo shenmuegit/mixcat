@@ -17,13 +17,15 @@ export function shiftMonth(day: string, offset: number) {
 
 export function monthDays(day: string) {
   const date = new Date(shiftMonth(day, 0) + 'T12:00:00');
-  const month = date.getMonth();
-  date.setDate(1 - (date.getDay() + 6) % 7);
+  const next = new Date(shiftMonth(day, 1) + 'T12:00:00');
+  // Keep both sides of the month boundary available as drag targets even on Monday.
+  const offset = (date.getDay() + 6) % 7;
+  date.setDate(1 - (offset || 7));
   const days: string[] = [];
   do {
     days.push(localDay(date));
     date.setDate(date.getDate() + 1);
-  } while (date.getMonth() === month || days.length % 7 !== 0);
+  } while (date <= next || days.length % 7 !== 0);
   return days;
 }
 
@@ -45,8 +47,16 @@ export function matchesFilter(item: PersonalTodo, filter: string, today: string)
   }
 }
 
-function byDate(a: PersonalTodo, b: PersonalTodo) {
-  return (a.dueDate ?? '').localeCompare(b.dueDate ?? '') || (a.priority ?? 'Z').localeCompare(b.priority ?? 'Z');
+export function byDate(a: PersonalTodo, b: PersonalTodo) {
+  if (a.dueDate !== b.dueDate) {
+    if (!a.dueDate) return 1;
+    if (!b.dueDate) return -1;
+    return a.dueDate.localeCompare(b.dueDate);
+  }
+  if (a.priority === b.priority) return 0;
+  if (!a.priority) return 1;
+  if (!b.priority) return -1;
+  return priorities.indexOf(a.priority) - priorities.indexOf(b.priority);
 }
 
 export function groupTodos(items: PersonalTodo[], today: string): Map<string, PersonalTodo[]> {

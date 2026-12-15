@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'rea
 import { createPortal } from 'react-dom';
 import type { PersonalTodo } from '../shared/personal-todos';
 import type { AppCommand } from '../shared/types';
-import { categories, groupTodos, localDay, matchesFilter, monthDays, newTodo, priorities, shiftMonth, statuses } from './personal-todo-list';
+import { byDate, categories, groupTodos, localDay, matchesFilter, monthDays, newTodo, priorities, shiftMonth, statuses } from './personal-todo-list';
 import { commandMessage, type Execute } from './execute-command';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
@@ -144,7 +144,7 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const inFlight = useRef(false);
   const quick = useRef<HTMLInputElement>(null);
-  const quickId = useRef<string | null>(null);
+  const retryItem = useRef<PersonalTodo | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const executor = useRef(execute);
   executor.current = execute;
@@ -158,6 +158,12 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
       const reply = await executor.current(command, undefined, { handleFailure: 'caller' });
       if (!reply?.personalTodos) throw Error('未收到待办清单，请重试。');
       setItems(reply.personalTodos);
+      // A later operation may acknowledge an earlier save whose reply was lost.
+      const submitted = retryItem.current;
+      if (submitted && reply.personalTodos.some(item => item.id === submitted.id)) {
+        retryItem.current = null;
+        setText('');
+      }
       return true;
     } catch (e) {
       setError(commandMessage(e));
@@ -172,17 +178,19 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
     if (active && items === null) void run({ type: 'get_personal_todos' });
   }, [active, items]);
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || pending || error || !active || draft) return;
     const timer = window.setTimeout(() => setNotice(null), notice.undo ? 6500 : 2200);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, pending, error, active, draft]);
 
   if (!active) return null;
   if (!items) return <div className="loading-state">{error ? <>
     <p role="alert">{error}</p><button className="button secondary" onClick={() => void run({ type: 'get_personal_todos' })}>重试</button>
   </> : '正在读取待办…'}</div>;
 
-  const matching = items.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const keyword = query.trim().toLowerCase();
+  const matching = items.filter(t => t.title.toLowerCase().includes(keyword));
+  if (view !== '清单' || filter === '已完成') matching.sort(byDate);
   const visible = matching.filter(t => matchesFilter(t, filter, today));
   const cards = byStatus && filter === '全部待办' ? matching : visible;
   const groups = filter === '已完成' ? new Map([['已完成', visible]]) : groupTodos(visible, today);
@@ -201,7 +209,7 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
     if (day) day.push(item);
     else dated.set(item.dueDate, [item]);
   }
-  const count = view === '日历' ? visible.filter(t => t.dueDate?.startsWith(monthKey)).length
+  const count = view === '日历' ? days.reduce((total, date) => total + (dated.get(date)?.length ?? 0), 0)
     : view === '看板' ? cards.length : visible.length;
 
   function select(value: string) {
@@ -232,15 +240,8 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!text.trim() || inFlight.current) return;
-    quickId.current ??= crypto.randomUUID();
-    const item = { ...newTodo(filter, today), title: text.trim(), id: quickId.current };
-    if (!await run({ type: 'save_personal_todo', item })) return;
-    setText('');
-    quickId.current = null;
-    setQuery('');
-    setCollapsed([]);
-    if (!matchesFilter(item, filter, today)) setFilter('全部待办');
-    setNotice({ message: '已添加待办' });
+    retryItem.current ??= { ...newTodo(filter, today), title: text.trim(), id: crypto.randomUUID() };
+    await save(retryItem.current, undefined, true);
     requestAnimationFrame(() => quick.current?.focus());
   }
   async function remove(item: PersonalTodo) {
@@ -393,7 +394,10 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
         {filter !== '已完成' && <form className="todo-quick" onSubmit={submit}>
           <Icon name="plus" size={18} />
           <input ref={quick} aria-label="添加待办" placeholder="添加待办，按回车保存" value={text}
-            disabled={pending} onChange={e => setText(e.target.value)} />
+            disabled={pending} onChange={e => {
+              if (retryItem.current && e.target.value.trim() !== retryItem.current.title) retryItem.current = null;
+              setText(e.target.value);
+            }} />
           <button aria-label="快速添加" type="submit" disabled={pending || !text.trim()}><TodoIcon name="回车" /></button>
         </form>}
         {visible.length === 0 ? <p className="todo-empty">{query ? '没有匹配的待办' : filter === '已完成' ? '暂无已完成的事项' : '暂无待办'}</p> :

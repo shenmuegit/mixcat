@@ -41,14 +41,15 @@ const title = '整理例会提纲';
 const done = '.todo-sidebar button[aria-label="已完成"]';
 const all = '.todo-sidebar button[aria-label="全部待办"]';
 
-async function verifyRetry(api: DesktopApi, committed: boolean) {
-  const text = committed ? '确认丢失后重试' : '写入失败后重试';
+async function verifyRetry(api: DesktopApi, scenario: 'failed' | 'lost' | 'replace') {
+  const text = { failed: '写入失败后重试', lost: '确认丢失后重试', replace: '另录之前已保存' }[scenario];
+  await click('.todo-sidebar button[aria-label="工作"]');
   const field = await input(quick, text);
   const original = api.command;
   try {
     api.command = async envelope => {
       if (envelope.command.type !== 'save_personal_todo') return original(envelope);
-      if (committed) await original(envelope);
+      if (scenario !== 'failed') await original(envelope);
       throw Error('待办测试故障');
     };
     field.form!.requestSubmit();
@@ -57,10 +58,18 @@ async function verifyRetry(api: DesktopApi, committed: boolean) {
   } finally {
     api.command = original;
   }
+  if (scenario === 'replace') {
+    await input(quick, '');
+    await input(quick, '另录的事项');
+  } else {
+    await click('.todo-sidebar button[aria-label="学习"]');
+  }
   field.form!.requestSubmit();
-  await until(() => element(row, text), '重试后显示待办');
+  await until(() => element(row, scenario === 'replace' ? '另录的事项' : text), '重试后显示待办');
   const result = await api.command({ id: crypto.randomUUID(), command: { type: 'get_personal_todos' } });
-  check(result.personalTodos?.filter(t => t.title === text).length === 1, '重试只写入一次');
+  const recorded = result.personalTodos?.filter(t => t.title === text);
+  check(recorded?.length === 1 && recorded[0].category === '工作', '保留原事项和分类，重试只写入一次');
+  await click(all);
 }
 
 async function drag(selector: string, target: string) {
@@ -167,6 +176,9 @@ export async function verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reope
   const selector = `.todo-row[data-id="${created.id}"]`;
   const current = async () => (await list()).find(t => t.id === created.id);
   await click(selector + ' .todo-title');
+  const date = await until(() => element('.todo-dialog input[type=date]'), '填写日期');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(date, '2026-12-15');
+  date.dispatchEvent(new Event('change', { bubbles: true }));
   for (const [name, value] of [['category', '工作'], ['status', 'doing']]) {
     const select = await until(() => element(`.todo-dialog select[name="${name}"]`), name) as HTMLSelectElement;
     select.value = value;
@@ -175,21 +187,35 @@ export async function verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reope
   await click('.todo-dialog button[type=submit]');
   await until(() => element(selector, '进行中'), '编辑状态');
   const before = await current();
-  check(before?.category === '工作', '保存分类');
+  check(before?.category === '工作' && before.dueDate === '2026-12-15', '保存分类和日期');
   await click(selector + ' input[type=checkbox]');
   await until(() => !element(selector), '完成后移出清单');
   await click('.todo-notice button', '撤销');
   await until(() => element(selector, '进行中'), '撤销完成');
+  check(JSON.stringify(await current()) === JSON.stringify(before), '恢复日期和状态');
   await click(selector + ' .todo-title');
   await click('.todo-dialog button', '删除');
   await until(() => !element(selector), '删除待办');
+  const original = api.command;
+  try {
+    api.command = async envelope => {
+      if (envelope.command.type !== 'save_personal_todo') return original(envelope);
+      await new Promise(resolve => setTimeout(resolve, 6800));
+      throw Error('撤销测试故障');
+    };
+    await click('.todo-notice button', '撤销');
+    await until(() => element('.personal-todos [role="alert"]', '撤销测试故障'), '撤销失败后允许重试');
+  } finally {
+    api.command = original;
+  }
   await click('.todo-notice button', '撤销');
   await until(() => element(selector, '进行中'), '撤销删除');
   check(JSON.stringify(await current()) === JSON.stringify(before), '撤销恢复整条记录');
   await click(selector + ' input[type=checkbox]');
   await until(() => !element(selector), '完成示例');
-  await verifyRetry(api, false);
-  await verifyRetry(api, true);
+  await verifyRetry(api, 'failed');
+  await verifyRetry(api, 'lost');
+  await verifyRetry(api, 'replace');
   await verifyBoard(api, list);
   await verifyCalendar(list);
   return { ok: true, id: created.id, board: true, calendar: true };

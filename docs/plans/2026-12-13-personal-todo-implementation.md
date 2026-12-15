@@ -46,7 +46,7 @@ export type PersonalTodo = {
 | `save_personal_todo` | `item: PersonalTodo` | `["item","type"]` |
 | `delete_personal_todo` | `id: string` | `["id","type"]` |
 
-- [ ] 在 `native/engine/tests/content.rs` 新增 `personal_todos_reopen_without_a_project`，复用该文件的 `dir`、`ok` 和 `support::Engine`。用不同请求 ID 保存同一事项，再以原目录重启测试引擎。
+- [x] 在 `native/engine/tests/content.rs` 新增 `personal_todos_reopen_without_a_project`，复用该文件的 `dir`、`ok` 和 `support::Engine`。用不同请求 ID 保存同一事项，再以原目录重启测试引擎。
 
 ```rust
 let root = dir();
@@ -65,11 +65,11 @@ let removed = ok(&reopened, "remove", json!({"type":"delete_personal_todo","id":
 assert_eq!(removed["personalTodos"], json!([]));
 ```
 
-- [ ] 运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content personal_todos_reopen_without_a_project`。确认现有引擎因缺少工作台级待办分支而失败。
-- [ ] 在 `native/engine/src/main.rs` 注册拟新增的 `native/engine/src/personal_todos.rs`。参照 `native/engine/src/notes.rs` 实现 `command(workbench: &Path, command: &Value) -> Result<Value, String>`，沿用 `paths::check_root`、`paths::check_path` 和 `files::database_paths`。拟在工作台的 `.mixcat/todos/todos.sqlite` 按事项 ID 写入或更新。日期保存为 `YYYY-MM-DD` 或 `null`。
-- [ ] 在 `native/engine/src/commands.rs` 的 `Dispatcher::apply` 中，紧邻笔记分支、读取 `projectId` 之前处理三项命令。传入 `&self.root`，给返回值补上 `self.snapshot(None)`，保持当前项目选择。
-- [ ] 在 `tests/engine-workbench-bridge.test.ts` 用 `createDesktopApi` 验证三种命令原样转发，断言 `assert.deepEqual(calls, requests)`。先扩展 TS 类型，运行下方前端测试，确认 `tests/desktop-commands.test.ts` 报出缺失字段，再按表更新字段清单。沿用 `src/renderer/desktop-api.ts` 的 `engine_command` 及 `native/desktop/src/workbench_protocol.rs` 的现有检查。
-- [ ] 下列检查通过后，定向提交本项文件。
+- [x] 运行 `cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content personal_todos_reopen_without_a_project`。确认现有引擎因缺少工作台级待办分支而失败。
+- [x] 在 `native/engine/src/main.rs` 注册拟新增的 `native/engine/src/personal_todos.rs`。参照 `native/engine/src/notes.rs` 实现 `command(workbench: &Path, command: &Value) -> Result<Value, String>`，沿用 `paths::check_root`、`paths::check_path` 和 `files::database_paths`。拟在工作台的 `.mixcat/todos/todos.sqlite` 按事项 ID 写入或更新。日期保存为 `YYYY-MM-DD` 或 `null`。
+- [x] 在 `native/engine/src/commands.rs` 的 `Dispatcher::apply` 中，紧邻笔记分支、读取 `projectId` 之前处理三项命令。传入 `&self.root`，给返回值补上 `self.snapshot(None)`，保持当前项目选择。
+- [x] 在 `tests/engine-workbench-bridge.test.ts` 用 `createDesktopApi` 验证三种命令原样转发，断言 `assert.deepEqual(calls, requests)`。先扩展 TS 类型，运行下方前端测试，确认 `tests/desktop-commands.test.ts` 报出缺失字段，再按表更新字段清单。沿用 `src/renderer/desktop-api.ts` 的 `engine_command` 及 `native/desktop/src/workbench_protocol.rs` 的现有检查。
+- [x] 下列检查通过后，定向提交本项文件。
 
 ```powershell
 cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test content
@@ -80,7 +80,7 @@ cargo test --locked --manifest-path native/Cargo.toml -p mixcat-engine --test co
 
 **前端**　修改 `src/renderer/App.tsx`、`src/renderer/PixelIcon.tsx` 和 `src/renderer/WorkspaceNavigation.css`。拟新增 `src/renderer/PersonalTodos.tsx`、`src/renderer/PersonalTodos.css` 和 `src/renderer/personal-todo-list.ts`。沿用 `Notes` 的 `active`、`sidebar`、`obscured` 和 `execute` 参数，在组件中引入样式。三种视图共用 `save(item: PersonalTodo): Promise<void>`。
 
-- [ ] 拟新增 `tests/personal-todos.test.ts`，覆盖「跨日重分组且完成项不计入逾期」和「同日按优先级排序」。先运行 `./scripts/dev.ps1 test tests/personal-todos.test.ts`，确认分组函数尚未实现。
+- [x] 拟新增 `tests/personal-todos.test.ts`，覆盖「跨日重分组且完成项不计入逾期」和「同日按优先级排序」。先运行 `./scripts/dev.ps1 test tests/personal-todos.test.ts`，确认分组函数尚未实现。
 
 ```ts
 const t: PersonalTodo = { id: 'one', title: '整理例会提纲', status: 'doing',
@@ -92,18 +92,18 @@ const rows = ([null, 'P2', 'P0', 'P1'] as const).map((priority, i) => ({ ...t, i
 assert.deepEqual(groupTodos(rows, t.dueDate!).get('今日到期')?.map(x => x.priority), ['P0', 'P1', 'P2', null]);
 ```
 
-- [ ] 在 `personal-todo-list.ts` 实现 `groupTodos(items: PersonalTodo[], today: string): Map<string, PersonalTodo[]>`。按已逾期、今日到期、接下来、无截止日期排列，隐藏空组。组内先按日期升序，再按 P0、P1、P2、未设置排列。模拟跨日、休眠恢复和重新进入，核对本地日期、分组和计数一起更新。
-- [ ] 先在 `tests/pixel-icons.test.ts` 和 `tests/settings-delete-renderer.test.ts` 把导航断言改为七个不同的 24px 像素图标。确认缺少新入口后，在信息流和笔记之间加入「待办」，接入 `goSection` 和已有侧栏抽屉。
-- [ ] 清单每行按完成框、标题、分类、优先级、状态、截止日期排列，分组可折叠。侧栏显示四个范围、分类和计数。「已完成」单独列出完成项。复用 `SearchField` 和 `Dialog` 做标题搜索和编辑。
-- [ ] 回车快速新增默认「未开始」。在「全部待办」下留空日期，在今日或指定日期下带入日期，在分类下带入分类。首次提交生成事项 ID，重试沿用该 ID。通过 `execute(command, undefined, { handleFailure: 'caller' })` 在原输入处呈现错误。
-- [ ] 勾选即完成，从未完成计数中扣除。支持从「已完成」恢复、在编辑框中删除。撤销完成或删除时按原 ID 保存操作前的那条记录，核对「进行中、工作、今天」全部恢复。
+- [x] 在 `personal-todo-list.ts` 实现 `groupTodos(items: PersonalTodo[], today: string): Map<string, PersonalTodo[]>`。按已逾期、今日到期、接下来、无截止日期排列，隐藏空组。组内先按日期升序，再按 P0、P1、P2、未设置排列。模拟跨日、休眠恢复和重新进入，核对本地日期、分组和计数一起更新。
+- [x] 先在 `tests/pixel-icons.test.ts` 和 `tests/settings-delete-renderer.test.ts` 把导航断言改为七个不同的 24px 像素图标。确认缺少新入口后，在信息流和笔记之间加入「待办」，接入 `goSection` 和已有侧栏抽屉。
+- [x] 清单每行按完成框、标题、分类、优先级、状态、截止日期排列，分组可折叠。侧栏显示四个范围、分类和计数。「已完成」单独列出完成项。复用 `SearchField` 和 `Dialog` 做标题搜索和编辑。
+- [x] 回车快速新增默认「未开始」。在「全部待办」下留空日期，在今日或指定日期下带入日期，在分类下带入分类。首次提交生成事项 ID，重试沿用该 ID。通过 `execute(command, undefined, { handleFailure: 'caller' })` 在原输入处呈现错误。
+- [x] 勾选即完成，从未完成计数中扣除。支持从「已完成」恢复、在编辑框中删除。撤销完成或删除时按原 ID 保存操作前的那条记录，核对「进行中、工作、今天」全部恢复。
 
 **桌面验收**　拟新增 `native/desktop/frontend/acceptance/personal-todos.ts`，参照同目录的 `notes.ts`，通过实际界面操作并用 `api.command` 回读引擎数据。任务 3 和 4 继续扩展同一验收文件。
 
-- [ ] 在 `native/desktop/frontend/verify-engine-workbench.ts` 接入 `verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reopen'): Promise<{ id: string, ok: true }>`。在 `!phase` 的面板验收后执行首开操作，在 `phase === 'notes'` 的笔记验收后执行重开操作。结果写入返回对象的 `personalTodos` 字段。
-- [ ] 在 `scripts/verify-engine-workbench.mjs` 断言两次 `frontend.personalTodos.ok` 为真且事项 ID 一致。首开创建并完成测试事项，重开后从「已完成」找到它。该脚本保持同一引擎运行且预置项目。空工作台和引擎重启由任务 1 验证。
-- [ ] 只在验收工作台内分别模拟保存前失败、真实写入后丢失回执。每次恢复原调用再重试，核对输入仍在且同一 ID 只出现一次。用 `finally` 恢复测试替换。核对撤销前后原记录一致。
-- [ ] 运行下列命令。先确认新断言能发现入口或回执缺失，再确认清单、图标和桌面验收通过，提交本项文件。后两项任务每次改动界面后都重新构建并运行同一桌面验收。
+- [x] 在 `native/desktop/frontend/verify-engine-workbench.ts` 接入 `verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reopen'): Promise<{ id: string, ok: true }>`。在 `!phase` 的面板验收后执行首开操作，在 `phase === 'notes'` 的笔记验收后执行重开操作。结果写入返回对象的 `personalTodos` 字段。
+- [x] 在 `scripts/verify-engine-workbench.mjs` 断言两次 `frontend.personalTodos.ok` 为真且事项 ID 一致。首开创建并完成测试事项，重开后从「已完成」找到它。该脚本保持同一引擎运行且预置项目。空工作台和引擎重启由任务 1 验证。
+- [x] 只在验收工作台内分别模拟保存前失败、真实写入后丢失回执。每次恢复原调用再重试，核对输入仍在且同一 ID 只出现一次。用 `finally` 恢复测试替换。核对撤销前后原记录一致。
+- [x] 运行下列命令。先确认新断言能发现入口或回执缺失，再确认清单、图标和桌面验收通过，提交本项文件。后两项任务每次改动界面后都重新构建并运行同一桌面验收。
 
 ```powershell
 ./scripts/dev.ps1 test tests/personal-todos.test.ts tests/pixel-icons.test.ts tests/settings-delete-renderer.test.ts
@@ -116,17 +116,17 @@ node scripts/verify-engine-workbench.mjs
 
 **文件与接口**　修改 `src/renderer/PersonalTodos.tsx`、`src/renderer/PersonalTodos.css` 及任务 2 的桌面验收文件。切换视图沿用同一个搜索词、筛选范围和保存操作。
 
-- [ ] 先创建两条「整理例会提纲」，分类分别为工作和学习。选「工作」、搜索「例会」并切换到看板，确认只显示工作项。把该卡片从「未设置」拖到 P1，按 ID 回读，预期 `after` 等于 `{ ...before, priority: 'P1' }`，同名学习项不变。
-- [ ] 运行桌面验收，确认缺少看板。实现优先级和状态两种分列，保留「未设置」优先级列。「全部待办」的状态看板显示未开始、进行中、完成三列。拖动只写回当前分列字段。
-- [ ] 拖入完成列，核对未完成计数减一，拖回进行中后计数恢复。重建并复跑桌面验收，通过后提交本项文件。
+- [x] 先创建两条「整理例会提纲」，分类分别为工作和学习。选「工作」、搜索「例会」并切换到看板，确认只显示工作项。把该卡片从「未设置」拖到 P1，按 ID 回读，预期 `after` 等于 `{ ...before, priority: 'P1' }`，同名学习项不变。
+- [x] 运行桌面验收，确认缺少看板。实现优先级和状态两种分列，保留「未设置」优先级列。「全部待办」的状态看板显示未开始、进行中、完成三列。拖动只写回当前分列字段。
+- [x] 拖入完成列，核对未完成计数减一，拖回进行中后计数恢复。重建并复跑桌面验收，通过后提交本项文件。
 
 ## Task 4 · 用月历安排日期
 
 **文件与接口**　沿用任务 3 的文件。侧栏小月历和主区月历按同一条待办的 `dueDate` 展示。
 
-- [ ] 先测从小月历选一天新增、月历空白日新建及跨月拖动。按 ID 回读应得到 `{ ...before, dueDate: tomorrow }`。运行桌面验收，确认缺少月历。
-- [ ] 实现月份切换、指定日期筛选、日期预填和拖动改期。无日期事项保留在清单和看板中。保存后重新计算分组和计数。
-- [ ] 按规格复跑三条验收示例，补测清空日期、取消编辑和搜索后切换视图。重建并复跑桌面验收，通过后提交本项文件。
+- [x] 先测从小月历选一天新增、月历空白日新建及跨月拖动。按 ID 回读应得到 `{ ...before, dueDate: tomorrow }`。运行桌面验收，确认缺少月历。
+- [x] 实现月份切换、指定日期筛选、日期预填和拖动改期。无日期事项保留在清单和看板中。保存后重新计算分组和计数。
+- [x] 按规格复跑三条验收示例，补测清空日期、取消编辑和搜索后切换视图。重建并复跑桌面验收，通过后提交本项文件。
 
 ## 交付核对
 
@@ -138,5 +138,5 @@ cargo test --locked --manifest-path native/Cargo.toml --workspace
 node scripts/verify-desktop.mjs
 ```
 
-- [ ] 核对完整测试和桌面验收报告。`verify-desktop.mjs` 应依次通过前端、连接真实引擎的工作台和生命周期验证。分别在 1460 × 960、1100 × 720 下检查侧栏或抽屉、清单、看板和日期格的显示与实际操作。失败项与基线对照，记录真实结果。
-- [ ] 完成独立审查、PR、检查与合并。保护未完成工作，按最终 `main` 运行 `./scripts/dev.ps1 start`。核对 `mixcat-desktop` 的进程路径、启动时间和 `.runtime/client/desktop/logs/desktop.log` 中最新的 `desktop ready pid=… chromium=…`。确认连接的 `mixcat-engine` 也包含本次改动，再验证正式客户端的待办入口和保存结果。
+- [x] 核对完整测试和桌面验收报告。`verify-desktop.mjs` 应依次通过前端、连接真实引擎的工作台和生命周期验证。分别在 1460 × 960、1100 × 720 下检查侧栏或抽屉、清单、看板和日期格的显示与实际操作。失败项与基线对照，记录真实结果。
+- 完成独立审查、PR、检查与合并。保护未完成工作，按最终 `main` 运行 `./scripts/dev.ps1 start`。核对 `mixcat-desktop` 的进程路径、启动时间和 `.runtime/client/desktop/logs/desktop.log` 中最新的 `desktop ready pid=… chromium=…`。确认连接的 `mixcat-engine` 也包含本次改动，再验证正式客户端的待办入口和保存结果。
