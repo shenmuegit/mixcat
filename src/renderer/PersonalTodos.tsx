@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { PersonalTodo } from '../shared/personal-todos';
 import type { AppCommand } from '../shared/types';
@@ -13,6 +13,7 @@ type Props = { active: boolean; sidebar: HTMLElement | null; execute: Execute; o
 type Field = 'title' | 'priority' | 'status' | 'category' | 'dueDate';
 type Draft = { item: PersonalTodo; focus: Field; creating: boolean };
 type Notice = { message: string; undo?: PersonalTodo };
+const views = ['清单', '看板'] as const;
 const scopes = ['全部待办', '今日到期', '已逾期', '已完成'] as const;
 const statusKeys = Object.keys(statuses) as PersonalTodo['status'][];
 
@@ -130,6 +131,9 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
   const today = useToday(active);
   const [items, setItems] = useState<PersonalTodo[] | null>(null);
   const [filter, setFilter] = useState<string>('全部待办');
+  const [view, setView] = useState<typeof views[number]>('清单');
+  const [byStatus, setByStatus] = useState(false);
+  const dragging = useRef<string | null>(null);
   const [query, setQuery] = useState('');
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -179,11 +183,13 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
 
   const matching = items.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
   const visible = matching.filter(t => matchesFilter(t, filter, today));
+  const cards = byStatus && filter === '全部待办' ? matching : visible;
   const groups = filter === '已完成' ? new Map([['已完成', visible]]) : groupTodos(visible, today);
   const heading = /^\d{4}-/.test(filter) ? shortDate(filter) : filter;
 
   function select(value: string) {
     setFilter(value);
+    setView('清单');
     onSelect?.();
   }
   function create(defaults: Partial<PersonalTodo> = {}) {
@@ -241,6 +247,72 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
       <small>{items!.filter(t => matchesFilter(t, value, today)).length}</small>
     </button></li>;
   }
+  function draggable(item: PersonalTodo) {
+    return {
+      draggable: !pending,
+      onDragStart(event: DragEvent) {
+        dragging.current = item.id;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('application/x-mixcat-todo', item.id);
+      },
+      onDragEnd() { dragging.current = null; },
+    };
+  }
+  function dropTarget(change: Partial<Pick<PersonalTodo, 'priority' | 'status'>>) {
+    return {
+      onDragOver(event: DragEvent) {
+        if (!dragging.current || pending) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        event.currentTarget.classList.add('todo-drop');
+      },
+      onDragLeave(event: DragEvent) {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+          event.currentTarget.classList.remove('todo-drop');
+        }
+      },
+      onDrop(event: DragEvent) {
+        event.preventDefault();
+        event.currentTarget.classList.remove('todo-drop');
+        const item = items!.find(row => row.id === dragging.current);
+        dragging.current = null;
+        if (!item || pending || (change.priority === item.priority || change.status === item.status)) return;
+        void save({ ...item, ...change }, item);
+      },
+    };
+  }
+  function board() {
+    const lanes = byStatus
+      ? statusKeys.map(status => ({ key: status, label: <Status value={status} />, change: { status },
+        records: cards.filter(t => t.status === status) }))
+      : [...priorities, null].map(priority => ({ key: priority ?? 'none', label: priority ? <Priority value={priority} /> : '未设置',
+        change: { priority }, records: cards.filter(t => t.priority === priority) }));
+    return <>
+      <div className="todo-board-controls" role="group" aria-label="看板分列">
+        <button aria-pressed={!byStatus} onClick={() => setByStatus(false)}>优先级</button>
+        <button aria-pressed={byStatus} onClick={() => setByStatus(true)}>进行状态</button>
+      </div>
+      <div className="todo-board">
+        {lanes.map(({ key, label, change, records }) =>
+          <section className="todo-lane" key={key} data-lane={key} {...dropTarget(change)}>
+            <div className="todo-lane-heading">
+              {label}<small>{records.length}</small>
+              <button className="todo-add" aria-label={`在${byStatus ? statuses[key as PersonalTodo['status']] : key === 'none' ? '未设置' : key}列添加待办`}
+                disabled={pending} onClick={() => create(change)}><Icon name="plus" size={16} /></button>
+            </div>
+            {records.map(item =>
+              <article key={item.id} className="todo-ticket" data-id={item.id} {...draggable(item)}>
+                <div className="todo-label">{checkbox(item)}{title(item)}</div>
+                <footer>
+                  {byStatus ? <Priority value={item.priority} /> : <Status value={item.status} />}
+                  {item.dueDate && <DateLabel item={item} today={today} />}
+                </footer>
+              </article>)}
+            {!records.length && <p className="todo-empty">拖到这里</p>}
+          </section>)}
+      </div>
+    </>;
+  }
   return <>
     {sidebar && createPortal(<div className="todo-sidebar">
       <header className="todo-sidebar-heading"><h2>个人待办</h2></header>
@@ -258,10 +330,13 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
           <button className="button primary" disabled={pending} onClick={() => create()}><Icon name="plus" size={16} />新建待办</button>
         </div>
         <div className="todo-tabs">
-          <button aria-pressed="true"><TodoIcon name="全部待办" />清单</button>
-          <small>{visible.length} 项</small>
+          {views.map(tab => <button key={tab} aria-pressed={view === tab} onClick={() => setView(tab)}>
+            <TodoIcon name={tab === '清单' ? '全部待办' : tab} />{tab}
+          </button>)}
+          <small>{view === '看板' ? cards.length : visible.length} 项</small>
         </div>
         {error && !draft && <div className="inline-error" role="alert">{error}</div>}
+        {view === '看板' ? board() : <>
         {filter !== '已完成' && <form className="todo-quick" onSubmit={submit}>
           <Icon name="plus" size={18} />
           <input ref={quick} aria-label="添加待办" placeholder="添加待办，按回车保存" value={text}
@@ -290,6 +365,7 @@ export function PersonalTodos({ active, sidebar, execute, onSelect }: Props) {
               </div>)}
             </section>;
           })}
+        </>}
       </div>
       {notice && !draft && <div className="todo-notice" role="status">{notice.message}
         {notice.undo && <button disabled={pending} onClick={() => void save(notice.undo!)}>撤销</button>}

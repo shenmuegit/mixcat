@@ -63,6 +63,53 @@ async function verifyRetry(api: DesktopApi, committed: boolean) {
   check(result.personalTodos?.filter(t => t.title === text).length === 1, '重试只写入一次');
 }
 
+async function drag(selector: string, target: string) {
+  const source = await until(() => element(selector), selector);
+  const destination = await until(() => element(target), target);
+  const dataTransfer = new DataTransfer();
+  for (const [node, event] of [[source, 'dragstart'], [destination, 'dragover'], [destination, 'drop'], [source, 'dragend']] as const) {
+    node.dispatchEvent(new DragEvent(event, { bubbles: true, cancelable: true, dataTransfer }));
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  }
+}
+
+async function verifyBoard(api: DesktopApi, list: () => Promise<PersonalTodo[]>) {
+  const work: PersonalTodo = { id: crypto.randomUUID(), title: '同名例会', status: 'todo', category: '工作', priority: null, dueDate: null };
+  const study: PersonalTodo = { ...work, id: crypto.randomUUID(), category: '学习' };
+  for (const item of [work, study]) {
+    await api.command({ id: crypto.randomUUID(), command: { type: 'save_personal_todo', item } });
+  }
+  // Produce an ordinary UI write so the list also includes both seeded rows.
+  (await input(quick, '看板筛选对照')).form!.requestSubmit();
+  await until(() => element(row, work.title), '加载同名待办');
+  await click('.todo-sidebar button[aria-label="工作"]');
+  const search = await input('input[aria-label="搜索待办"]', '同名');
+  await click('.todo-tabs button', '看板');
+  const card = `.todo-ticket[data-id="${work.id}"]`;
+  await until(() => element(card), '工作卡片');
+  check(search.value === '同名' && document.querySelectorAll('.todo-ticket').length === 1, '保留搜索和分类');
+  await drag(card, '.todo-lane[data-lane="P1"]');
+  await until(() => element('.todo-lane[data-lane="P1"] ' + card), '拖动优先级');
+  const saved = (await list()).find(t => t.id === work.id);
+  check(saved?.priority === 'P1' && saved.category === '工作' && saved.status === 'todo' && saved.dueDate === null, '只改动优先级');
+  await click('button[aria-label="清空待办搜索"]');
+  await click(all);
+  await click('.todo-tabs button', '看板');
+  await click('.todo-board-controls button', '进行状态');
+  const count = () => Number(document.querySelector(all + ' small')?.textContent);
+  const pending = count();
+  await drag(card, '.todo-lane[data-lane=done]');
+  await until(() => element('.todo-lane[data-lane=done] ' + card), '标记完成');
+  check(count() === pending - 1, '完成计数');
+  await drag(card, '.todo-lane[data-lane=doing]');
+  await until(() => element('.todo-lane[data-lane=doing] ' + card), '恢复进行中');
+  const items = await list();
+  check(count() === pending && items.find(t => t.id === work.id)?.status === 'doing', '恢复未完成计数');
+  const other = items.find(t => t.id === study.id);
+  check(other?.priority === null && other.status === 'todo' && other.category === '学习', '同名待办保持不变');
+  await click('.todo-tabs button', '清单');
+}
+
 // Runs in the native verification workbench only, with the same engine across launches.
 export async function verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reopen') {
   await click('.icon-rail button[aria-label="待办"]');
@@ -109,5 +156,6 @@ export async function verifyPersonalTodos(api: DesktopApi, step: 'open' | 'reope
   await until(() => !element(selector), '完成示例');
   await verifyRetry(api, false);
   await verifyRetry(api, true);
-  return { ok: true, id: created.id };
+  await verifyBoard(api, list);
+  return { ok: true, id: created.id, board: true };
 }

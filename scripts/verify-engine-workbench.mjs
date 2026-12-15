@@ -334,6 +334,7 @@ async function verify() {
     if (phase === 'reopen') assert.equal(frontend.personalTodos.id, summary.launches[0].frontend.personalTodos.id);
     if (phase === 'reopen') assert.ok(frontend.notes, 'Missing notes and shared document checks');
     if (phase === 'open') {
+      assert.equal(frontend.personalTodos.board, true, 'Missing todo board interaction');
       assert.equal(frontend.panels?.audioMetadata, true);
       assert.equal(frontend.panels?.attachment, true);
       assert.equal(frontend.panels?.videoPlayback,true);

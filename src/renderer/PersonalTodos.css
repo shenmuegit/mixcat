@@ -114,3 +114,30 @@
   .todo-sidebar-heading { margin-bottom: 3px; }
   .todo-sidebar h3 { margin-top: 9px; padding-top: 10px; }
 }
+
+.todo-board-controls {
+  background: var(--theme-chrome); display: flex; width: fit-content; margin: 20px 0 14px auto;
+  gap: 2px; border-radius: 8px; padding: 3px;
+}
+.personal-todos .todo-board-controls button { padding: 4px 10px; font-size: 13px; color: var(--theme-muted); }
+.personal-todos .todo-board-controls button[aria-pressed=true] {
+  background: var(--theme-sidebar); color: var(--theme-text); box-shadow: 0 1px 3px #17192119; font-weight: 600;
+}
+.todo-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.todo-lane {
+  background: var(--theme-chrome); padding: 6px 8px 9px; min-height: 260px;
+  display: flex; flex-direction: column; gap: 8px; border-radius: 11px;
+}
+.todo-lane-heading { display: flex; align-items: center; font-size: 13px; font-weight: 600; padding-left: 4px; gap: 8px; }
+.todo-lane-heading .todo-add { margin-left: auto; color: var(--theme-muted); }
+.todo-ticket {
+  padding: 10px; background: var(--theme-sidebar); box-shadow: 0 1px 3px #19223514;
+  border: 1px solid var(--theme-line); border-radius: 8px; cursor: grab;
+}
+.todo-ticket:hover { border-color: var(--theme-border-strong); }
+.todo-ticket .todo-label { align-items: flex-start; padding: 0; gap: 8px; }
+.todo-ticket .todo-check { margin-top: 2px; }
+.todo-ticket .todo-title { padding: 0; }
+.todo-ticket footer { display: flex; gap: 7px 12px; margin: 7px 0 0 25px; flex-wrap: wrap; color: var(--theme-muted); }
+.todo-ticket time { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.personal-todos .todo-drop { background: var(--theme-accent-bg); outline: 2px dashed var(--theme-accent); outline-offset: -2px; }
