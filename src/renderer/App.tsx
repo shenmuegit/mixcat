@@ -1,6 +1,7 @@
 import { Icon, MixcatMark } from './Icon';
 import { PixelIcon, type PixelIconName } from './PixelIcon';
 import { AccountAccessCard } from './AccountAccessCard';
+import { AgentRuntimeSettings } from './AgentRuntimeSettings';
 import { EngineAutostartSettings } from './EngineAutostartSettings';
 import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
 import { Dialog } from './Dialog';
@@ -15,7 +16,7 @@ import { ProjectWorkspace, confirmProjectNavigation } from './ProjectManagement'
 import type { ReviewAction } from './HumanReviews';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import type { AppCommand, AppReply, AppSnapshot, ProjectSummary, RuntimeStatus } from '../shared/types';
+import type { AgentRuntimeState, AppCommand, AppReply, AppSnapshot, ProjectSummary, RuntimeStatus } from '../shared/types';
 import { BUILTIN_TEMPLATES, type BuiltinTemplateId } from '../shared/templates';
 import { TemplateSetup } from './TemplateSetup';
 import { applyTheme, readTheme } from './theme';
@@ -214,7 +215,7 @@ const appearanceThemes = [
   { value: 'violet', label: '紫蓝 · 霓光', icon: 'sparkles' },
 ] as const;
 
-export function Settings({ account, execute, busy }: { account: RuntimeStatus | null; execute: Execute; busy: boolean }) {
+export function Settings({ account, agentRuntime = null, execute, busy }: { account: RuntimeStatus | null; agentRuntime?: AgentRuntimeState | null; execute: Execute; busy: boolean }) {
   const authenticated = !!account?.connected && !!account.authenticated;
   const [loginCommandError, setLoginCommandError] = useState<string | null>(null);
   const [theme, setTheme] = useState(readTheme);
@@ -233,7 +234,7 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
       if (isCurrent()) setThemeError(`主题偏好未保存：${messageOf(error)}`);
     }
   }
-  const [panel, setPanel] = useState<'appearance' | 'startup' | 'account'>('appearance');
+  const [panel, setPanel] = useState<'appearance' | 'startup' | 'runtime' | 'account'>('appearance');
   const accountLogin = account?.login;
   async function changeAccountLogin(command: Extract<AppCommand, { type: 'login' | 'cancel_account_login' }>) {
     setLoginCommandError(null);
@@ -246,6 +247,7 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
       <nav className="settings-navigation" aria-label="设置分区">
         <button type="button" aria-current={panel === 'appearance' ? 'page' : undefined} onClick={() => setPanel('appearance')}>外观</button>
         <button type="button" aria-current={panel === 'startup' ? 'page' : undefined} onClick={() => setPanel('startup')}>启动</button>
+        <button type="button" aria-current={panel === 'runtime' ? 'page' : undefined} onClick={() => setPanel('runtime')}>Agent 运行时</button>
         <button type="button" aria-current={panel === 'account' ? 'page' : undefined} onClick={() => setPanel('account')}>Codex 账号</button>
       </nav>
       <section className="appearance-settings" aria-labelledby="appearance-heading" hidden={panel !== 'appearance'}>
@@ -266,6 +268,10 @@ export function Settings({ account, execute, busy }: { account: RuntimeStatus | 
       <section className="appearance-settings engine-autostart-settings" aria-labelledby="startup-heading" hidden={panel !== 'startup'}>
         <h2 id="startup-heading">启动</h2>
         <EngineAutostartSettings active={panel === 'startup'} />
+      </section>
+      <section className="appearance-settings agent-runtime-settings" aria-labelledby="agent-runtime-heading" hidden={panel !== 'runtime'}>
+        <h2 id="agent-runtime-heading">Agent 运行时</h2>
+        <AgentRuntimeSettings agentRuntime={agentRuntime} execute={execute} busy={busy} />
       </section>
       <AccountAccessCard title="Codex 账号" actionLabel="登录 Codex" settings hidden={panel !== 'account'} disabled={busy}
         phase={authenticated ? 'authenticated' : accountLogin?.phase ?? 'idle'} identity={account?.accountLabel}
@@ -533,7 +539,7 @@ export default function App() {
     setCompactSidebarOpen(false);
     sidebarToggle.current?.focus({ preventScroll: true });
   }
-  const settingsPage = <Settings account={snapshot?.account ?? null} execute={execute} busy={busy} />;
+  const settingsPage = <Settings account={snapshot?.account ?? null} agentRuntime={snapshot?.agentRuntime ?? null} execute={execute} busy={busy} />;
   const errorBanner = error && <div className="error-banner" role="alert"><span><strong>操作未完成</strong>{error}</span>
     {failure?.command?.type === 'configure_template' && section === 'projects' && openProject && failure.command.projectId === snapshot?.selected?.project.id && <button className="button secondary compact" disabled={busy} onClick={() => void execute(failure.command!)}>重试配置</button>}
     <button className="icon-button dialog-close" aria-label="关闭错误提示" onClick={dismissError}><Icon name="close" size={16} /></button>

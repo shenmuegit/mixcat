@@ -102,7 +102,9 @@ pub fn validate_task(state: &Value, task_id: &str) -> Result<(), String> {
         crate::attachments::validate_inputs(state, parts, fixed)?;
     }
     if task["nodeSnapshot"]["id"] != node_id
-        || !matches!(task["mode"].as_str(), Some("codex" | "demo"))
+        || !task["mode"]
+            .as_str()
+            .is_some_and(crate::agent_protocol::AgentId::is_valid_mode)
         || task["mode"] != state["project"]["mode"]
         || !task["terminal"].is_null()
         || !task["nativeInput"].is_null() && !task["nativeInput"].is_array()
@@ -252,7 +254,10 @@ pub fn enqueue(state: &mut Value, command: &Value) -> Result<String, String> {
     if command["projectId"] != state["project"]["id"] {
         return Err("找不到项目。".into());
     }
-    if !matches!(command["mode"].as_str(), Some("codex" | "demo")) {
+    if !command["mode"]
+        .as_str()
+        .is_some_and(crate::agent_protocol::AgentId::is_valid_mode)
+    {
         return Err("执行模式不正确。".into());
     }
     let context = command
@@ -657,10 +662,15 @@ pub fn record_session(
     let mut item = provenance;
     item["id"] = json!(format!("provenance:{task_id}:{attempt}:{resume}"));
     item["type"] = json!("executionProvenance");
+    let runtime_label = item["native"]["displayName"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Codex");
     item["text"] = json!(format!(
-        "执行来源：请求模型 {}；原生模型回执 {}；Codex {}。",
+        "执行来源：请求模型 {}；原生模型回执 {}；{} {}。",
         item["requestedModel"].as_str().unwrap_or("原生默认"),
         item["actualModel"].as_str().unwrap_or("未知"),
+        runtime_label,
         item["native"]["version"].as_str().unwrap_or("版本未知")
     ));
     record_item(state, index, &item, true);

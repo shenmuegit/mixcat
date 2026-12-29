@@ -151,3 +151,36 @@ fn the_os_lease_and_private_record_are_scoped_to_the_workspace_and_current_user(
     assert!(EngineLease::acquire(&root).is_ok());
     assert!(state_directory(Path::new("C:\\")).is_err());
 }
+
+#[test]
+fn agent_executable_prefers_configured_override_and_rejects_missing_paths() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.runtime/verification")
+        .join(format!("agent-exe-{}", random_hex_32_bytes().unwrap()));
+    fs::create_dir_all(&directory).unwrap();
+    let fake = directory.join("agy-test.cmd");
+    fs::write(&fake, "@echo off\r\n").unwrap();
+
+    let canonical_fake = fs::canonicalize(&fake).unwrap();
+    let resolved = agent_executable(
+        "MIXCAT_TEST_UNSET_AGENT_BIN",
+        "definitely-missing-agent-bin",
+        Some(&fake),
+    );
+    assert_eq!(resolved, Some(canonical_fake.clone()));
+
+    let via_preset = antigravity_executable(Some(&fake));
+    assert_eq!(via_preset, Some(canonical_fake));
+
+    let missing = directory.join("does-not-exist.cmd");
+    assert_eq!(
+        agent_executable(
+            "MIXCAT_TEST_UNSET_AGENT_BIN",
+            "definitely-missing-agent-bin",
+            Some(&missing)
+        ),
+        None
+    );
+
+    let _ = fs::remove_dir_all(&directory);
+}

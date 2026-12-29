@@ -148,6 +148,33 @@ pub fn validate(method: &str, params: &Value, response: &Value) -> Result<Value,
             }
             Ok(response.clone())
         }
+        "acp/requestPermission" => {
+            require_shape(response, &["outcome", "_meta"], &["outcome"])?;
+            let outcome = &response["outcome"];
+            match outcome["outcome"].as_str() {
+                Some("cancelled") => {
+                    require_shape(outcome, &["outcome"], &["outcome"])?;
+                    Ok(response.clone())
+                }
+                Some("selected") => {
+                    require_shape(outcome, &["outcome", "optionId"], &["outcome", "optionId"])?;
+                    let chosen = outcome["optionId"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .ok_or("批准决定必须来自本次请求提供的选项。")?;
+                    let valid = params["options"].as_array().is_some_and(|options| {
+                        options
+                            .iter()
+                            .any(|option| option["optionId"].as_str() == Some(chosen))
+                    });
+                    if !valid {
+                        return Err("批准决定必须来自本次请求提供的选项。".into());
+                    }
+                    Ok(response.clone())
+                }
+                _ => Err("原生响应字段不正确。".into()),
+            }
+        }
         _ => Err("这个请求需要尚未接入的宿主能力，不能提交人工响应。".into()),
     }
 }
@@ -608,5 +635,38 @@ mod tests {
             &json!({"decision":0})
         )
         .is_err());
+    }
+
+    #[test]
+    fn native_responses_acp_permission_accepts_only_advertised_options_or_cancelled() {
+        let params = json!({
+            "options": [
+                { "optionId": "allow-once", "name": "允许一次", "kind": "allow_once" },
+                { "optionId": "reject-once", "name": "拒绝", "kind": "reject_once" }
+            ]
+        });
+        for response in [
+            json!({ "outcome": { "outcome": "selected", "optionId": "allow-once" } }),
+            json!({ "outcome": { "outcome": "selected", "optionId": "reject-once" }, "_meta": null }),
+            json!({ "outcome": { "outcome": "cancelled" } }),
+        ] {
+            assert_eq!(
+                validate("acp/requestPermission", &params, &response).unwrap(),
+                response
+            );
+        }
+        for invalid in [
+            json!({ "outcome": { "outcome": "selected", "optionId": "invented" } }),
+            json!({ "outcome": { "outcome": "selected", "optionId": "" } }),
+            json!({ "outcome": { "outcome": "selected" } }),
+            json!({ "outcome": { "outcome": "cancelled", "optionId": "allow-once" } }),
+            json!({ "outcome": { "outcome": "approved" } }),
+            json!({ "outcome": { "outcome": "cancelled" }, "extra": true }),
+        ] {
+            assert!(
+                validate("acp/requestPermission", &params, &invalid).is_err(),
+                "invalid ACP permission response accepted: {invalid}"
+            );
+        }
     }
 }

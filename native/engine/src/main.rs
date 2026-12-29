@@ -1,3 +1,4 @@
+mod agent_protocol;
 mod attachments;
 mod canvases;
 mod capabilities;

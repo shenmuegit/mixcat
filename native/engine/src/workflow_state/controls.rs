@@ -15,8 +15,9 @@ pub fn is_user_message(state: &Value, task: &Value) -> bool {
 
 pub fn steering_target<'a>(state: &'a Value, task: &Value) -> Option<&'a Value> {
     let node_id = task["nodeId"].as_str()?;
+    let mode = state["project"]["mode"].as_str()?;
     let context = &task["workContext"];
-    if state["project"]["mode"] != "codex"
+    if !crate::agent_protocol::AgentId::is_native_mode(mode)
         || state["stopRequested"] == true
         || task["status"] != "queued"
         || !task["steering"].is_null()
@@ -42,7 +43,7 @@ pub fn steering_target<'a>(state: &'a Value, task: &Value) -> Option<&'a Value> 
             && other["status"] == "running"
             && other["turnId"].as_str().is_some_and(|s| !s.is_empty())
             && other["threadId"].is_string()
-            && other["threadId"] == node["threads"]["codex"]
+            && other["threadId"] == node["threads"][mode]
             && other["pauseRequested"] != true
             && other["stopRequested"] != true
     })
@@ -96,7 +97,7 @@ fn update_entry(state: &mut Value, index: usize, status: &str) {
 pub fn finish_steering(
     state: &mut Value,
     params: &Value,
-    result: Result<Value, mixcat_engine::codex::CodexError>,
+    result: Result<Value, crate::agent_protocol::AgentError>,
     stopped: bool,
 ) -> Result<bool, String> {
     let index = task_index(

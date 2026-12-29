@@ -16,6 +16,10 @@ fn normalized(mut result: Value) -> Value {
         .expect("AppReply.snapshot");
     assert!(snapshot.remove("generation").unwrap().is_u64());
     assert!(snapshot.remove("revision").unwrap().is_u64());
+    assert_eq!(
+        snapshot.remove("agentRuntime").unwrap()["active"],
+        "codex"
+    );
     result
 }
 

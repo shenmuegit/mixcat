@@ -62,6 +62,7 @@
   "search_project_items": ["projectId","query","type"],
   "send_feed_message": ["collectionId","input","requestId","type"],
   "send_message": ["input","mode","nodeId","projectId","type","work_context"],
+  "set_agent_runtime": ["agent","executable","type"],
   "set_feed_notion_target": ["collectionId","expectedRevision","pageId","requestId","type","workspaceId"],
   "set_feed_schedule": ["collectionId","expectedRevision","requestId","schedule","type"],
   "snapshot": ["background","projectId","type"],

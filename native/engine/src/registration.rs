@@ -98,7 +98,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn initialize(root: &Path, command: &Value) -> Result<Value, String> {
+fn initialize(root: &Path, command: &Value, default_mode: &str) -> Result<Value, String> {
     let demo = command["type"] == "create_demo";
     let name = if demo {
         "发布清单 · 演练项目"
@@ -142,7 +142,8 @@ fn initialize(root: &Path, command: &Value) -> Result<Value, String> {
             )?;
         }
     }
-    state["project"] = json!({"id":id()?,"name":name,"root":root,"status":"idle","mode":if demo{"demo"}else{"codex"},"updatedAt":now()});
+    let mode = if demo { "demo" } else { default_mode };
+    state["project"] = json!({"id":id()?,"name":name,"root":root,"status":"idle","mode":mode,"updatedAt":now()});
     if let Some(template) = command.get("template").filter(|_| !demo) {
         state["project"]["template"] = template.clone();
     }
@@ -166,6 +167,7 @@ pub fn register(
     root: &Path,
     command: &Value,
     unavailable: bool,
+    default_mode: &str,
 ) -> Result<(ProjectStore, bool), String> {
     let ignore = root.join(".mixcat/.gitignore");
     check_path(&ignore)?;
@@ -192,7 +194,8 @@ pub fn register(
         let store = ProjectStore::open(root).map_err(|e| e.to_string())?;
         return Ok((store, false));
     }
-    ProjectStore::register(root, || initialize(root, command)).map_err(|e| e.to_string())
+    ProjectStore::register(root, || initialize(root, command, default_mode))
+        .map_err(|e| e.to_string())
 }
 
 pub fn catalog(workbench: &Path) -> Result<Vec<PathBuf>, String> {
