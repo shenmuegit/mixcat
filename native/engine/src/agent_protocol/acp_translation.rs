@@ -15,6 +15,38 @@ use std::{
 
 const MAX_INLINE_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
+pub(super) fn build_mcp_servers_json(tools: Option<(&str, &crate::mcp::Connection)>) -> Value {
+    match tools {
+        Some((name, connection)) => json!([{
+            "type": "http",
+            "name": name,
+            "url": connection.url,
+            "headers": [
+                { "name": "Authorization", "value": format!("Bearer {}", connection.token) }
+            ]
+        }]),
+        None => json!([]),
+    }
+}
+
+pub(super) fn build_feed_prompt_blocks(
+    input: &[Value],
+    prepended_instructions: Option<&str>,
+    supports_image_prompt: bool,
+) -> Result<Vec<Value>, AgentError> {
+    let mut blocks = Vec::new();
+    if let Some(instructions) = prepended_instructions.filter(|text| !text.trim().is_empty()) {
+        blocks.push(json!({
+            "type": "text",
+            "text": format!("[Mixcat 采集指令]\n{instructions}\n[/Mixcat 采集指令]"),
+        }));
+    }
+    for part in input {
+        blocks.push(convert_input_block(part, supports_image_prompt)?);
+    }
+    Ok(blocks)
+}
+
 pub(super) fn build_instructions(task: &Value, tools: Option<&crate::mcp::Connection>) -> String {
     let node = &task["nodeSnapshot"];
     let mut instructions = format!(
@@ -641,6 +673,43 @@ pub(super) fn update_catalog_from_options(cache: &mut CatalogCache, options: &[V
             cache.models = models;
         }
     }
+}
+
+pub(super) fn build_provenance_and_config(
+    profile: &AcpAgentProfile,
+    native: &super::acp_client::AcpRuntimeInfo,
+    project: &Path,
+    requested_model: Option<&str>,
+    actual_model: Option<String>,
+    requested_effort: Option<&str>,
+    resolved_effort: Option<String>,
+) -> (Value, Option<Value>) {
+    let provenance = json!({
+        "requestedModel": requested_model,
+        "actualModel": actual_model,
+        "requestedReasoningEffort": requested_effort,
+        "resolvedReasoningEffort": resolved_effort,
+        "native": {
+            "agent": profile.id.as_str(),
+            "displayName": profile.display_name,
+            "protocol": "acp-v1",
+            "executable": native.executable,
+            "version": native.version,
+            "initialize": native.initialize,
+        },
+        "skills": [],
+        "plugins": [],
+    });
+    let configuration = Some(json!({
+        "type": "sessionConfiguration",
+        "text": format!("{}（ACP v1）会话已连接。", profile.display_name),
+        "cwd": project,
+        "model": actual_model,
+        "sandbox": null,
+        "approvalPolicy": "acp-permission",
+        "activePermissionProfile": null,
+    }));
+    (provenance, configuration)
 }
 
 pub(super) fn build_catalog_json(cache: &CatalogCache) -> Value {

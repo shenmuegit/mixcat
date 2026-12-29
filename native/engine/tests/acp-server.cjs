@@ -161,12 +161,93 @@ async function serve() {
     }
   }
 
+  async function runFeedCollection(session, prompt) {
+    const server = session.mcpServers.find(entry => entry.type === 'http');
+    assert(server && server.url, 'ACP feed session must receive Mixcat Streamable HTTP MCP server');
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
+    for (const header of server.headers ?? []) headers[header.name] = header.value;
+    assert(headers.Authorization && headers.Authorization.startsWith('Bearer '), 'Feed MCP server must include Bearer token');
+
+    let seq = 0;
+    async function mcpRpc(method, params) {
+      const response = await fetch(server.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', id: ++seq, method, params }),
+        signal: AbortSignal.timeout(10000),
+      });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert(!body.error, `Unexpected Feed MCP JSON-RPC error: ${JSON.stringify(body.error)}`);
+      return body.result;
+    }
+
+    const { tools } = await mcpRpc('tools/list', {});
+    assert(tools.some(tool => tool.name === 'save_feed_result'), 'Feed MCP must expose save_feed_result');
+
+    // Intentionally send NO Codex _meta headers to verify single-run bearer + SQLite active-run binding.
+    const args = {
+      requestId: `acp-feed-req-${session.promptCount}`,
+      body: `Antigravity 信息流采集正文 #${session.promptCount}\n\n来源：ACP 实测；输入：${JSON.stringify(prompt).slice(0, 60)}`,
+      aiSummary: 'Antigravity 采集摘要',
+      sourceUrl: 'https://example.com/antigravity-feed',
+      coverage: 'full',
+    };
+    const first = await mcpRpc('tools/call', { name: 'save_feed_result', arguments: args });
+    assert(!first.isError, `save_feed_result failed: ${JSON.stringify(first)}`);
+    const receipt = JSON.parse(first.content[0].text);
+    assert.equal(receipt.accepted, true);
+    assert.equal(receipt.outcome, 'new');
+
+    const replay = await mcpRpc('tools/call', { name: 'save_feed_result', arguments: args });
+    assert(!replay.isError, `save_feed_result replay failed: ${JSON.stringify(replay)}`);
+    assert.deepEqual(JSON.parse(replay.content[0].text), receipt);
+
+    const conflict = await mcpRpc('tools/call', {
+      name: 'save_feed_result',
+      arguments: { ...args, body: '不同的冲突正文' },
+    });
+    assert.equal(conflict.isError, true, 'Conflicting save_feed_result requestId must fail');
+
+    sendUpdate(session.id, {
+      sessionUpdate: 'agent_thought_chunk',
+      content: { type: 'text', text: 'Antigravity 正在整理采集结果…' },
+    });
+
+    if (existsSync('ask-acp-permission')) {
+      const permReply = await requestPermission(session.id, '允许采集检查命令？', 'echo feed-acp');
+      appendFileSync('acp-permissions.jsonl', JSON.stringify(permReply) + '\n');
+    }
+
+    if (existsSync('hold-acp-turn')) {
+      appendFileSync('acp-turn-held', session.id + '\n');
+      const raced = await Promise.race([
+        session.cancelPromise,
+        waitForFile('release-acp-turn', session).then(ok => (ok ? 'released' : 'cancelled')),
+      ]);
+      if (raced === 'cancelled' || session.cancelled) {
+        return 'cancelled';
+      }
+    }
+
+    sendUpdate(session.id, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `Antigravity 信息流已完成采集 #${session.promptCount}` },
+    });
+    return 'end_turn';
+  }
+
   async function handlePrompt(id, params) {
     const sessionId = params.sessionId;
     const session = sessions.get(sessionId);
     if (!session) {
       return write({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown ACP session ${sessionId}` } });
     }
+    if (session.inFlight) {
+      appendFileSync('acp-steers.jsonl', JSON.stringify({ sessionId, prompt: params.prompt }) + '\n');
+      return write({ jsonrpc: '2.0', id, result: { stopReason: 'steered' } });
+    }
+    session.inFlight = true;
     session.cancelled = false;
     session.promptCount += 1;
     appendFileSync('acp-prompts.jsonl', JSON.stringify({
@@ -178,6 +259,7 @@ async function serve() {
 
     let finishPrompt;
     const cancelPromise = new Promise(resolve => { finishPrompt = resolve; });
+    session.cancelPromise = cancelPromise;
     session.cancelCurrent = () => {
       session.cancelled = true;
       finishPrompt('cancelled');
@@ -186,8 +268,15 @@ async function serve() {
     try {
       if (existsSync('enable-acp-edge-test')) {
         await runEdgeCollaboration(session, params.prompt);
+        session.inFlight = false;
         session.cancelCurrent = null;
         return write({ jsonrpc: '2.0', id, result: { stopReason: session.cancelled ? 'cancelled' : 'end_turn' } });
+      }
+      if (existsSync('enable-acp-feed-test')) {
+        const stopReason = await runFeedCollection(session, params.prompt);
+        session.inFlight = false;
+        session.cancelCurrent = null;
+        return write({ jsonrpc: '2.0', id, result: { stopReason } });
       }
 
       sendUpdate(sessionId, {
@@ -222,6 +311,7 @@ async function serve() {
         appendFileSync('acp-permissions.jsonl', JSON.stringify(permReply) + '\n');
         const outcome = permReply?.outcome?.outcome;
         if (outcome === 'cancelled' || session.cancelled) {
+          session.inFlight = false;
           session.cancelCurrent = null;
           return write({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
         }
@@ -235,6 +325,7 @@ async function serve() {
           waitForFile('release-acp-turn', session).then(ok => (ok ? 'released' : 'cancelled')),
         ]);
         if (raced === 'cancelled' || session.cancelled) {
+          session.inFlight = false;
           session.cancelCurrent = null;
           return write({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } });
         }
@@ -255,9 +346,11 @@ async function serve() {
         sessionUpdate: 'agent_message_chunk',
         content: { type: 'text', text: `执行完成${suffix}` },
       });
+      session.inFlight = false;
       session.cancelCurrent = null;
       write({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
     } catch (error) {
+      session.inFlight = false;
       session.cancelCurrent = null;
       appendFileSync('acp-edge-failure', String(error?.stack ?? error) + '\n');
       write({ jsonrpc: '2.0', id, error: { code: -32001, message: String(error?.message ?? error) } });

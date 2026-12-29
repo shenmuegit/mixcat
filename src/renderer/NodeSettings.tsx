@@ -2,10 +2,10 @@ import { COMFY_TOOLS } from '../shared/comfy';
 import { Dialog } from './Dialog';
 import { PersonalCapabilityFields } from './PersonalCapabilityFields';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { WORKFLOW_TOOLS, type CapabilityCatalog, type NodeDefinition, type NodeView, type ProjectSummary, type TaskView } from '../shared/types';
+import { agentDisplayName, WORKFLOW_TOOLS, type CapabilityCatalog, type NodeDefinition, type NodeView, type ProjectSummary, type TaskView } from '../shared/types';
 
 export type DraftNode = Omit<NodeDefinition, 'revision'> & { revision?: number };
-type NodeProject = Pick<ProjectSummary, 'name' | 'root'>;
+type NodeProject = Pick<ProjectSummary, 'name' | 'root'> & Partial<Pick<ProjectSummary, 'mode'>>;
 
 type CapabilitiesProps = { node: DraftNode; catalog?: CapabilityCatalog | null; catalogError?: string; loading?: boolean; onChange: (patch: Partial<DraftNode>) => void; onReload?: () => void; comfy?: boolean; hideReasoningDescription?: boolean; modelSource?: string };
 const toolLabels: Record<typeof WORKFLOW_TOOLS[number], string> = { get_comfy_workflow: '读取 Comfy 工作流', apply_comfy_workflow: '修改 Comfy 工作流', restore_comfy_workflow: '恢复 Comfy 工作流', inspect_comfy_nodes: '查询 Comfy 节点', run_comfy_workflow: '运行 Comfy 工作流', get_comfy_run: '读取 Comfy 运行', stop_comfy_run: '停止 Comfy 运行', get_project_context: '读取项目上下文', handoff: '交接任务', complete_task: '完成任务', update_workflow: '修改工作流', send_message: '发送节点消息', get_delivery: '查询消息投递', read_history: '读取会话历史', request_review: '向用户提问', get_review: '查询用户回答', search_project_items: '搜索项目工作项', get_project_item: '读取项目工作项', update_project_item: '维护项目工作项' };
@@ -146,7 +146,7 @@ export function NewNodeDialog({ title, project, position, relatedName, catalog, 
               <label>职责与指令<textarea aria-label="职责与指令" rows={3} value={draft.instructions} onChange={e => change({ instructions: e.target.value })} /></label>
             </div>
             <div className="node-ability-fields">
-              <CapabilityFields comfy={comfy} node={draft} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} modelSource="Codex 模型目录" />
+              <CapabilityFields comfy={comfy} node={draft} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} modelSource={`${agentDisplayName(project.mode)} 模型目录`} />
             </div>
             {relatedName && <label>关联条件 <span className="field-note">从「{relatedName}」到这个节点</span><textarea aria-label="关联条件" rows={3} placeholder="例如：成果需要独立审查时，交给此节点" value={condition} onChange={e => setCondition(e.target.value)} /><span className="field-note">保存条件说明，条件如何参与自动选择将在后续确定。</span></label>}
             <NodeProjectLocation project={project} />

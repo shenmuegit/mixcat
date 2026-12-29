@@ -7,6 +7,13 @@ export const WORKFLOW_TOOLS = ['get_project_context', 'handoff', 'complete_task'
 export type WorkflowTool = typeof WORKFLOW_TOOLS[number];
 export type NativeAgentId = 'codex' | 'antigravity';
 export type RunMode = NativeAgentId | 'demo';
+export function agentDisplayName(agent?: string | null): string {
+  return agent === 'antigravity' ? 'Antigravity' : 'Codex';
+}
+export function supportsAgentCodexPlugins(agentRuntime: AgentRuntimeState | null | undefined, agent?: NativeAgentId): boolean {
+  const active = agent ?? agentRuntime?.active ?? 'codex';
+  return agentRuntime?.providers.find(provider => provider.id === active)?.capabilities.supportsCodexPlugins ?? active === 'codex';
+}
 export interface AgentCapabilities {
   supportsSteer: boolean;
   supportsCodexPlugins: boolean;

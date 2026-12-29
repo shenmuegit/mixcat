@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { getViewportForBounds, Handle, MarkerType, Panel, Position, ReactFlow, useInternalNode, useNodesState, useUpdateNodeInternals, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
-import type { AppCommand, AppSnapshot, CapabilityCatalog, EdgeLayout, NodeDefinition, NodeStatus, NodeView, ProjectSnapshot, WorkflowEdge, WorkflowGroup } from '../shared/types';
+import { agentDisplayName, type AppCommand, type AppSnapshot, type CapabilityCatalog, type EdgeLayout, type NodeDefinition, type NodeStatus, type NodeView, type ProjectSnapshot, type WorkflowEdge, type WorkflowGroup } from '../shared/types';
 import { EditableEdge } from './EditableEdge';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
@@ -22,6 +22,7 @@ import { commandMessage, type Execute } from './execute-command';
 type WorkflowNode = Node<{
   node: NodeView;
   model: string | null;
+  agentLabel?: string;
   foreground?: boolean;
   updatesAvailable?: boolean;
   snapshotReplayEpoch?: number;
@@ -154,7 +155,7 @@ function ConversationNode({ id, data, selected }: NodeProps<WorkflowNode>) {
       <Status value={node.status} motion={motion.status} />
     </div>
     <h3>{node.name}</h3>
-    <p>{node.instructions || '独立 Codex 会话'}</p>
+    <p>{node.instructions || `独立 ${data.agentLabel ?? 'Codex'} 会话`}</p>
     {data.model && <div className="node-model" title={data.model}>{data.model}</div>}
     <Handle type="source" position={Position.Right} isConnectable={false} />
     <Handle id="return-source" type="source" position={Position.Bottom} style={{ left: '38%' }} isConnectable={false} />
@@ -234,7 +235,7 @@ export function Workbench({ snapshot, snapshotReplayEpoch = 0, runtime, execute,
   const menuTrigger = useRef<HTMLElement | null>(null);
   useActionMenuPosition(menuRef, menu);
   const [creation, setCreation] = useState<{ position: NodeDefinition['position']; relatedTo?: string } | null>(null);
-  useEffect(() => { if (creation) void reloadCatalog(); return () => { catalogRequest.current++; }; }, [!!creation]);
+  useEffect(() => { if (creation) void reloadCatalog(); return () => { catalogRequest.current++; }; }, [!!creation, project.mode]);
   useEffect(() => { if (workRequest) { setSelectedId(workRequest.nodeId); setDetailsOpen(true); } }, [workRequest?.id]);
   const [edgeDraft, setEdgeDraft] = useState<WorkflowEdge | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
@@ -339,9 +340,9 @@ export function Workbench({ snapshot, snapshotReplayEpoch = 0, runtime, execute,
       type: 'conversation',
       zIndex: 5,
       // The card and configuration use the same model before and after an inherited model is saved.
-      data: { node, model: nodeConfigModel(node, snapshot.tasks) },
+      data: { node, model: nodeConfigModel(node, snapshot.tasks), agentLabel: agentDisplayName(project.mode) },
     })));
-  }, [snapshot.nodes, snapshot.tasks, pendingMoves, setNodes]);
+  }, [snapshot.nodes, snapshot.tasks, project.mode, pendingMoves, setNodes]);
   useEffect(() => {
     if (restoredView.current || (fitInitialLayout && obscured) || !flow.current || !nodes.length || nodes.some(node => !node.measured?.width || !node.measured?.height)) return;
     const instance = flow.current, first = nodes.find(node => node.id === selectedId) ?? nodes[0];

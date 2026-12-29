@@ -103,10 +103,10 @@ pub fn load_projects(root: &Path) -> Result<Catalog, String> {
     })
 }
 
-pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentId) -> &str {
+pub fn has_unfinished_work(state: &Value) -> bool {
     let persisted = state["project"]["mode"].as_str().unwrap_or("codex");
     if persisted == "demo" {
-        return "demo";
+        return false;
     }
     let has_pending_reviews = state["humanReviews"]
         .as_array()
@@ -119,7 +119,15 @@ pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentI
             )
         })
     });
-    if has_pending_reviews || has_unfinished_tasks {
+    has_pending_reviews || has_unfinished_tasks
+}
+
+pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentId) -> &str {
+    let persisted = state["project"]["mode"].as_str().unwrap_or("codex");
+    if persisted == "demo" {
+        return "demo";
+    }
+    if has_unfinished_work(state) {
         persisted
     } else {
         active_agent.as_str()
@@ -150,6 +158,13 @@ impl Project {
 
     pub fn id(&self) -> &str {
         self.state()["project"]["id"].as_str().unwrap()
+    }
+
+    pub fn is_busy_for_runtime_switch(&self) -> bool {
+        match self {
+            Self::Snapshot(state) => has_unfinished_work(state),
+            Self::Owned(workflow) => workflow.is_busy_for_runtime_switch(),
+        }
     }
 
     pub fn summary_for(&self, active_agent: crate::agent_protocol::AgentId) -> Value {

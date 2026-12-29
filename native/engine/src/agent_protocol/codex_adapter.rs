@@ -11,32 +11,39 @@ pub struct CodexAgentSession {
 }
 
 impl CodexAgentSession {
-    pub fn connect(
+    pub fn connect_at(
         workbench: &Path,
         project: &Path,
+        home: &Path,
         executable: Option<&Path>,
         on_event: impl Fn(AgentEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        let inner = NativeSession::connect_with_executable(workbench, project, executable, move |event| {
-            let translated = match event {
-                CodexEvent::Notification { method, params } => {
-                    AgentEvent::Notification { method, params }
-                }
-                CodexEvent::ServerRequest {
-                    id,
-                    method,
-                    params,
-                    token,
-                } => AgentEvent::ServerRequest {
-                    id,
-                    method,
-                    params,
-                    token: AgentRequestToken::Codex(token),
-                },
-                CodexEvent::Disconnected { message } => AgentEvent::Disconnected { message },
-            };
-            on_event(translated);
-        })?;
+        let inner = NativeSession::connect_at_with_executable(
+            workbench,
+            project,
+            home,
+            executable,
+            move |event| {
+                let translated = match event {
+                    CodexEvent::Notification { method, params } => {
+                        AgentEvent::Notification { method, params }
+                    }
+                    CodexEvent::ServerRequest {
+                        id,
+                        method,
+                        params,
+                        token,
+                    } => AgentEvent::ServerRequest {
+                        id,
+                        method,
+                        params,
+                        token: AgentRequestToken::Codex(token),
+                    },
+                    CodexEvent::Disconnected { message } => AgentEvent::Disconnected { message },
+                };
+                on_event(translated);
+            },
+        )?;
         Ok(Self { inner })
     }
 }
@@ -63,9 +70,29 @@ impl AgentSession for CodexAgentSession {
         self.inner.prepare(task, project, tools)
     }
 
+    fn prepare_feed(
+        &self,
+        run: &Value,
+        workspace: &Path,
+        tools: &crate::mcp::Connection,
+    ) -> Result<PreparedThread, String> {
+        self.inner.prepare_feed(run, workspace, tools)
+    }
+
     fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, AgentError> {
         self.inner
             .start_turn(task, thread_id)
+            .map_err(AgentError::from)
+    }
+
+    fn start_feed_turn(
+        &self,
+        thread_id: &str,
+        input: Vec<Value>,
+        model: &Value,
+    ) -> Result<String, AgentError> {
+        self.inner
+            .launch(thread_id, input, model)
             .map_err(AgentError::from)
     }
 
@@ -91,6 +118,12 @@ impl AgentSession for CodexAgentSession {
                 "原生请求令牌与当前 Codex 会话不匹配。",
                 "not-sent",
             )),
+        }
+    }
+
+    fn reject_request(&self, token: &AgentRequestToken, message: &str) {
+        if let AgentRequestToken::Codex(codex_token) = token {
+            self.inner.reject_request(codex_token, message);
         }
     }
 

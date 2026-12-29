@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionDetail, FeedCommand, FeedConversationEntry, FeedEntry, FeedRun, FeedRunResult, FeedSchedule } from '../shared/feed';
+import { agentDisplayName, type NativeAgentId } from '../shared/types';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
 import { NativeRequestCard } from './NativeRequests';
@@ -164,27 +165,30 @@ function toolSummary(item: FeedConversationEntry, run?: FeedRun) {
   };
   return { label: `${status} · ${labels[raw.type]}`, failed, icon: raw.type === 'commandExecution' ? 'terminal' as const : raw.type === 'fileChange' ? 'note' as const : raw.type === 'webSearch' ? 'search' as const : 'nodes' as const };
 }
-export function FeedMessage({ item, run }: { item: FeedConversationEntry; run?: FeedRun }) {
+export function FeedMessage({ item, run, activeAgent = 'codex' }: { item: FeedConversationEntry; run?: FeedRun; activeAgent?: NativeAgentId }) {
   const type = (item.rawItem as { type?: string } | undefined)?.type;
   if (['sessionConfiguration', 'runtimeCapabilities'].includes(type ?? '')) return null;
-  const source = item.id.startsWith('input:') ? !run ? '会话输入' : run.trigger === 'schedule' ? '定时执行' : run.trigger === 'catchup' ? '补跑' : '你' : { user: '你', assistant: 'Codex', system: '系统 / 工具', unknown: '来源未确认' }[item.source];
+  const agentName = agentDisplayName(run?.agent ?? activeAgent);
+  const source = item.id.startsWith('input:') ? !run ? '会话输入' : run.trigger === 'schedule' ? '定时执行' : run.trigger === 'catchup' ? '补跑' : '你' : { user: '你', assistant: agentName, system: '系统 / 工具', unknown: '来源未确认' }[item.source];
   const tool = feedTool(item) ? toolSummary(item, run) : null, thinking = type === 'reasoning', thinkingActive = !item.completed && feedRunActive(run);
   const label = tool?.label ?? `${thinkingActive ? '正在思考' : item.completed ? '思考' : '思考（尚未完成）'}${item.text ? ` · ${item.text.split('\n').find(line => line.trim()) ?? ''}` : ''}`;
   return <article className={`feed-message${source === '你' ? ' feed-message-user' : ''}${tool || thinking ? ' feed-activity' : ''}`} data-feed-item={item.id} aria-label={source === '你' ? '你' : undefined}>
-    {!tool && !thinking && source !== '你' && source !== 'Codex' && <p className="feed-message-meta">{source} · {feedTime(item.createdAt)}{!item.completed && ' · 尚未完成'}</p>}
+    {!tool && !thinking && source !== '你' && source !== agentName && <p className="feed-message-meta">{source} · {feedTime(item.createdAt)}{!item.completed && ' · 尚未完成'}</p>}
     {tool || thinking ? <details className={tool ? `native-tool${tool.failed ? ' feed-activity-failed' : ''}` : 'native-reasoning'} open={thinking && thinkingActive}><summary><Icon name={tool?.icon ?? 'bolt'} size={16} /><span className="feed-activity-label" title={label}>{label}</span><Icon name="chevron" size={12} /></summary>{tool ? <pre className="native-output">{item.text}</pre> : <ProjectMarkdown text={item.text} />}<details className="feed-activity-record"><summary>详细记录</summary><pre className="native-output">{JSON.stringify(item.rawItem, null, 2)}</pre></details></details>
       : <ProjectMarkdown text={item.text} />}
   </article>;
 }
-function FeedActivityGroup({ items, run, recordId }: { items: FeedConversationEntry[]; run?: FeedRun; recordId: string }) {
+function FeedActivityGroup({ items, run, recordId, activeAgent = 'codex' }: { items: FeedConversationEntry[]; run?: FeedRun; recordId: string; activeAgent?: NativeAgentId }) {
   const failed = items.filter(item => toolSummary(item).failed).length, pending = items.filter(item => !item.completed).length;
   const kinds = [...new Set(items.map(item => { const raw = item.rawItem as Record<string, any>; return raw.type === 'commandExecution' ? '运行命令' : raw.type === 'fileChange' ? '编辑文件' : raw.type === 'webSearch' ? '搜索' : raw.type === 'mcpToolCall' ? `${raw.server ?? 'MCP'} 集成` : '调用工具'; }))];
   const label = `${items.length} 项工具操作 · ${kinds.join('、')}${pending ? ` · ${pending} 项${feedRunActive(run) ? '正在执行' : '尚未完成'}` : ''}${failed ? ` · ${failed} 项失败` : ''}`;
-  return <details className="feed-activity-group" data-feed-item={recordId}><summary><Icon name="nodes" size={16} /><span className="feed-activity-label" title={label}>{label}</span><Icon name="chevron" size={12} /></summary><div className="feed-activity-list" role="region" aria-label="工具操作明细" tabIndex={0}>{items.map(item => <FeedMessage key={item.id} item={item} run={run} />)}</div></details>;
+  return <details className="feed-activity-group" data-feed-item={recordId}><summary><Icon name="nodes" size={16} /><span className="feed-activity-label" title={label}>{label}</span><Icon name="chevron" size={12} /></summary><div className="feed-activity-list" role="region" aria-label="工具操作明细" tabIndex={0}>{items.map(item => <FeedMessage key={item.id} item={item} run={run} activeAgent={activeAgent} />)}</div></details>;
 }
 const emptyMessage = { text: '', model: undefined as string | null | undefined, reasoningEffort: undefined as string | null | undefined };
-export function FeedCollection({ detail, execute, onBack, onError, memory, notionDirectory, revision = 0, disabled = false, active = true, onRefresh }: { detail: FeedCollectionDetail; execute: FeedExecute; onBack(): void; onError(message: string): void; memory?: FeedFormMemory; notionDirectory: FeedNotionDirectory; revision?: number | string; disabled?: boolean; active?: boolean; onRefresh?(): void }) {
+export function FeedCollection({ detail, execute, onBack, onError, memory, notionDirectory, revision = 0, disabled = false, active = true, activeAgent = 'codex', onRefresh }: { detail: FeedCollectionDetail; execute: FeedExecute; onBack(): void; onError(message: string): void; memory?: FeedFormMemory; notionDirectory: FeedNotionDirectory; revision?: number | string; disabled?: boolean; active?: boolean; activeAgent?: NativeAgentId; onRefresh?(): void }) {
   const c = detail.collection;
+  const agentName = agentDisplayName(activeAgent);
+  const notionSupported = activeAgent === 'codex';
   const [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
   const [entries, setEntries] = useState<Record<string, FeedEntry>>({});
   const [entryErrors, setEntryErrors] = useState<Record<string, string>>({});
@@ -192,6 +196,8 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   const [compactResults, setCompactResults] = useState(false), collectionBody = useRef<HTMLDivElement>(null);
   const [notionOpen, setNotionOpen] = useState(false);
   const notionTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!notionSupported) setNotionOpen(false); }, [notionSupported]);
+  const effectiveNotionOpen = notionSupported && notionOpen;
   function closeResults() {
     setResultsOpen(false);
     requestAnimationFrame(() => resultsTrigger.current?.focus({ preventScroll: true }));
@@ -332,16 +338,16 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
     } else if (following.current) scroll.scrollTop = scroll.scrollHeight;
   }, [history.items, results.items, entries, detail.requests]);
   return <section className="feed-collection" aria-label="采集详情">
-    <header><button className="text-button feed-back" onClick={onBack}><Icon name="back" size={16} />返回信息流</button><h2 ref={heading} tabIndex={-1}>{c.name}</h2><details className="feed-plan" aria-label="采集目标与计划"><summary>目标与计划<span>{scheduleLabel(c.schedule)}</span></summary><p>{c.instruction || '待沟通目标'}</p><p className="muted">{c.nextDueAt && `下次 ${feedTime(c.nextDueAt, c.schedule.frequency === 'manual' ? undefined : c.schedule.timeZone)}`}</p>{c.directory && <p className="muted">工作目录：{c.directory}</p>}</details><button ref={notionTrigger} type="button" className="button secondary compact feed-notion-trigger" disabled={disabled} onClick={() => setNotionOpen(true)}>Notion</button><button ref={resultsTrigger} type="button" className="button secondary compact feed-results-trigger" disabled={disabled} aria-expanded={resultsOpen} aria-controls={`feed-results-${c.id}`} onClick={() => resultsOpen ? closeResults() : setResultsOpen(true)}>执行结果</button></header>
-    {(c.notion || notionOpen) && <FeedNotion open={notionOpen} collection={c} execute={execute} revision={JSON.stringify(c.notion)} login={detail.notionLogin} disabled={blocked || notionBusy} executing={notionBusy} cache={notionDirectory} onSaved={refreshed} onClose={() => { setNotionOpen(false); requestAnimationFrame(() => notionTrigger.current?.focus({ preventScroll: true })); }} />}
+    <header><button className="text-button feed-back" onClick={onBack}><Icon name="back" size={16} />返回信息流</button><h2 ref={heading} tabIndex={-1}>{c.name}</h2><details className="feed-plan" aria-label="采集目标与计划"><summary>目标与计划<span>{scheduleLabel(c.schedule)}</span></summary><p>{c.instruction || '待沟通目标'}</p><p className="muted">{c.nextDueAt && `下次 ${feedTime(c.nextDueAt, c.schedule.frequency === 'manual' ? undefined : c.schedule.timeZone)}`}</p>{c.directory && <p className="muted">工作目录：{c.directory}</p>}</details><button ref={notionTrigger} type="button" className="button secondary compact feed-notion-trigger" disabled={disabled || !notionSupported} title={notionSupported ? undefined : 'Notion 集成目前仅支持 Codex 运行时'} onClick={() => setNotionOpen(true)}>Notion</button><button ref={resultsTrigger} type="button" className="button secondary compact feed-results-trigger" disabled={disabled} aria-expanded={resultsOpen} aria-controls={`feed-results-${c.id}`} onClick={() => resultsOpen ? closeResults() : setResultsOpen(true)}>执行结果</button></header>
+    {notionSupported && (c.notion || effectiveNotionOpen) && <FeedNotion open={effectiveNotionOpen} collection={c} execute={execute} revision={JSON.stringify(c.notion)} login={detail.notionLogin} disabled={blocked || notionBusy} executing={notionBusy} cache={notionDirectory} onSaved={refreshed} onClose={() => { setNotionOpen(false); requestAnimationFrame(() => notionTrigger.current?.focus({ preventScroll: true })); }} />}
     <div className="feed-collection-body" ref={collectionBody}>
-    <section className="feed-conversation" aria-label="与 Codex 对话">
+    <section className="feed-conversation" aria-label={`与 ${agentName} 对话`}>
       <div className="feed-conversation-history" ref={viewport} role="region" aria-label="对话记录" tabIndex={-1}
         onScroll={event => { const e = event.currentTarget; following.current = e.scrollHeight - e.scrollTop - e.clientHeight < 48; }}>
       <div className="feed-transcript">
     <FeedPageControl page={history} region={viewport} label="加载更早对话" retryLabel="重试加载更早对话" />
     {detail.activeRun && <p role="status">{feedRunLabel(detail.activeRun)}</p>}
-    {queued.some(run => run.status === 'waiting_account') && <p role="status">正在重新连接 Codex；已排队输入会保留。</p>}
+    {queued.some(run => run.status === 'waiting_account') && <p role="status">正在重新连接 {agentName}；已排队输入会保留。</p>}
     {detail.runtime?.error && <p className="inline-error" role="status">{detail.runtime.error}</p>}
     {detail.attention.filter(run => run.status === 'failed').map(run => <p className="inline-error" role="status" key={run.id}>{run.error || '执行失败，请在对话中重试。'}</p>)}
     {error && <p className="inline-error" role="alert">{error}<button className="text-button" onClick={refreshed}>重试读取</button></p>}
@@ -361,13 +367,13 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
           const run = item ? runs.items.find(run => run.id === item.runId) : undefined;
           const groupKey = groupKeys[index];
           const entry = result && entries[result.entryId], entryError = result && entryErrors[result.entryId];
-          return group.length > 1 ? <FeedActivityGroup key={groupKey} recordId={groupKey} items={group.map(entry => entry.item!)} run={run} /> : item ? <FeedMessage key={id} item={item} run={run} /> : <div key={id} data-feed-item={id}>
+          return group.length > 1 ? <FeedActivityGroup key={groupKey} recordId={groupKey} items={group.map(entry => entry.item!)} run={run} activeAgent={activeAgent} /> : item ? <FeedMessage key={id} item={item} run={run} activeAgent={activeAgent} /> : <div key={id} data-feed-item={id}>
             {result && entry ? <FeedResult entry={entry} collectedAt={result.collectedAt} />
               : entryError ? <ReadingFailure message={entryError} retryLabel="重试读取结果" onRetry={refreshed} />
               : <p role="status">正在读取结果…</p>}
           </div>;
         })}</ReferenceNavigation.Provider>
-        {!transcript.length && <p className="muted">和 Codex 沟通你想持续关注的内容。</p>}
+        {!transcript.length && <p className="muted">和 {agentName} 沟通你想持续关注的内容。</p>}
         </div>
         </div>
         <form className="feed-message-form" onSubmit={event => { event.preventDefault(); void send(); }}>
@@ -375,12 +381,12 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
             <p role={rejectedMessage ? 'alert' : 'status'}><Icon name={retryMessage || rejectedMessage ? 'alert' : 'check'} size={14} />{sendNotice}</p>
             {retryMessage && messageError && <details><summary>错误详情</summary><p>{messageError}</p></details>}
           </div>}
-          <textarea id={`feed-composer-${c.id}`} aria-label="继续沟通目标" placeholder="向 Codex 发送消息" value={message.value.fields.text}
+          <textarea id={`feed-composer-${c.id}`} aria-label="继续沟通目标" placeholder={`向 ${agentName} 发送消息`} value={message.value.fields.text}
             onChange={event => message.change({ ...message.value.fields, text: event.target.value })}
             onKeyDown={event => submitFeedOnEnter(event, text => message.change({ ...message.value.fields, text }))} rows={3} />
           <div className="feed-composer-footer">
             <div className="feed-composer-controls">
-              <FeedModelPicker value={capabilities} execute={execute} collectionId={c.id} disabled={blocked || message.busy}
+              <FeedModelPicker value={capabilities} execute={execute} collectionId={c.id} activeAgent={activeAgent} disabled={blocked || message.busy}
                 onChange={patch => message.change({ ...message.value.fields, ...patch })} />
               <button type="submit" className="button primary feed-send" aria-label={sendLabel}
                 disabled={blocked || message.busy || !retryMessage && !message.value.fields.text.trim()}>{sendLabel}</button>
@@ -388,7 +394,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
           </div>
         </form>
       </section>
-      {resultsOpen && <FeedResultDrawer id={`feed-results-${c.id}`} page={results} execute={execute} revision={version} active={active} overlay={compactResults && !notionOpen} onRetry={refreshed} onClose={closeResults} />}
+      {resultsOpen && <FeedResultDrawer id={`feed-results-${c.id}`} page={results} execute={execute} revision={version} active={active} overlay={compactResults && !effectiveNotionOpen} onRetry={refreshed} onClose={closeResults} />}
     </div>
   </section>;
 }

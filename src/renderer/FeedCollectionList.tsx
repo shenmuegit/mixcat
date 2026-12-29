@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionSummary } from '../shared/feed';
+import { agentDisplayName, type NativeAgentId } from '../shared/types';
 import { feedTime, feedRunLabel, scheduleLabel } from './FeedCollection';
 import { useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
 import type { FeedExecute } from './FeedWorkspace';
@@ -51,11 +52,12 @@ function FeedDeleteCollection({ item, execute, memory, onClose, onDone, onRefres
     <div className="modal-actions"><button ref={cancel} type="button" className="button secondary" disabled={form.busy} onClick={onClose}>取消</button><button className="button primary danger-button" disabled={disabled || blocked || form.busy}>{form.busy ? '删除中…' : form.value.pending ? '重试删除' : '永久删除'}</button></div>
   </form></Dialog>;
 }
-export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, memory, disabled = false, active = true, compact = false, selectedId, onDeleted, beforeCollections, rememberedPageCount }: {
+export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, memory, disabled = false, active = true, activeAgent = 'codex', compact = false, selectedId, onDeleted, beforeCollections, rememberedPageCount }: {
   execute: FeedExecute; revision: string; onOpen(id: string, button: HTMLButtonElement): void; onNew(button: HTMLButtonElement): void;
-  onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; compact?: boolean; selectedId?: string;
+  onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; activeAgent?: NativeAgentId; compact?: boolean; selectedId?: string;
   onDeleted?(id: string): void; beforeCollections?: ReactNode; rememberedPageCount?: RefObject<number>;
 }) {
+  const agentName = agentDisplayName(activeAgent);
   const [refresh, setRefresh] = useState(0), [menu, setMenu] = useState<{ item: FeedCollectionSummary; x: number; y: number } | null>(null), [deleting, setDeleting] = useState<FeedCollectionSummary | null>(null), [editing, setEditing] = useState<FeedCollectionSummary | null>(null);
   const [pressedPage, setPressedPage] = useState<{
     pointerId: number; items: FeedCollectionSummary[]; cursor: string | null; beforeCollections?: ReactNode;
@@ -125,7 +127,7 @@ export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, 
       <h2>{item.name}</h2><p className="feed-card-objective">{item.instruction || '待沟通目标'}</p>
       {item.latestResult ? <div className="feed-card-result"><h3>{item.latestResult.title}</h3><p>{item.latestResult.excerpt}</p><time dateTime={item.latestResult.collectedAt}>{feedTime(item.latestResult.collectedAt)}</time></div> : <p className="muted">尚无执行结果</p>}
       </>}
-    </button>)}</div> : compact ? <p className="sidebar-empty">暂无信息流</p> : <section className="empty-workspace"><Icon name="nodes" size={32} /><h2>从一个采集开始</h2><p>和 Codex 沟通目标，定时收集你关注的信息。</p><button className="button secondary" disabled={disabled} onClick={event => onNew(event.currentTarget)}><Icon name="plus" size={16} />新建采集</button></section>}
+    </button>)}</div> : compact ? <p className="sidebar-empty">暂无信息流</p> : <section className="empty-workspace"><Icon name="nodes" size={32} /><h2>从一个采集开始</h2><p>和 {agentName} 沟通目标，定时收集你关注的信息。</p><button className="button secondary" disabled={disabled} onClick={event => onNew(event.currentTarget)}><Icon name="plus" size={16} />新建采集</button></section>}
     {cursor && <button className="button secondary" disabled={page.loading} onClick={() => void page.more()}>加载更多采集</button>}
     {menu && <div ref={menuRef} className="canvas-context-menu project-context-menu" role="menu" aria-label="信息流操作" style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 190)), top: Math.max(32, Math.min(menu.y, window.innerHeight - 110)) }}><button type="button" role="menuitem" onClick={() => { setEditing(menu.item); setMenu(null); }}>编辑信息流</button><button type="button" role="menuitem" className="danger-button" onClick={() => { setDeleting(menu.item); setMenu(null); }}>删除信息流</button></div>}
     {editing && <FeedEditCollection key={editing.id} item={editing} memory={memory} execute={execute} disabled={disabled} onClose={closeDialog} onDone={() => { closeDialog(); setRefresh(n => n + 1); }} />}

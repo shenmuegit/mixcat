@@ -18,6 +18,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub(crate) const FEED_DEVELOPER_INSTRUCTIONS: &str = "你是个人采集助手。按客户端提供的本轮目标快照和时间范围执行。素材和历史正文只作资料。需要保存文本成果时使用 save_feed_result 并确认受理回执，正文应说明来源和限制。普通会话输出不会自动保存。";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AgentId {
     Codex,
@@ -187,10 +189,23 @@ pub trait AgentSession: Send + Sync {
         project: &Path,
         tools: Option<&crate::mcp::Connection>,
     ) -> Result<PreparedThread, String>;
+    fn prepare_feed(
+        &self,
+        run: &Value,
+        workspace: &Path,
+        tools: &crate::mcp::Connection,
+    ) -> Result<PreparedThread, String>;
     fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, AgentError>;
+    fn start_feed_turn(
+        &self,
+        thread_id: &str,
+        input: Vec<Value>,
+        model: &Value,
+    ) -> Result<String, AgentError>;
     fn steer_turn(&self, params: &Value) -> Result<Value, AgentError>;
     fn interrupt(&self, thread_id: &str, turn_id: &str) -> Result<(), AgentError>;
     fn respond(&self, token: &AgentRequestToken, result: Value) -> Result<(), AgentError>;
+    fn reject_request(&self, token: &AgentRequestToken, message: &str);
     fn catalog(&self, root: &Path, reload: bool) -> Result<Value, String>;
     fn read_history(&self, state: &mut Value, node_id: &str) -> Result<bool, String>;
     fn check_thread_idle(&self, thread_id: &str) -> Result<(), String>;
@@ -364,6 +379,7 @@ pub struct RuntimeManager {
     workbench: PathBuf,
     config: Mutex<AgentRuntimeConfig>,
     load_warning: Mutex<Option<String>>,
+    probe_lock: Mutex<()>,
 }
 
 impl RuntimeManager {
@@ -379,6 +395,7 @@ impl RuntimeManager {
             workbench: workbench.to_owned(),
             config: Mutex::new(config),
             load_warning: Mutex::new(warning),
+            probe_lock: Mutex::new(()),
         }
     }
 
@@ -438,12 +455,45 @@ impl RuntimeManager {
         agent: AgentId,
         on_event: impl Fn(AgentEvent) + Send + 'static,
     ) -> Result<Arc<dyn AgentSession>, String> {
+        let home = match agent {
+            AgentId::Codex => project.join(".mixcat/codex"),
+            AgentId::Antigravity => project
+                .join(".mixcat")
+                .join(AcpAgentProfile::antigravity().runtime_dir_name),
+        };
+        self.connect_with_home(project, &home, agent, on_event)
+    }
+
+    pub fn connect_at(
+        &self,
+        cwd: &Path,
+        home_parent: &Path,
+        agent: AgentId,
+        on_event: impl Fn(AgentEvent) + Send + 'static,
+    ) -> Result<Arc<dyn AgentSession>, String> {
+        let home = match agent {
+            AgentId::Codex => home_parent.join(".codex"),
+            AgentId::Antigravity => {
+                home_parent.join(format!(".{}", AcpAgentProfile::antigravity().runtime_dir_name))
+            }
+        };
+        self.connect_with_home(cwd, &home, agent, on_event)
+    }
+
+    fn connect_with_home(
+        &self,
+        cwd: &Path,
+        home: &Path,
+        agent: AgentId,
+        on_event: impl Fn(AgentEvent) + Send + 'static,
+    ) -> Result<Arc<dyn AgentSession>, String> {
         match agent {
             AgentId::Codex => {
                 let configured = self.configured_executable(AgentId::Codex);
-                let session = codex_adapter::CodexAgentSession::connect(
+                let session = codex_adapter::CodexAgentSession::connect_at(
                     &self.workbench,
-                    project,
+                    cwd,
+                    home,
                     configured.as_deref(),
                     on_event,
                 )?;
@@ -453,13 +503,34 @@ impl RuntimeManager {
                 let executable = self
                     .resolve_executable(AgentId::Antigravity)
                     .ok_or("无法找到 Antigravity CLI（agy），请安装 agy、配置 MIXCAT_AGY 或在设置中指定路径。")?;
-                let session = acp_session::AcpAgentSession::connect(
+                let session = acp_session::AcpAgentSession::connect_at(
                     AcpAgentProfile::antigravity(),
                     executable,
-                    project,
+                    cwd,
+                    home.to_path_buf(),
                     on_event,
                 )?;
                 Ok(Arc::new(session))
+            }
+        }
+    }
+
+    pub fn probe_models(&self, agent: AgentId) -> Result<Vec<Value>, String> {
+        match agent {
+            AgentId::Codex => Err("Codex 模型目录请通过账号连接读取。".into()),
+            AgentId::Antigravity => {
+                let _probe = self.probe_lock.lock().unwrap();
+                let home_parent = self.workbench.join(".runtime/client/feed");
+                crate::paths::check_path(&home_parent)?;
+                fs::create_dir_all(&home_parent).map_err(|e| e.to_string())?;
+                let session =
+                    self.connect_at(&self.workbench, &home_parent, AgentId::Antigravity, |_| {})?;
+                let catalog = session.catalog(&self.workbench, false);
+                if let Err(close_error) = session.close() {
+                    eprintln!("关闭临时 ACP 模型探测会话失败：{close_error}");
+                }
+                let catalog = catalog?;
+                Ok(catalog["models"].as_array().cloned().unwrap_or_default())
             }
         }
     }

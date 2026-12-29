@@ -1125,7 +1125,10 @@ mod tests {
                 env::var_os("MIXCAT_TEST_NODE").unwrap_or_else(|| "node".into()),
             );
             env::set_var("MIXCAT_HOST_CODEX_HOME", host);
-            let feed = super::super::Feed::open(&root);
+            let feed = super::super::Feed::open(
+                &root,
+                Arc::new(crate::agent_protocol::RuntimeManager::open(&root)),
+            );
             let session =
                 NativeSession::connect_at(&root, &workspace, &workspace.join(".codex"), |_| {})
                     .unwrap();

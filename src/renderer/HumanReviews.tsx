@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { AppCommand, AppReply, HumanReviewPolicy, HumanReviewView, ProjectSummary, TaskView } from '../shared/types';
+import { agentDisplayName, type AppCommand, type AppReply, type HumanReviewPolicy, type HumanReviewView, type ProjectSummary, type TaskView } from '../shared/types';
 import { NodeSource, type NodeIdentityRecord } from './NodeAvatar';
 import { reviewDependencies, reviewGate } from '../shared/review-gate';
 import { QuestionOptions } from './NativeRequests';
@@ -162,7 +162,7 @@ function ReviewCard({ review, latest, project, nodes, policy, action, onSend, on
   }, [action, question, resolved]);
   const time = new Date(review.createdAt);
   return <article ref={card} className="review-card" data-review-id={review.id} data-pending-question={question && pending || undefined} data-arriving={arriving || undefined} aria-label={`${review.title} · 版本 ${review.version}`}>
-    <div className="feed-meta"><strong>{question ? 'Codex 向你提问' : `${policy.checkpoints.find(point => point.id === review.checkpointId)?.name ?? review.checkpointId} · 版本 ${review.version}`}</strong><span>{question && review.status === 'approved' ? '已回答' : question && review.status === 'pending' ? '待回答' : reviewLabels[review.status]}</span></div>
+    <div className="feed-meta"><strong>{question ? `${agentDisplayName(project.mode)} 向你提问` : `${policy.checkpoints.find(point => point.id === review.checkpointId)?.name ?? review.checkpointId} · 版本 ${review.version}`}</strong><span>{question && review.status === 'approved' ? '已回答' : question && review.status === 'pending' ? '待回答' : reviewLabels[review.status]}</span></div>
     <h3 tabIndex={-1}>{review.title}</h3>
     <div className="review-source field-note"><span className="feed-visually-hidden">来源 </span><NodeSource nodes={nodes} nodeId={review.nodeId} fallback="节点" />
       {Number.isFinite(time.getTime()) && <time dateTime={review.createdAt} title={review.createdAt}>{time.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</time>}

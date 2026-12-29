@@ -1,12 +1,14 @@
 use super::{database_error, decode, now, run_by_id, save_run, Shared};
 use crate::{
+    agent_protocol::{AgentEvent, AgentId},
     mcp::Connection as ToolConnection,
     mcp_transport::{McpHandler, McpServer},
     paths::{check_path, check_root},
 };
-use mixcat_engine::{codex::CodexEvent, feed_goal, feed_result};
+use mixcat_engine::{feed_goal, feed_result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -19,37 +21,88 @@ struct FeedTool {
     owner: Weak<Shared>,
     collection: String,
     run: String,
+    requires_native_meta: bool,
 }
 impl FeedTool {
     fn save(&self, args: &Value, meta: &Value) -> Result<Value, String> {
-        let metadata = &meta["x-codex-turn-metadata"];
-        let parsed;
-        let metadata = if let Some(text) = metadata.as_str() {
-            parsed = serde_json::from_str::<Value>(text).map_err(|_| "原生轮次元数据无效。")?;
-            &parsed
-        } else {
-            metadata
-        };
-        let thread = meta["threadId"].as_str().ok_or("缺少会话编号。")?;
-        let turn = metadata["turn_id"].as_str().ok_or("缺少轮次编号。")?;
-        let call = meta["callId"].as_str().ok_or("缺少调用编号。")?;
         let owner = self.owner.upgrade().ok_or("采集连接已结束。")?;
         let state = owner.state.lock().map_err(|_| "信息流状态不可用。")?;
-        // An MCP request can arrive while turn/start is still returning its id.
+        // An MCP request can arrive while turn/start or session/prompt is still publishing its id.
         // Release the store while waiting for publication of that exact binding.
-        let (state, _) = owner
-            .changed
-            .wait_timeout_while(state, Duration::from_secs(10), |state| {
-                state
-                    .db()
-                    .and_then(|db| run_by_id(db, &self.run))
-                    .is_ok_and(|run| {
-                        run["status"] == "starting"
-                            && run["threadId"] == thread
-                            && run["dispatchState"] == "unknown"
-                    })
-            })
-            .map_err(|_| "信息流状态不可用。")?;
+        let (state, thread, turn, call) = if self.requires_native_meta {
+            let metadata = &meta["x-codex-turn-metadata"];
+            let parsed;
+            let metadata = if let Some(text) = metadata.as_str() {
+                parsed =
+                    serde_json::from_str::<Value>(text).map_err(|_| "原生轮次元数据无效。")?;
+                &parsed
+            } else {
+                metadata
+            };
+            let thread = meta["threadId"].as_str().ok_or("缺少会话编号。")?.to_owned();
+            let turn = metadata["turn_id"]
+                .as_str()
+                .ok_or("缺少轮次编号。")?
+                .to_owned();
+            let call = meta["callId"].as_str().ok_or("缺少调用编号。")?.to_owned();
+            let (state, _) = owner
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(10), |state| {
+                    state
+                        .db()
+                        .and_then(|db| run_by_id(db, &self.run))
+                        .is_ok_and(|run| {
+                            run["status"] == "starting"
+                                && run["threadId"] == thread
+                                && run["dispatchState"] == "unknown"
+                        })
+                })
+                .map_err(|_| "信息流状态不可用。")?;
+            (state, thread, turn, call)
+        } else {
+            let request_id = args["requestId"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or("缺少成果请求标识。")?;
+            let (state, _) = owner
+                .changed
+                .wait_timeout_while(state, Duration::from_secs(10), |state| {
+                    state
+                        .db()
+                        .and_then(|db| run_by_id(db, &self.run))
+                        .is_ok_and(|run| {
+                            run["status"] == "starting"
+                                && run["dispatchState"] == "unknown"
+                                && run["turnId"].is_null()
+                        })
+                })
+                .map_err(|_| "信息流状态不可用。")?;
+            let run = run_by_id(state.db()?, &self.run)?;
+            let thread = run["threadId"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or("采集工具不属于当前运行。")?
+                .to_owned();
+            let turn = run["turnId"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or("采集工具不属于当前运行。")?
+                .to_owned();
+            let call = meta["callId"]
+                .as_str()
+                .filter(|v| {
+                    !v.is_empty()
+                        && v.len() <= 128
+                        && v.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                })
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    let digest = format!("{:x}", Sha256::digest(request_id.as_bytes()));
+                    format!("acp-call-{}", &digest[..24])
+                });
+            (state, thread, turn, call)
+        };
         let db = state.db()?;
         let run = run_by_id(db, &self.run)?;
         if run["status"] != "running" || run["threadId"] != thread || run["turnId"] != turn {
@@ -60,9 +113,9 @@ impl FeedTool {
                 tx,
                 &self.collection,
                 &self.run,
-                thread,
-                turn,
-                call,
+                &thread,
+                &turn,
+                &call,
                 args,
                 &now(),
             )
@@ -263,10 +316,31 @@ pub(super) fn record_at(
     let mut raw = item.clone();
     if let Some(delta) = raw.get("delta").and_then(Value::as_str) {
         let value = format!("{}{delta}", entry["text"].as_str().unwrap_or_default());
-        raw = json!({"id":id,"type":"agentMessage","text":value});
+        if kind == "reasoning" {
+            raw = json!({"id":id,"type":"reasoning","summary":[value],"text":value});
+        } else {
+            raw = json!({"id":id,"type":"agentMessage","text":value});
+        }
     }
     if entry["source"] != "user" {
-        entry["text"] = json!(raw["text"].as_str().unwrap_or(""));
+        let derived = raw["text"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| {
+                if kind == "reasoning" {
+                    raw["summary"].as_array().map(|parts| {
+                        parts
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                } else {
+                    raw["aggregatedOutput"].as_str().map(str::to_owned)
+                }
+            })
+            .unwrap_or_default();
+        entry["text"] = json!(derived);
     }
     entry["rawItem"] = raw;
     entry["completed"] = json!(completed || entry["completed"] == true);
@@ -299,13 +373,38 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     }
     let workspace = runtime.workspace.clone();
     let goal = runtime.goal.clone();
+    let planned_agent = owner.runtime_manager.active();
+    if planned_agent != AgentId::Codex {
+        let has_codex_caps = ["skills", "plugins"].iter().any(|k| {
+            run["capabilitiesSnapshot"][*k]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        });
+        if has_codex_caps {
+            return Err(format!(
+                "当前 Agent 运行时（{}）暂不支持 Codex 专属插件或 Skill 绑定，请切回 Codex 或清除相关配置后重试。",
+                planned_agent.display_name()
+            ));
+        }
+        if c.get("notion")
+            .and_then(|n| n.get("target"))
+            .is_some_and(|t| !t.is_null())
+        {
+            return Err(format!(
+                "当前采集配置了 Codex 托管的 Notion 保存位置，{} 运行时暂不支持该集成；请先切回 Codex 清除或调整 Notion 保存位置。",
+                planned_agent.display_name()
+            ));
+        }
+    }
     let session = runtime.connect()?;
+    let active_agent = session.agent_id();
     let events = runtime.listen(id, run["threadId"].is_null())?;
     let rx = &events.rx;
     let tool = FeedTool {
         owner: Arc::downgrade(owner),
         collection: collection.into(),
         run: id.into(),
+        requires_native_meta: session.capabilities().requires_mcp_turn_metadata,
     };
     let token = random_id()?;
     let secret = token.clone();
@@ -318,13 +417,15 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
         "enabled":true,"required":true,"default_tools_approval_mode":"approve","startup_timeout_sec":20,"tool_timeout_sec":30}),
     };
     let mut dispatch = run.clone();
-    dispatch["feedServers"] = runtime.notion.config(c);
-    super::plugins::selected(
-        &session,
-        &workspace,
-        &run["capabilitiesSnapshot"],
-        &mut dispatch["feedServers"],
-    )?;
+    if let Some(codex) = session.as_codex() {
+        dispatch["feedServers"] = runtime.notion.config(c);
+        super::plugins::selected(
+            codex,
+            &workspace,
+            &run["capabilitiesSnapshot"],
+            &mut dispatch["feedServers"],
+        )?;
+    }
     if let Some(thread) = run["threadId"].as_str() {
         let state = owner.state.lock().map_err(|_| "信息流状态不可用。")?;
         let previous=state.db()?.query_row(
@@ -342,31 +443,69 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     let prepared = session.prepare_feed(&dispatch, &workspace, &tools)?;
     let thread = &prepared.id;
     let baseline = feed_goal::baseline(&goal).unwrap_or(None);
-    runtime.notion.verify_target(&session, c, thread)?;
     let mut parts = input(c, run, &goal);
-    if let Some(message) = runtime.notion.target_input(c) {
-        parts.insert(2, message);
-    }
-    if ["skills", "plugins"].iter().any(|k| {
-        run["capabilitiesSnapshot"][*k]
-            .as_array()
-            .is_some_and(|s| !s.is_empty())
-    }) {
-        parts.extend(crate::capabilities::inputs(
-            &session,
-            &workspace,
-            &run["capabilitiesSnapshot"],
-        )?);
-    }
-    let mut observed = crate::session_queries::runtime_capabilities(&session, &workspace, thread);
+    let mut observed = if let Some(codex) = session.as_codex() {
+        runtime.notion.verify_target(codex, c, thread)?;
+        if let Some(message) = runtime.notion.target_input(c) {
+            parts.insert(2, message);
+        }
+        if ["skills", "plugins"].iter().any(|k| {
+            run["capabilitiesSnapshot"][*k]
+                .as_array()
+                .is_some_and(|s| !s.is_empty())
+        }) {
+            parts.extend(crate::capabilities::inputs(
+                codex,
+                &workspace,
+                &run["capabilitiesSnapshot"],
+            )?);
+        }
+        crate::session_queries::runtime_capabilities(codex, &workspace, thread)
+    } else {
+        json!({
+            "agent": active_agent.as_str(),
+            "plugins": [],
+            "hooks": [],
+            "mcpServers": [{"name": "mixcat_feed", "transport": "http"}],
+        })
+    };
     observed["id"] = json!(format!("capabilities:{id}"));
     observed["type"] = json!("runtimeCapabilities");
     observed["text"] = json!("原生插件、hooks 与 MCP 状态");
+    let agent_key = active_agent.as_str();
+    let (outer_thread_path, inner_thread_path) = super::feed_thread_json_paths(active_agent);
     owner.change(id,|db,current|{
-        let occupied:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM feed_collections WHERE id<>?1 AND json_extract(body,'$.threadId')=?2 AND json_extract(body,'$.deletedAt') IS NULL)",params![collection,thread],|r|r.get(0)).map_err(database_error)?;
+        let occupied: bool = if active_agent == AgentId::Codex {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM feed_collections WHERE id<>?1 AND json_extract(body,'$.deletedAt') IS NULL AND (json_extract(body,'$.threadId')=?2 OR json_extract(body,'$.threads.codex')=?2))",
+                params![collection, thread],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?
+        } else {
+            db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM feed_collections WHERE id<>?1 AND json_extract(body,'$.deletedAt') IS NULL AND json_extract(body,?2)=?3)",
+                params![collection, outer_thread_path, thread],
+                |r| r.get(0),
+            )
+            .map_err(database_error)?
+        };
         if occupied || current["status"]!="starting"{return Err("原生会话归属已变化。".into());}
-        db.execute("UPDATE feed_collections SET body=json_set(body,'$.threadId',?1) WHERE id=?2",params![thread,collection]).map_err(database_error)?;
+        if active_agent == AgentId::Codex {
+            db.execute(
+                "UPDATE feed_collections SET body=json_set(body,'$.threadId',?1,'$.threads',json_set(coalesce(json_extract(body,'$.threads'),json('{}')),'$.codex',?1)) WHERE id=?2",
+                params![thread, collection],
+            )
+            .map_err(database_error)?;
+        } else {
+            db.execute(
+                "UPDATE feed_collections SET body=json_set(body,'$.threads',json_set(coalesce(json_extract(body,'$.threads'),json('{}')),?1,?2)) WHERE id=?3",
+                params![inner_thread_path, thread, collection],
+            )
+            .map_err(database_error)?;
+        }
         current["threadId"]=json!(thread);
+        current["agent"]=json!(agent_key);
         current["goalBaselineRequestId"]=json!(baseline);
         current["dispatchState"]=json!("unknown");
         let mut configuration=prepared.configuration.clone().unwrap_or_else(||json!({"type":"sessionConfiguration","text":"原生执行配置"}));
@@ -376,7 +515,7 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
         record(db,current,"",&configuration,true)?;
         record(db,current,"",&observed,true)
     })?;
-    let turn = match session.launch(thread, parts, &run["capabilitiesSnapshot"]["model"]) {
+    let turn = match session.start_feed_turn(thread, parts, &run["capabilitiesSnapshot"]["model"]) {
         Ok(turn) => turn,
         Err(error) => {
             if error.outcome == Some("not-sent") {
@@ -413,9 +552,9 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
         }
         let Some(event) = event else { break };
         let (method, p) = match event {
-            CodexEvent::Notification { method, params } => (method, params),
-            CodexEvent::Disconnected { .. } => break,
-            CodexEvent::ServerRequest { .. } => continue,
+            AgentEvent::Notification { method, params } => (method, params),
+            AgentEvent::Disconnected { .. } => break,
+            AgentEvent::ServerRequest { .. } => continue,
         };
         if method == "error" {
             if p["threadId"].as_str().is_some_and(|id| id != thread)
@@ -458,10 +597,17 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
                 let item = json!({"id":p["itemId"],"type":"agentMessage","delta":p["delta"]});
                 record(db, current, &turn, &item, false)
             })?,
+            "item/reasoning/summaryTextDelta" => owner.change(id, |db, current| {
+                let item = json!({"id":p["itemId"],"type":"reasoning","delta":p["delta"]});
+                record(db, current, &turn, &item, false)
+            })?,
             "item/started" | "item/completed" => owner.change(id, |db, current| {
                 record(db, current, &turn, &p["item"], method == "item/completed")
             })?,
             "turn/completed" => {
+                // Release active attempt before notifying DB subscribers so a client
+                // reacting immediately to `activeRun == null` never sees `rt.busy() == true`.
+                runtime.release(id);
                 owner.change(id, |db, current| {
                     remember_start(current, &p["turn"]["startedAt"]);
                     for item in p["turn"]["items"].as_array().into_iter().flatten() {

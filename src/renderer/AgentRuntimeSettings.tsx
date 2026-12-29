@@ -87,7 +87,7 @@ export function AgentRuntimeSettings({ agentRuntime, execute, busy }: {
   }
 
   return <>
-    <p className="muted">选择工作台默认使用的原生 Agent 后端。切换后保留各后端独立的会话线程与只读历史，切回原后端可继续原会话；若项目存在运行中任务，请先暂停或停止后再切换。</p>
+    <p className="muted">选择整个 Mixcat 客户端当前使用的唯一原生 Agent 运行时（同时作用于项目工作流与个人信息流）。切换前请先完成、停止或处理所有未完成的项目任务与信息流运行；切换后保留各后端独立的会话线程与只读历史，切回原后端可继续原会话。</p>
     <div className="agent-runtime-picker" role="radiogroup" aria-labelledby={groupId} aria-describedby={error ? errorId : undefined}>
       <span id={groupId} className="visually-hidden">全局 Agent 运行时</span>
       <div className="agent-runtime-list">

@@ -3,12 +3,13 @@
 use super::{
     acp_client::{AcpClient, AcpEvent, AcpOptions, AcpRequestToken},
     acp_translation::{
-        build_catalog_json, build_instructions, build_prompt_blocks, convert_input_block,
+        build_catalog_json, build_feed_prompt_blocks, build_instructions, build_mcp_servers_json,
+        build_prompt_blocks, build_provenance_and_config, convert_input_block,
         find_option_current_value, handle_permission_request, handle_prompt_response,
         handle_session_update, update_catalog_from_options,
     },
     AcpAgentProfile, AgentCapabilities, AgentError, AgentEvent, AgentId, AgentRequestToken,
-    AgentSession,
+    AgentSession, FEED_DEVELOPER_INSTRUCTIONS,
 };
 use crate::native_session::PreparedThread;
 use serde_json::{json, Value};
@@ -87,17 +88,15 @@ pub struct AcpAgentSession {
 }
 
 impl AcpAgentSession {
-    pub fn connect(
+    pub fn connect_at(
         profile: AcpAgentProfile,
         executable: PathBuf,
         project: &Path,
+        home: PathBuf,
         on_event: impl Fn(AgentEvent) + Send + 'static,
     ) -> Result<Self, String> {
         crate::paths::check_root(project)?;
         let project_identity = project.canonicalize().map_err(|_| "项目目录不可用。")?;
-        let home = project
-            .join(".mixcat")
-            .join(profile.runtime_dir_name);
         let client = Arc::new(AcpClient::new(AcpOptions {
             executable,
             args: profile.args.clone(),
@@ -256,75 +255,36 @@ impl AcpAgentSession {
         let state = self.state.lock().unwrap();
         Ok(build_catalog_json(&state.catalog))
     }
-}
-
-impl AgentSession for AcpAgentSession {
-    fn agent_id(&self) -> AgentId {
-        self.profile.id
-    }
-
-    fn capabilities(&self) -> AgentCapabilities {
-        self.profile.id.capabilities()
-    }
-
-    fn ensure_account(&self) -> Result<(), String> {
-        {
-            if self.state.lock().unwrap().authenticated {
-                return Ok(());
-            }
-        }
-        let init = self.client.info().initialize.unwrap_or_else(|| json!({}));
-        let methods = init["authMethods"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        if env::var("GEMINI_API_KEY")
-            .ok()
-            .is_some_and(|key| !key.trim().is_empty())
-            && methods.iter().any(|method| method["id"] == "gemini-api-key")
-        {
-            self.client
-                .rpc(
-                    "authenticate",
-                    json!({"methodId": "gemini-api-key"}),
-                    RPC_TIMEOUT,
-                )
-                .map_err(|error| self.map_acp_error(&error, "ACP 凭据认证失败。"))?;
-        }
-        self.state.lock().unwrap().authenticated = true;
+    fn apply_config_option(&self, session_id: &str, config_id: &str, value: &str, fallback: &str) -> Result<(), String> {
+        let response = self
+            .client
+            .rpc(
+                "session/set_config_option",
+                json!({ "sessionId": session_id, "configId": config_id, "value": value }),
+                RPC_TIMEOUT,
+            )
+            .map_err(|error| self.map_acp_error(&error, fallback))?;
+        self.apply_config_options(&response);
         Ok(())
     }
 
-    fn prepare(
+    fn prepare_session(
         &self,
-        task: &Value,
+        existing: Option<&str>,
         project: &Path,
-        tools: Option<&crate::mcp::Connection>,
+        instructions: String,
+        tools: Option<(&str, &crate::mcp::Connection)>,
+        requested_model: Option<&str>,
+        requested_effort: Option<&str>,
     ) -> Result<PreparedThread, String> {
         if project.canonicalize().map_err(|_| "项目目录不可用。")? != self.project {
             return Err("原生会话属于不同项目。".into());
         }
-        let node = &task["nodeSnapshot"];
-        if !node.is_object() {
-            return Err("任务缺少节点配置快照。".into());
-        }
         self.ensure_account()?;
-        let instructions = build_instructions(task, tools);
         let catalog_hash = tools
-            .map(|connection| connection.catalog.clone())
+            .map(|(_, connection)| connection.catalog.clone())
             .unwrap_or_default();
-        let mcp_servers = match tools {
-            Some(connection) => json!([{
-                "type": "http",
-                "name": "mixcat",
-                "url": connection.url,
-                "headers": [
-                    { "name": "Authorization", "value": format!("Bearer {}", connection.token) }
-                ]
-            }]),
-            None => json!([]),
-        };
-        let existing = task["threadId"].as_str().filter(|id| !id.is_empty());
+        let mcp_servers = build_mcp_servers_json(tools);
         let needs_session_setup = match existing {
             Some(id) => {
                 let state = self.state.lock().unwrap();
@@ -474,8 +434,6 @@ impl AgentSession for AcpAgentSession {
             created_id
         };
 
-        let requested_model = node["model"].as_str().filter(|v| !v.is_empty());
-        let requested_effort = node["reasoningEffort"].as_str().filter(|v| !v.is_empty());
         let (model_config_id, thought_config_id) = {
             let state = self.state.lock().unwrap();
             (
@@ -492,37 +450,18 @@ impl AgentSession for AcpAgentSession {
             )
         };
         if let Some(model) = requested_model {
-            let response = self
-                .client
-                .rpc(
-                    "session/set_config_option",
-                    json!({
-                        "sessionId": session_id,
-                        "configId": model_config_id,
-                        "value": model,
-                    }),
-                    RPC_TIMEOUT,
-                )
-                .map_err(|error| self.map_acp_error(&error, "设置 ACP 模型失败。"))?;
-            self.apply_config_options(&response);
+            self.apply_config_option(&session_id, &model_config_id, model, "设置 ACP 模型失败。")?;
             if let Some(track) = self.state.lock().unwrap().sessions.get_mut(&session_id) {
                 track.current_model = Some(model.to_owned());
             }
         }
         if let Some(effort) = requested_effort {
-            let response = self
-                .client
-                .rpc(
-                    "session/set_config_option",
-                    json!({
-                        "sessionId": session_id,
-                        "configId": thought_config_id,
-                        "value": effort,
-                    }),
-                    RPC_TIMEOUT,
-                )
-                .map_err(|error| self.map_acp_error(&error, "设置 ACP 思考强度失败。"))?;
-            self.apply_config_options(&response);
+            self.apply_config_option(
+                &session_id,
+                &thought_config_id,
+                effort,
+                "设置 ACP 思考强度失败。",
+            )?;
             if let Some(track) = self.state.lock().unwrap().sessions.get_mut(&session_id) {
                 track.current_effort = Some(effort.to_owned());
             }
@@ -541,31 +480,15 @@ impl AgentSession for AcpAgentSession {
             )
         };
         let native = self.client.info();
-        let provenance = json!({
-            "requestedModel": requested_model,
-            "actualModel": actual_model,
-            "requestedReasoningEffort": requested_effort,
-            "resolvedReasoningEffort": resolved_effort,
-            "native": {
-                "agent": self.profile.id.as_str(),
-                "displayName": self.profile.display_name,
-                "protocol": "acp-v1",
-                "executable": native.executable,
-                "version": native.version,
-                "initialize": native.initialize,
-            },
-            "skills": [],
-            "plugins": [],
-        });
-        let configuration = Some(json!({
-            "type": "sessionConfiguration",
-            "text": format!("{}（ACP v1）会话已连接。", self.profile.display_name),
-            "cwd": project,
-            "model": actual_model,
-            "sandbox": null,
-            "approvalPolicy": "acp-permission",
-            "activePermissionProfile": null,
-        }));
+        let (provenance, configuration) = build_provenance_and_config(
+            &self.profile,
+            &native,
+            project,
+            requested_model,
+            actual_model,
+            requested_effort,
+            resolved_effort,
+        );
         Ok(PreparedThread {
             id: session_id,
             provenance,
@@ -573,28 +496,35 @@ impl AgentSession for AcpAgentSession {
         })
     }
 
-    fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, AgentError> {
-        // Read prompt inputs under lock, then build blocks (including any bounded image reads)
-        // outside the mutex so event pumping is never blocked on disk I/O.
-        let prepended = {
-            let state = self.state.lock().unwrap();
-            let track = state.sessions.get(thread_id).ok_or_else(|| {
-                AgentError::dispatch("ACP 会话尚未准备，无法启动轮次。", "not-sent")
-            })?;
-            if track.active_turn.is_some() {
-                return Err(AgentError::dispatch("该 ACP 会话已有运行中的轮次。", "not-sent"));
-            }
-            (!track.system_prompt_sent)
-                .then(|| track.pending_instructions.clone())
-                .flatten()
-        };
-        let prompt = build_prompt_blocks(task, prepended.as_deref(), self.supports_image_prompt())?;
+    fn pending_instructions(&self, thread_id: &str) -> Result<Option<String>, AgentError> {
+        let state = self.state.lock().unwrap();
+        let track = state.sessions.get(thread_id).ok_or_else(|| {
+            AgentError::dispatch("ACP 会话尚未准备，无法启动轮次。", "not-sent")
+        })?;
+        if track.active_turn.is_some() {
+            return Err(AgentError::dispatch(
+                "该 ACP 会话已有运行中的轮次。",
+                "not-sent",
+            ));
+        }
+        Ok((!track.system_prompt_sent)
+            .then(|| track.pending_instructions.clone())
+            .flatten())
+    }
+
+    fn launch_prompt(&self, thread_id: &str, prompt: Vec<Value>) -> Result<String, AgentError> {
         let mut state = self.state.lock().unwrap();
         let Some(track) = state.sessions.get(thread_id) else {
-            return Err(AgentError::dispatch("ACP 会话尚未准备，无法启动轮次。", "not-sent"));
+            return Err(AgentError::dispatch(
+                "ACP 会话尚未准备，无法启动轮次。",
+                "not-sent",
+            ));
         };
         if track.active_turn.is_some() {
-            return Err(AgentError::dispatch("该 ACP 会话已有运行中的轮次。", "not-sent"));
+            return Err(AgentError::dispatch(
+                "该 ACP 会话已有运行中的轮次。",
+                "not-sent",
+            ));
         }
         let seq = state.next_turn_seq;
         let turn_id = format!("acp-turn-{seq}");
@@ -630,6 +560,101 @@ impl AgentSession for AcpAgentSession {
             }),
         });
         Ok(turn_id)
+    }
+}
+
+impl AgentSession for AcpAgentSession {
+    fn agent_id(&self) -> AgentId {
+        self.profile.id
+    }
+
+    fn capabilities(&self) -> AgentCapabilities {
+        self.profile.id.capabilities()
+    }
+
+    fn ensure_account(&self) -> Result<(), String> {
+        {
+            if self.state.lock().unwrap().authenticated {
+                return Ok(());
+            }
+        }
+        let init = self.client.info().initialize.unwrap_or_else(|| json!({}));
+        let methods = init["authMethods"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if env::var("GEMINI_API_KEY")
+            .ok()
+            .is_some_and(|key| !key.trim().is_empty())
+            && methods.iter().any(|method| method["id"] == "gemini-api-key")
+        {
+            self.client
+                .rpc(
+                    "authenticate",
+                    json!({"methodId": "gemini-api-key"}),
+                    RPC_TIMEOUT,
+                )
+                .map_err(|error| self.map_acp_error(&error, "ACP 凭据认证失败。"))?;
+        }
+        self.state.lock().unwrap().authenticated = true;
+        Ok(())
+    }
+
+    fn prepare(
+        &self,
+        task: &Value,
+        project: &Path,
+        tools: Option<&crate::mcp::Connection>,
+    ) -> Result<PreparedThread, String> {
+        let node = &task["nodeSnapshot"];
+        if !node.is_object() {
+            return Err("任务缺少节点配置快照。".into());
+        }
+        self.prepare_session(
+            task["threadId"].as_str().filter(|id| !id.is_empty()),
+            project,
+            build_instructions(task, tools),
+            tools.map(|connection| ("mixcat", connection)),
+            node["model"].as_str().filter(|v| !v.is_empty()),
+            node["reasoningEffort"].as_str().filter(|v| !v.is_empty()),
+        )
+    }
+
+    fn prepare_feed(
+        &self,
+        run: &Value,
+        workspace: &Path,
+        tools: &crate::mcp::Connection,
+    ) -> Result<PreparedThread, String> {
+        let caps = &run["capabilitiesSnapshot"];
+        self.prepare_session(
+            run["threadId"].as_str().filter(|id| !id.is_empty()),
+            workspace,
+            FEED_DEVELOPER_INSTRUCTIONS.into(),
+            Some(("mixcat_feed", tools)),
+            caps["model"].as_str().filter(|v| !v.is_empty()),
+            caps["reasoningEffort"].as_str().filter(|v| !v.is_empty()),
+        )
+    }
+
+    fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, AgentError> {
+        // Read prompt inputs under lock, then build blocks (including any bounded image reads)
+        // outside the mutex so event pumping is never blocked on disk I/O.
+        let prepended = self.pending_instructions(thread_id)?;
+        let prompt = build_prompt_blocks(task, prepended.as_deref(), self.supports_image_prompt())?;
+        self.launch_prompt(thread_id, prompt)
+    }
+
+    fn start_feed_turn(
+        &self,
+        thread_id: &str,
+        input: Vec<Value>,
+        _model: &Value,
+    ) -> Result<String, AgentError> {
+        let prepended = self.pending_instructions(thread_id)?;
+        let prompt =
+            build_feed_prompt_blocks(&input, prepended.as_deref(), self.supports_image_prompt())?;
+        self.launch_prompt(thread_id, prompt)
     }
 
     fn steer_turn(&self, params: &Value) -> Result<Value, AgentError> {
@@ -717,6 +742,10 @@ impl AgentSession for AcpAgentSession {
             }
         }
         self.client.respond(acp_token, result)
+    }
+
+    fn reject_request(&self, token: &AgentRequestToken, _message: &str) {
+        let _ = self.respond(token, json!({ "outcome": { "outcome": "cancelled" } }));
     }
 
     fn catalog(&self, root: &Path, reload: bool) -> Result<Value, String> {

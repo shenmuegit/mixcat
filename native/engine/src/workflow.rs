@@ -84,11 +84,7 @@ impl Workflow {
             || self.preparing
             || self.pending_queries != 0
             || !self.requests.is_empty()
-            || self.state()["tasks"].as_array().is_some_and(|tasks| {
-                tasks
-                    .iter()
-                    .any(|t| matches!(t["status"].as_str(), Some("running" | "queued")))
-            })
+            || crate::project::has_unfinished_work(self.state())
     }
 
     pub fn request_close_session(&self) -> Option<mpsc::Receiver<Result<(), String>>> {
@@ -117,6 +113,14 @@ impl Workflow {
                     command["mode"].as_str().unwrap_or("codex")
                 };
                 if let Some(agent) = AgentId::parse(target_mode) {
+                    let active = engine.active_agent();
+                    if agent != active {
+                        return Err(format!(
+                            "当前全局 Agent 运行时为 {}，不能执行 {} 任务；请先在设置中切换或处理已有未完成任务。",
+                            active.display_name(),
+                            agent.display_name()
+                        ));
+                    }
                     if agent == AgentId::Codex && engine.login_pending() {
                         return Err("正在等待 Codex 登录，请在授权结束后再执行。".into());
                     }
@@ -296,10 +300,22 @@ impl Workflow {
         }
         if command["type"] == "retry_task" {
             state::controls::retry_source(owner.state(), command)?;
-            if owner.state()["project"]["mode"] == "demo" {
+            let active = engine.active_agent();
+            let effective = crate::project::effective_mode(owner.state(), active);
+            if effective == "demo" {
                 owner.retry(command, action_id)?;
                 let _ = tx.send(Ok(json!({})));
                 return Ok(rx);
+            }
+            if let Some(agent) = AgentId::parse(effective) {
+                if agent != active {
+                    return Err(format!(
+                        "当前全局 Agent 运行时为 {}，不能重试 {} 任务；请先切回 {}。",
+                        active.display_name(),
+                        agent.display_name(),
+                        agent.display_name()
+                    ));
+                }
             }
         }
         owner
@@ -834,12 +850,25 @@ impl Worker {
             self.reset()
         } else {
             let engine = self.engine.upgrade().ok_or("引擎已退出。")?;
-            let target_agent = self
-                .update(|workflow| {
+            let target_agent = engine.active_agent();
+            if matches!(
+                command["type"].as_str(),
+                Some("retry_task" | "steer_node_message")
+            ) {
+                let mismatched = self.update(|workflow| {
                     let mode =
-                        crate::project::effective_mode(workflow.state(), engine.active_agent());
-                    Ok(AgentId::parse(mode).unwrap_or_else(|| engine.active_agent()))
+                        crate::project::effective_mode(workflow.state(), target_agent);
+                    Ok(AgentId::parse(mode).filter(|agent| *agent != target_agent))
                 })?;
+                if let Some(other) = mismatched {
+                    return Err(format!(
+                        "当前全局 Agent 运行时为 {}，不能操作 {} 未完成任务；请先切回 {}。",
+                        target_agent.display_name(),
+                        other.display_name(),
+                        other.display_name()
+                    ));
+                }
+            }
             self.session(target_agent).and_then(|session| {
                 let project = self.project.clone();
                 let id = self.id.clone();
@@ -1180,11 +1209,26 @@ impl Worker {
                 owner.commit_delivery(next, target, result.as_ref().map(|v| (id, v)))
             });
         }
+        let active = self
+            .engine
+            .upgrade()
+            .map(|e| e.active_agent())
+            .unwrap_or(AgentId::Codex);
         let agent = task["mode"]
             .as_str()
             .and_then(AgentId::parse)
-            .or_else(|| self.engine.upgrade().map(|e| e.active_agent()))
-            .unwrap_or(AgentId::Codex);
+            .unwrap_or(active);
+        if agent != active {
+            return self.failure(
+                id,
+                &format!(
+                    "当前全局 Agent 运行时为 {}，已拒绝执行 {} 任务。",
+                    active.display_name(),
+                    agent.display_name()
+                ),
+                false,
+            );
+        }
         let session = match self.session(agent) {
             Ok(session) => session,
             Err(error) => return self.failure(id, &error, false),

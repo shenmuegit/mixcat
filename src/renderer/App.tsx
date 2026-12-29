@@ -17,7 +17,7 @@ import { ProjectWorkspace, confirmProjectNavigation } from './ProjectManagement'
 import type { ReviewAction } from './HumanReviews';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import type { AgentRuntimeState, AppCommand, AppReply, AppSnapshot, ProjectSummary, RuntimeStatus } from '../shared/types';
+import { supportsAgentCodexPlugins, type AgentRuntimeState, type AppCommand, type AppReply, type AppSnapshot, type NativeAgentId, type ProjectSummary, type RuntimeStatus } from '../shared/types';
 import { BUILTIN_TEMPLATES, type BuiltinTemplateId } from '../shared/templates';
 import { TemplateSetup } from './TemplateSetup';
 import { applyTheme, readTheme } from './theme';
@@ -235,7 +235,12 @@ export function Settings({ account, agentRuntime = null, execute, busy }: { acco
       if (isCurrent()) setThemeError(`主题偏好未保存：${messageOf(error)}`);
     }
   }
+  const activeAgent: NativeAgentId = agentRuntime?.active ?? 'codex';
+  const showCodexAccount = activeAgent === 'codex';
   const [panel, setPanel] = useState<'appearance' | 'startup' | 'runtime' | 'account'>('appearance');
+  useEffect(() => {
+    if (!showCodexAccount && panel === 'account') setPanel('runtime');
+  }, [showCodexAccount, panel]);
   const accountLogin = account?.login;
   async function changeAccountLogin(command: Extract<AppCommand, { type: 'login' | 'cancel_account_login' }>) {
     setLoginCommandError(null);
@@ -249,7 +254,7 @@ export function Settings({ account, agentRuntime = null, execute, busy }: { acco
         <button type="button" aria-current={panel === 'appearance' ? 'page' : undefined} onClick={() => setPanel('appearance')}>外观</button>
         <button type="button" aria-current={panel === 'startup' ? 'page' : undefined} onClick={() => setPanel('startup')}>启动</button>
         <button type="button" aria-current={panel === 'runtime' ? 'page' : undefined} onClick={() => setPanel('runtime')}>Agent 运行时</button>
-        <button type="button" aria-current={panel === 'account' ? 'page' : undefined} onClick={() => setPanel('account')}>Codex 账号</button>
+        {showCodexAccount && <button type="button" aria-current={panel === 'account' ? 'page' : undefined} onClick={() => setPanel('account')}>Codex 账号</button>}
       </nav>
       <section className="appearance-settings" aria-labelledby="appearance-heading" hidden={panel !== 'appearance'}>
         <h2 id="appearance-heading">外观</h2>
@@ -274,12 +279,12 @@ export function Settings({ account, agentRuntime = null, execute, busy }: { acco
         <h2 id="agent-runtime-heading">Agent 运行时</h2>
         <AgentRuntimeSettings agentRuntime={agentRuntime} execute={execute} busy={busy} />
       </section>
-      <AccountAccessCard title="Codex 账号" actionLabel="登录 Codex" settings hidden={panel !== 'account'} disabled={busy}
+      {showCodexAccount && <AccountAccessCard title="Codex 账号" actionLabel="登录 Codex" settings hidden={panel !== 'account'} disabled={busy}
         phase={authenticated ? 'authenticated' : accountLogin?.phase ?? 'idle'} identity={account?.accountLabel}
         error={authenticated ? null : loginCommandError ?? account?.loginError ?? account?.error}
         onLogin={() => void changeAccountLogin({ type: 'login' })}
         onCancel={accountLogin?.phase === 'waiting'
-          ? () => void changeAccountLogin({ type: 'cancel_account_login', requestId: accountLogin.requestId }) : undefined} />
+          ? () => void changeAccountLogin({ type: 'cancel_account_login', requestId: accountLogin.requestId }) : undefined} />}
     </div>
   </main>;
 }
@@ -349,12 +354,14 @@ export default function App() {
   const [settingsOverProject, setSettingsOverProject] = useState(false);
   const projectFocus = useRef<HTMLElement | null>(null);
   const foregroundSection = settingsOverProject ? 'settings' : section;
-  const activeSetup = openProject && section === 'projects' && snapshot?.selected?.project.id === setupProject?.id ? setupProject : null;
+  const activeAgent: NativeAgentId = snapshot?.agentRuntime?.active ?? 'codex';
+  const supportsCodexPlugins = supportsAgentCodexPlugins(snapshot?.agentRuntime, activeAgent);
+  const activeSetup = supportsCodexPlugins && openProject && section === 'projects' && snapshot?.selected?.project.id === setupProject?.id ? setupProject : null;
   const setupStatus = snapshot?.selected?.templateSetup?.status;
-  const setupNeedsAttention = setupStatus === 'pending' || setupStatus === 'partial';
+  const setupNeedsAttention = supportsCodexPlugins && (setupStatus === 'pending' || setupStatus === 'partial');
   const [canvasVisited, setCanvasVisited] = useState(false);
   const [projectMenu, setProjectMenu] = useState<(MenuLocation & { projectId: string }) | null>(null);
-  const canPrepareSkipped = openProject && snapshot?.selected?.project.id === projectMenu?.projectId
+  const canPrepareSkipped = supportsCodexPlugins && openProject && snapshot?.selected?.project.id === projectMenu?.projectId
     && snapshot?.selected?.templateSetup?.items.some(item => item.state === 'skipped');
   const [projectAction, setProjectAction] = useState<{ projectId: string; type: 'rename' | 'delete' } | null>(null);
   const projectMenuRef = useRef<HTMLDivElement>(null);
@@ -519,7 +526,8 @@ export default function App() {
     setOpenProject(true);
     const created = reply.projectCreated ? reply.snapshot.selected : null;
     setCreatedProjectId(created?.project.id ?? null);
-    if (created?.templateSetup) setSetupProject({ id: created.project.id, autoReuseOnCreate: true });
+    const replySupportsPlugins = supportsAgentCodexPlugins(reply.snapshot.agentRuntime, reply.snapshot.agentRuntime?.active ?? activeAgent);
+    if (replySupportsPlugins && created?.templateSetup) setSetupProject({ id: created.project.id, autoReuseOnCreate: true });
   }
   function dismissError() {
     setFailure(null);
@@ -587,7 +595,7 @@ export default function App() {
       <div className="app-content">
         <PersonalTodos active={section === 'todos'} sidebar={sidebar} execute={execute} onSelect={sidebarOverlay ? closeSidebarOverlay : undefined} />
         <div className="notes-host" hidden={section !== 'notes'}><Notes sidebar={sidebar} obscured={sidebarOverlay} active={section === 'notes'} execute={execute} /></div>
-        <div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div>
+        <div hidden={section !== 'feed'} style={{ height: '100%', width: '100%', minWidth: 0 }}><FeedWorkspace sidebar={sidebar} activeAgent={activeAgent} runtimeRevision={feedEventRevision} active={section === 'feed'} snapshot={feedSnapshot} execute={executeFeed} onError={() => {}} /></div>
         <div hidden={section !== 'canvases'} style={{ height: '100%', width: '100%', minWidth: 0 }}>{canvasVisited && <Suspense fallback={<div className="loading-state">正在打开画布…</div>}><Canvases sidebar={sidebar} active={section === 'canvases'} /></Suspense>}</div>
         {section === 'settings' && settingsPage}
         {section === 'knowledge' && <main className="pending-page"><h1>知识库</h1><p>待设计</p><p className="muted">这项功能尚未实现。</p></main>}

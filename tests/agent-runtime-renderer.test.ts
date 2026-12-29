@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Settings } from '../src/renderer/App.js';
+import { FeedCollection } from '../src/renderer/FeedCollection.js';
+import { FeedCollectionList } from '../src/renderer/FeedCollectionList.js';
+import { HumanReviews } from '../src/renderer/HumanReviews.js';
+import { NewNodeDialog } from '../src/renderer/NodeSettings.js';
 import { NativeRequestCard } from '../src/renderer/NativeRequests.js';
 import { SessionPane } from '../src/renderer/SessionPane.js';
 import { acpPermissionOptions, classifyNativeRequest } from '../src/shared/native-requests.js';
 import { mergeUpdate } from '../src/shared/snapshots.js';
-import type { AgentRuntimeState, AppSnapshot, NodeView, ProjectSnapshot } from '../src/shared/types.js';
+import type { FeedCollectionDetail } from '../src/shared/feed.js';
+import type { AgentRuntimeState, AppSnapshot, HumanReviewView, NodeView, ProjectSnapshot } from '../src/shared/types.js';
 
 const runtimeState: AgentRuntimeState = {
   active: 'antigravity',
@@ -60,6 +65,115 @@ test('Settings renders the global Agent Runtime switcher, provider statuses, and
   assert.match(html, /acp-v1/);
   assert.match(html, /G:\/bin\/agy\.cmd/);
   assert.match(html, /恢复自动检测/);
+  assert.doesNotMatch(html, /<button[^>]*>Codex 账号<\/button>/);
+
+  const codexHtml = renderToStaticMarkup(createElement(Settings, {
+    account: null,
+    agentRuntime: { ...runtimeState, active: 'codex' },
+    execute: async () => null,
+    busy: false,
+  }));
+  assert.match(codexHtml, /<button[^>]*>Codex 账号<\/button>/);
+});
+
+test('Feed and Project UI adapt labels and disable Codex-only Notion when Antigravity is the single active agent', () => {
+  const detail = {
+    collection: {
+      id: 'feed-1',
+      name: '每日技术动态',
+      instruction: '',
+      schedule: { frequency: 'manual' },
+      capabilities: { model: null, skills: [], plugins: [] },
+      threadId: 'acp-session-1',
+      queueHeld: false,
+    },
+    queuedCount: 0,
+    attention: [],
+    activeRun: null,
+    notionBusy: false,
+    runtime: { mode: 'antigravity', connected: true, authenticated: true, accountLabel: null, error: null },
+    requests: [],
+  } as unknown as FeedCollectionDetail;
+  const feedHtml = renderToStaticMarkup(createElement(FeedCollection, {
+    detail,
+    activeAgent: 'antigravity',
+    notionDirectory: { roots: {}, children: {} },
+    execute: async () => { throw Error('unused'); },
+    onBack() {},
+    onError() {},
+  }));
+  assert.match(feedHtml, /aria-label="与 Antigravity 对话"/);
+  assert.match(feedHtml, /placeholder="向 Antigravity 发送消息"/);
+  assert.match(feedHtml, /和 Antigravity 沟通你想持续关注的内容/);
+  assert.match(feedHtml, /feed-notion-trigger[^>]*disabled=""/);
+  assert.doesNotMatch(feedHtml, /与 Codex 对话|向 Codex 发送消息|和 Codex 沟通/);
+
+  const listHtml = renderToStaticMarkup(createElement(FeedCollectionList, {
+    execute: async () => { throw Error('unused'); },
+    revision: '1',
+    activeAgent: 'antigravity',
+    onOpen() {},
+    onNew() {},
+    onError() {},
+  }));
+  assert.match(listHtml, /和 Antigravity 沟通目标/);
+  assert.doesNotMatch(listHtml, /和 Codex 沟通目标/);
+
+  const review: HumanReviewView = {
+    id: 'rev-1',
+    projectId: 'p1',
+    checkpointId: 'q-1',
+    checkpointRevision: 1,
+    version: 1,
+    requestId: 'req-1',
+    nodeId: 'node-1',
+    taskId: 'task-1',
+    threadId: 'acp-session-1',
+    turnId: 'acp-turn-1',
+    callId: 'call-1',
+    title: '请确认方向',
+    content: '继续执行吗？',
+    attachments: [],
+    sourceFiles: [],
+    upstreamDependencies: [],
+    bundleHash: 'abc',
+    status: 'pending',
+    createdAt: '2026-12-29T10:00:00Z',
+    decision: null,
+    supersededBy: null,
+    kind: 'question',
+  };
+  const reviewHtml = renderToStaticMarkup(createElement(HumanReviews, {
+    project: { id: 'p1', name: 'ACP 项目', root: 'G:/fixture', status: 'running', mode: 'antigravity', updatedAt: '' },
+    policy: { revision: 1, checkpoints: [] },
+    reviews: [review],
+    tasks: [],
+    nodes: [{ id: 'node-1', name: '审查节点' }],
+    execute: async () => null,
+    onOpen() {},
+    onError() {},
+  }));
+  assert.match(reviewHtml, /Antigravity 向你提问/);
+  assert.doesNotMatch(reviewHtml, /Codex 向你提问/);
+
+  const newNodeHtml = renderToStaticMarkup(createElement(NewNodeDialog, {
+    title: '新增节点',
+    project: { name: 'ACP 项目', root: 'G:/fixture', mode: 'antigravity' },
+    position: { x: 0, y: 0 },
+    catalog: {
+      models: [{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', isDefault: true }],
+      skills: [],
+      plugins: [],
+      errors: [],
+    },
+    loading: false,
+    busy: false,
+    onReload() {},
+    onClose() {},
+    onSave: async () => {},
+  }));
+  assert.match(newNodeHtml, /Gemini 2\.5 Pro · 默认/);
+  assert.doesNotMatch(newNodeHtml, /Codex 模型目录/);
 });
 
 test('mergeUpdate preserves agentRuntime across delta updates', () => {

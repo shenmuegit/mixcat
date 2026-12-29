@@ -6,9 +6,10 @@ import { FeedCollectionList, FeedNewCollection } from './FeedCollectionList';
 import { FeedExecutionComparisonCard, useFeedExecutionComparison } from './FeedExecutionComparison';
 import type { FeedFormInput, FeedFormMemory } from './FeedForms';
 import type { FeedCollectionDetail, FeedCommand, FeedCommandResult, FeedSnapshot } from '../shared/feed';
+import type { NativeAgentId } from '../shared/types';
 import { Icon } from './Icon';
 export type FeedExecute = (command: FeedCommand) => Promise<FeedCommandResult>;
-export function FeedWorkspace({ snapshot, execute, onError, active = true, runtimeRevision = 0, sidebar }: { snapshot: FeedSnapshot | null; execute: FeedExecute; onError(message: string): void; active?: boolean; runtimeRevision?: number; sidebar?: HTMLElement | null }) {
+export function FeedWorkspace({ snapshot, execute, onError, active = true, activeAgent = 'codex', runtimeRevision = 0, sidebar }: { snapshot: FeedSnapshot | null; execute: FeedExecute; onError(message: string): void; active?: boolean; activeAgent?: NativeAgentId; runtimeRevision?: number; sidebar?: HTMLElement | null }) {
   const [page, setPage] = useState<'home' | 'new' | string>('home');
   const pageNow = useRef(page); pageNow.current = page;
   const [detail, setDetail] = useState<FeedCollectionDetail | null>(null), [refresh, setRefresh] = useState(0), [error, setError] = useState('');
@@ -21,7 +22,7 @@ export function FeedWorkspace({ snapshot, execute, onError, active = true, runti
   const heading = useRef<HTMLHeadingElement>(null);
   const activeNow = useRef(active); activeNow.current = active;
   const disabled = !!snapshot?.storageError || !snapshot;
-  const revision = `${snapshot?.generation}:${snapshot?.revision}:${refresh}:${runtimeRevision}`;
+  const revision = `${snapshot?.generation}:${snapshot?.revision}:${refresh}:${runtimeRevision}:${activeAgent}`;
   const executionComparison = useFeedExecutionComparison(snapshot, active && !!sidebar);
   const memory: FeedFormMemory = {
     read: <T,>(key: string) => forms.current.get(key) as FeedFormInput<T> | undefined,
@@ -77,11 +78,11 @@ export function FeedWorkspace({ snapshot, execute, onError, active = true, runti
     return value;
   }
   return <main className={`projects-page feed-workspace${page !== 'home' && page !== 'new' ? ' feed-detail-page' : ''}`}>
-    {active && sidebar && createPortal(<FeedCollectionList compact selectedId={page} execute={execute} memory={memory} revision={revision} active={active} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} rememberedPageCount={sidebarPageCount} beforeCollections={<FeedExecutionComparisonCard {...executionComparison} />} />, sidebar)}
+    {active && sidebar && createPortal(<FeedCollectionList compact selectedId={page} activeAgent={activeAgent} execute={execute} memory={memory} revision={revision} active={active} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} rememberedPageCount={sidebarPageCount} beforeCollections={<FeedExecutionComparisonCard {...executionComparison} />} />, sidebar)}
     <header className="page-heading"><h1 ref={heading} tabIndex={-1}>信息流</h1>{page === 'home' && <button ref={homeButton} className="button secondary" disabled={disabled} onClick={event => navigate('new', event.currentTarget)}><Icon name="plus" size={16} />新建采集</button>}</header>
     {(snapshot?.storageError || snapshot?.cleanupError || error) && <p className="inline-error" role="alert">{snapshot?.storageError || snapshot?.cleanupError || error}</p>}
-    <div className="feed-home" hidden={page !== 'home'}><FeedCollectionList execute={execute} memory={memory} revision={revision} active={active && page === 'home'} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} /></div>
-    {page === 'new' && <FeedNewCollection memory={memory} execute={execute} disabled={disabled} onBack={back} navigation={() => navigation.current} onAccepted={(id, epoch) => { if (activeNow.current && epoch === navigation.current) navigate(id); setRefresh(n => n + 1); }} onError={fail} />}
-    {page !== 'home' && page !== 'new' && (detail?.collection.id === page ? <FeedCollection key={page} detail={detail} notionDirectory={directoryFor(page)} memory={memory} execute={execute} revision={revision} disabled={disabled} active={active} onBack={back} onRefresh={() => setRefresh(n => n + 1)} onError={fail} /> : <section className="feed-loading"><button className="button secondary" onClick={back}><Icon name="back" size={16} />返回信息流</button><p role="status">正在读取采集对话…</p>{error && <button className="button secondary" onClick={() => setRefresh(n => n + 1)}>重试读取</button>}</section>)}
+    <div className="feed-home" hidden={page !== 'home'}><FeedCollectionList activeAgent={activeAgent} execute={execute} memory={memory} revision={revision} active={active && page === 'home'} onOpen={(id, button) => navigate(id, button)} onNew={button => navigate('new', button)} disabled={disabled} onDeleted={forgetCollection} onError={fail} /></div>
+    {page === 'new' && <FeedNewCollection activeAgent={activeAgent} memory={memory} execute={execute} disabled={disabled} onBack={back} navigation={() => navigation.current} onAccepted={(id, epoch) => { if (activeNow.current && epoch === navigation.current) navigate(id); setRefresh(n => n + 1); }} onError={fail} />}
+    {page !== 'home' && page !== 'new' && (detail?.collection.id === page ? <FeedCollection key={page} detail={detail} activeAgent={activeAgent} notionDirectory={directoryFor(page)} memory={memory} execute={execute} revision={revision} disabled={disabled} active={active} onBack={back} onRefresh={() => setRefresh(n => n + 1)} onError={fail} /> : <section className="feed-loading"><button className="button secondary" onClick={back}><Icon name="back" size={16} />返回信息流</button><p role="status">正在读取采集对话…</p>{error && <button className="button secondary" onClick={() => setRefresh(n => n + 1)}>重试读取</button>}</section>)}
   </main>;
 }

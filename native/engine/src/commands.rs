@@ -52,12 +52,12 @@ impl Engine {
     pub fn new(mut dispatcher: Dispatcher) -> Arc<Self> {
         let account = Arc::clone(&dispatcher.account);
         let runtime_manager = Arc::clone(&dispatcher.runtime_manager);
-        let feed = crate::feed::Feed::open(&dispatcher.root);
+        let feed = crate::feed::Feed::open(&dispatcher.root, Arc::clone(&runtime_manager));
         dispatcher.finish_interrupted(&feed);
         let engine = Arc::new(Self {
             feed,
             bridge: dispatcher.bridge.clone(),
-            runtime_manager,
+            runtime_manager: Arc::clone(&runtime_manager),
             dispatcher: Mutex::new(dispatcher),
             changed: Condvar::new(),
         });
@@ -71,7 +71,7 @@ impl Engine {
                 }
             }
         });
-        if account.status()["authenticated"] == true {
+        if runtime_manager.account_ready(runtime_manager.active()) {
             engine.feed.wake();
         }
         engine
@@ -497,13 +497,20 @@ impl Dispatcher {
             .map_err(|e| e.to_string())?
             .as_millis() as u64;
         let (catalog, identities, pending) = removal::recover(root)?;
+        let runtime_manager = Arc::new(RuntimeManager::open(root));
+        let active_agent = runtime_manager.active();
+        let configured_codex = runtime_manager.configured_executable(AgentId::Codex);
         Ok(Self {
             identities,
             pending,
             deleting: Default::default(),
             root: root.to_owned(),
-            account: Arc::new(AccountController::new(root)),
-            runtime_manager: Arc::new(RuntimeManager::open(root)),
+            account: Arc::new(AccountController::new_for_agent(
+                root,
+                active_agent,
+                configured_codex.as_deref(),
+            )),
+            runtime_manager,
             projects: catalog.projects,
             comfy: HashMap::new(),
             bridge: Arc::default(),
@@ -581,18 +588,6 @@ impl Dispatcher {
         command: &Value,
         action_id: &str,
     ) -> Result<std::sync::mpsc::Receiver<Result<Value, String>>, String> {
-        if crate::feed::is_command(command) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let (feed, account, command) =
-                (engine.feed.clone(), self.account.clone(), command.clone());
-            std::thread::Builder::new()
-                .name("mixcat-feed-command".into())
-                .spawn(move || {
-                    let _ = tx.send(feed.command(&command, &account));
-                })
-                .map_err(|e| e.to_string())?;
-            return Ok(rx);
-        }
         if command["type"] == "set_agent_runtime" {
             if self.switching_runtime {
                 return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
@@ -619,10 +614,14 @@ impl Dispatcher {
                 || self
                     .projects
                     .iter()
-                    .any(|p| matches!(p, Project::Owned(owner) if owner.is_busy_for_runtime_switch()))
+                    .any(|p| p.is_busy_for_runtime_switch())
             {
-                return Err("请先停止或等待正在运行的任务结束后，再切换全局 Agent 运行时。".into());
+                return Err(
+                    "请先完成、停止或处理所有未完成的项目任务、待核对事项及正在执行的操作后，再切换全局 Agent 运行时。"
+                        .into(),
+                );
             }
+            engine.feed.begin_runtime_switch()?;
             let closers: Vec<_> = self
                 .projects
                 .iter()
@@ -633,34 +632,71 @@ impl Dispatcher {
                 .collect();
             let (tx, rx) = std::sync::mpsc::channel();
             let manager = Arc::clone(&self.runtime_manager);
-            std::thread::Builder::new()
+            let previous_agent = manager.active();
+            let feed = engine.feed.clone();
+            let account = Arc::clone(&self.account);
+            let spawned = std::thread::Builder::new()
                 .name("mixcat-runtime-switch".into())
                 .spawn(move || {
                     let outcome = (|| {
                         for closer in closers {
                             closer
                                 .recv()
-                                .map_err(|_| "关闭已有原生会话失败，请重试。".to_owned())??;
+                                .map_err(|_| "关闭已有项目原生会话失败，请重试。".to_owned())??;
                         }
-                        let exe_arg = executable
-                            .as_ref()
-                            .map(|opt| opt.as_deref());
-                        manager.update(agent, exe_arg)?;
+                        feed.close_all_runtimes()?;
+                        let disconnected_codex = agent != AgentId::Codex;
+                        if disconnected_codex {
+                            account.disconnect_idle()?;
+                        }
+                        let exe_arg = executable.as_ref().map(|opt| opt.as_deref());
+                        if let Err(error) = manager.update(agent, exe_arg) {
+                            if disconnected_codex && previous_agent == AgentId::Codex {
+                                account.restore_if_saved();
+                            }
+                            return Err(error);
+                        }
+                        if agent == AgentId::Codex {
+                            account.restore_if_saved();
+                        }
                         Ok(json!({}))
                     })();
+                    feed.finish_runtime_switch(outcome.is_ok());
                     let _ = tx.send(outcome);
-                })
-                .map_err(|e| e.to_string())?;
+                });
+            if let Err(error) = spawned {
+                engine.feed.finish_runtime_switch(false);
+                return Err(error.to_string());
+            }
             self.switching_runtime = true;
             return Ok(rx);
         }
         if self.switching_runtime {
             return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
         }
+        if crate::feed::is_command(command) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (feed, account, command) =
+                (engine.feed.clone(), self.account.clone(), command.clone());
+            std::thread::Builder::new()
+                .name("mixcat-feed-command".into())
+                .spawn(move || {
+                    let _ = tx.send(feed.command(&command, &account));
+                })
+                .map_err(|e| e.to_string())?;
+            return Ok(rx);
+        }
         if matches!(
             command["type"].as_str(),
             Some("connect_account" | "login" | "cancel_account_login")
         ) {
+            let active = self.runtime_manager.active();
+            if active != AgentId::Codex {
+                return Err(format!(
+                    "当前全局 Agent 运行时为 {}，仅在切回 Codex 后管理 Codex 账号。",
+                    active.display_name()
+                ));
+            }
             if command["type"] == "login"
                 && self.projects.iter().any(|p| {
                     p.state()["tasks"]
