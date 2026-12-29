@@ -2,7 +2,7 @@ import { COMFY_TOOLS } from '../shared/comfy';
 import { Dialog } from './Dialog';
 import { PersonalCapabilityFields } from './PersonalCapabilityFields';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { WORKFLOW_TOOLS, type CapabilityCatalog, type NodeDefinition, type NodeView, type ProjectSummary, type TaskView } from '../shared/types';
+import { agentDisplayName, WORKFLOW_TOOLS, type CapabilityCatalog, type NodeDefinition, type NodeView, type ProjectSummary, type TaskView } from '../shared/types';
 
 export type DraftNode = Omit<NodeDefinition, 'revision'> & { revision?: number };
 type NodeProject = Pick<ProjectSummary, 'name' | 'root'> & Partial<Pick<ProjectSummary, 'mode'>>;
@@ -146,7 +146,7 @@ export function NewNodeDialog({ title, project, position, relatedName, catalog, 
               <label>职责与指令<textarea aria-label="职责与指令" rows={3} value={draft.instructions} onChange={e => change({ instructions: e.target.value })} /></label>
             </div>
             <div className="node-ability-fields">
-              <CapabilityFields comfy={comfy} node={draft} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} modelSource={project.mode === 'antigravity' ? 'Antigravity 模型目录' : 'Codex 模型目录'} />
+              <CapabilityFields comfy={comfy} node={draft} catalog={catalog} catalogError={catalogError} loading={loading} onChange={change} onReload={onReload} modelSource={`${agentDisplayName(project.mode)} 模型目录`} />
             </div>
             {relatedName && <label>关联条件 <span className="field-note">从「{relatedName}」到这个节点</span><textarea aria-label="关联条件" rows={3} placeholder="例如：成果需要独立审查时，交给此节点" value={condition} onChange={e => setCondition(e.target.value)} /><span className="field-note">保存条件说明，条件如何参与自动选择将在后续确定。</span></label>}
             <NodeProjectLocation project={project} />

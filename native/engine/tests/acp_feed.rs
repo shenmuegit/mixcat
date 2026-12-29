@@ -323,6 +323,14 @@ fn feed_runs_on_antigravity_saves_result_without_codex_meta_steers_and_isolates_
         "missing ACP reasoning in feed history: {history}"
     );
 
+    // Verify load_feed_native_history under Antigravity succeeds with nextCursor: null.
+    let native_hist = send_feed(
+        &engine,
+        "agy-native-history",
+        json!({"type":"load_feed_native_history","collectionId":cid}),
+    );
+    assert_eq!(native_hist["nativeHistory"]["nextCursor"], Value::Null);
+
     // 5. Switch back to Codex and verify Codex thread, account connect, and Feed run all work cleanly.
     send_snapshot(
         &engine,
@@ -569,3 +577,97 @@ fn single_active_agent_blocks_paused_project_switch_and_never_starts_codex_under
         "Codex process was unexpectedly spawned while active runtime is Antigravity!"
     );
 }
+
+#[test]
+fn acp_feed_reconcile_settles_crashed_acp_run_and_rejects_cross_agent_mismatch() {
+    let (root, work) = setup_workspace("current");
+    let node_bin = node_executable();
+    fs::write(work.join("enable-acp-feed-test"), b"").unwrap();
+    fs::write(work.join("hold-acp-turn"), b"").unwrap();
+
+    // 1. Switch to Antigravity and start a Feed run that stays mid-turn when the engine drops.
+    let (cid, run_id) = {
+        let engine = Engine::start(&root);
+        send_snapshot(
+            &engine,
+            "switch-agy-rec",
+            json!({"type":"set_agent_runtime","agent":"antigravity","executable":node_bin}),
+        );
+        let created = send_feed(
+            &engine,
+            "create-agy-rec",
+            json!({
+                "type": "create_feed_collection",
+                "requestId": "req-agy-rec",
+                "name": "待核对 ACP 采集",
+                "directory": work,
+                "instruction": "核对测试",
+                "input": { "text": "执行并模拟中断" }
+            }),
+        );
+        let cid = created["admission"]["collectionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let run_id = created["admission"]["runId"].as_str().unwrap().to_owned();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !work.join("acp-turn-held").exists() {
+            assert!(Instant::now() < deadline, "ACP feed turn did not hold");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (cid, run_id)
+    };
+    let _ = fs::remove_file(work.join("hold-acp-turn"));
+
+    // 2. Externally switch agent-runtime.json to Codex and verify reconcile_feed_run rejects cross-agent mismatch.
+    let cfg_path = root.join(".runtime/client/agent-runtime.json");
+    let original_cfg = fs::read_to_string(&cfg_path).unwrap();
+    fs::write(
+        &cfg_path,
+        json!({"active":"codex","providers":{"codex":{"executable":null},"antigravity":{"executable":node_bin}}}).to_string(),
+    )
+    .unwrap();
+    {
+        let engine = Engine::start(&root);
+        let mismatch = send_raw(
+            &engine,
+            "reconcile-wrong-agent",
+            json!({"type":"reconcile_feed_run","runId":run_id,"requestId":"req-rec-wrong"}),
+        );
+        assert!(
+            mismatch["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("Antigravity")),
+            "expected cross-agent reconcile rejection, got {mismatch}"
+        );
+    }
+
+    // 3. Restore Antigravity config, restart, and verify reconcile_feed_run settles the ACP run
+    //    and unblocks switching back to Codex.
+    fs::write(&cfg_path, original_cfg).unwrap();
+    {
+        let engine = Engine::start(&root);
+        let before = send_feed(
+            &engine,
+            "detail-before-rec",
+            json!({"type":"get_feed_collection","collectionId":cid}),
+        );
+        assert_eq!(before["collection"]["activeRun"]["status"], "needs_reconciliation");
+
+        let reconciled = send_feed(
+            &engine,
+            "reconcile-agy-run",
+            json!({"type":"reconcile_feed_run","runId":run_id,"requestId":"req-rec-ok"}),
+        );
+        assert_eq!(reconciled["run"]["status"], "failed");
+        assert_eq!(reconciled["run"]["dispatchState"], "acknowledged");
+
+        let switched = send_snapshot(
+            &engine,
+            "switch-codex-after-rec",
+            json!({"type":"set_agent_runtime","agent":"codex"}),
+        );
+        assert_eq!(switched["agentRuntime"]["active"], "codex");
+    }
+}
+

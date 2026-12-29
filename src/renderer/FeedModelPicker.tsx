@@ -22,7 +22,7 @@ export function FeedModelPicker({ value, onChange, execute, collectionId, active
     catch (error) { if (sequence.current === token) setCatalog(current => ({ models: [], skills: [], plugins: [], ...current, errors: [String(error)] })); }
     finally { if (sequence.current === token) setLoading(false); }
   }
-  useEffect(() => { void load(); return () => { sequence.current++; }; }, [collectionId, activeAgent]);
+  useEffect(() => { setCatalog(null); void load(); return () => { sequence.current++; }; }, [collectionId, activeAgent]);
   function positionModelPopover() {
     const controls = popover.current, anchor = trigger.current?.getBoundingClientRect();
     if (!controls || !anchor) return;

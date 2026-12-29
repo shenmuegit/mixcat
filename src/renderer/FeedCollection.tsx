@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionDetail, FeedCommand, FeedConversationEntry, FeedEntry, FeedRun, FeedRunResult, FeedSchedule } from '../shared/feed';
-import type { NativeAgentId } from '../shared/types';
+import { agentDisplayName, type NativeAgentId } from '../shared/types';
 import { orderedConversation } from '../shared/conversation-order';
 import { ProjectMarkdown, ReferenceNavigation } from './ProjectMarkdown';
 import { NativeRequestCard } from './NativeRequests';
@@ -168,7 +168,7 @@ function toolSummary(item: FeedConversationEntry, run?: FeedRun) {
 export function FeedMessage({ item, run, activeAgent = 'codex' }: { item: FeedConversationEntry; run?: FeedRun; activeAgent?: NativeAgentId }) {
   const type = (item.rawItem as { type?: string } | undefined)?.type;
   if (['sessionConfiguration', 'runtimeCapabilities'].includes(type ?? '')) return null;
-  const agentName = activeAgent === 'antigravity' ? 'Antigravity' : 'Codex';
+  const agentName = agentDisplayName(run?.agent ?? activeAgent);
   const source = item.id.startsWith('input:') ? !run ? '会话输入' : run.trigger === 'schedule' ? '定时执行' : run.trigger === 'catchup' ? '补跑' : '你' : { user: '你', assistant: agentName, system: '系统 / 工具', unknown: '来源未确认' }[item.source];
   const tool = feedTool(item) ? toolSummary(item, run) : null, thinking = type === 'reasoning', thinkingActive = !item.completed && feedRunActive(run);
   const label = tool?.label ?? `${thinkingActive ? '正在思考' : item.completed ? '思考' : '思考（尚未完成）'}${item.text ? ` · ${item.text.split('\n').find(line => line.trim()) ?? ''}` : ''}`;
@@ -187,7 +187,7 @@ function FeedActivityGroup({ items, run, recordId, activeAgent = 'codex' }: { it
 const emptyMessage = { text: '', model: undefined as string | null | undefined, reasoningEffort: undefined as string | null | undefined };
 export function FeedCollection({ detail, execute, onBack, onError, memory, notionDirectory, revision = 0, disabled = false, active = true, activeAgent = 'codex', onRefresh }: { detail: FeedCollectionDetail; execute: FeedExecute; onBack(): void; onError(message: string): void; memory?: FeedFormMemory; notionDirectory: FeedNotionDirectory; revision?: number | string; disabled?: boolean; active?: boolean; activeAgent?: NativeAgentId; onRefresh?(): void }) {
   const c = detail.collection;
-  const agentName = activeAgent === 'antigravity' ? 'Antigravity' : 'Codex';
+  const agentName = agentDisplayName(activeAgent);
   const notionSupported = activeAgent === 'codex';
   const [error, setError] = useState(''), [refresh, setRefresh] = useState(0);
   const [entries, setEntries] = useState<Record<string, FeedEntry>>({});
@@ -196,6 +196,8 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   const [compactResults, setCompactResults] = useState(false), collectionBody = useRef<HTMLDivElement>(null);
   const [notionOpen, setNotionOpen] = useState(false);
   const notionTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (!notionSupported) setNotionOpen(false); }, [notionSupported]);
+  const effectiveNotionOpen = notionSupported && notionOpen;
   function closeResults() {
     setResultsOpen(false);
     requestAnimationFrame(() => resultsTrigger.current?.focus({ preventScroll: true }));
@@ -337,7 +339,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
   }, [history.items, results.items, entries, detail.requests]);
   return <section className="feed-collection" aria-label="采集详情">
     <header><button className="text-button feed-back" onClick={onBack}><Icon name="back" size={16} />返回信息流</button><h2 ref={heading} tabIndex={-1}>{c.name}</h2><details className="feed-plan" aria-label="采集目标与计划"><summary>目标与计划<span>{scheduleLabel(c.schedule)}</span></summary><p>{c.instruction || '待沟通目标'}</p><p className="muted">{c.nextDueAt && `下次 ${feedTime(c.nextDueAt, c.schedule.frequency === 'manual' ? undefined : c.schedule.timeZone)}`}</p>{c.directory && <p className="muted">工作目录：{c.directory}</p>}</details><button ref={notionTrigger} type="button" className="button secondary compact feed-notion-trigger" disabled={disabled || !notionSupported} title={notionSupported ? undefined : 'Notion 集成目前仅支持 Codex 运行时'} onClick={() => setNotionOpen(true)}>Notion</button><button ref={resultsTrigger} type="button" className="button secondary compact feed-results-trigger" disabled={disabled} aria-expanded={resultsOpen} aria-controls={`feed-results-${c.id}`} onClick={() => resultsOpen ? closeResults() : setResultsOpen(true)}>执行结果</button></header>
-    {notionSupported && (c.notion || notionOpen) && <FeedNotion open={notionOpen} collection={c} execute={execute} revision={JSON.stringify(c.notion)} login={detail.notionLogin} disabled={blocked || notionBusy} executing={notionBusy} cache={notionDirectory} onSaved={refreshed} onClose={() => { setNotionOpen(false); requestAnimationFrame(() => notionTrigger.current?.focus({ preventScroll: true })); }} />}
+    {notionSupported && (c.notion || effectiveNotionOpen) && <FeedNotion open={effectiveNotionOpen} collection={c} execute={execute} revision={JSON.stringify(c.notion)} login={detail.notionLogin} disabled={blocked || notionBusy} executing={notionBusy} cache={notionDirectory} onSaved={refreshed} onClose={() => { setNotionOpen(false); requestAnimationFrame(() => notionTrigger.current?.focus({ preventScroll: true })); }} />}
     <div className="feed-collection-body" ref={collectionBody}>
     <section className="feed-conversation" aria-label={`与 ${agentName} 对话`}>
       <div className="feed-conversation-history" ref={viewport} role="region" aria-label="对话记录" tabIndex={-1}
@@ -392,7 +394,7 @@ export function FeedCollection({ detail, execute, onBack, onError, memory, notio
           </div>
         </form>
       </section>
-      {resultsOpen && <FeedResultDrawer id={`feed-results-${c.id}`} page={results} execute={execute} revision={version} active={active} overlay={compactResults && !notionOpen} onRetry={refreshed} onClose={closeResults} />}
+      {resultsOpen && <FeedResultDrawer id={`feed-results-${c.id}`} page={results} execute={execute} revision={version} active={active} overlay={compactResults && !effectiveNotionOpen} onRetry={refreshed} onClose={closeResults} />}
     </div>
   </section>;
 }

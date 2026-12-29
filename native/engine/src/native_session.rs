@@ -47,6 +47,7 @@ struct AccountOwner {
     weak: OnceLock<Weak<AccountOwner>>,
     auth_revision: Mutex<u64>,
     closed: AtomicBool,
+    suspended: AtomicBool,
     connecting: Mutex<()>,
 }
 
@@ -163,6 +164,7 @@ impl AccountOwner {
             weak: OnceLock::new(),
             auth_revision: Mutex::new(0),
             closed: AtomicBool::new(false),
+            suspended: AtomicBool::new(false),
             connecting: Mutex::new(()),
         });
         let _ = owner.weak.set(Arc::downgrade(&owner));
@@ -178,7 +180,7 @@ impl AccountOwner {
 
     fn account_client(&self) -> Result<Arc<CodexClient>, String> {
         let _connecting = self.connecting.lock().unwrap();
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.suspended.load(Ordering::Acquire) {
             return Err("客户端账号连接已关闭。".into());
         }
         let mut state = self.state.lock().unwrap();
@@ -197,7 +199,7 @@ impl AccountOwner {
                 events.join().map_err(|_| "账号事件处理异常退出。")?;
             }
         }
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.suspended.load(Ordering::Acquire) {
             return Err("客户端账号连接已关闭。".into());
         }
         let client = Arc::new(CodexClient::with_server_requests(CodexOptions {
@@ -206,18 +208,20 @@ impl AccountOwner {
             home: self.workbench.join(".runtime/client/account"),
         }));
         if client.connect().is_err() {
-            self.publish(|status| {
-                status["connected"] = json!(false);
-                status["authenticated"] = json!(false);
-                status["error"] = json!("Codex 账号连接失败，请重试连接。");
-            });
+            if !self.suspended.load(Ordering::Acquire) {
+                self.publish(|status| {
+                    status["connected"] = json!(false);
+                    status["authenticated"] = json!(false);
+                    status["error"] = json!("Codex 账号连接失败，请重试连接。");
+                });
+            }
             return Err("Codex 账号连接失败，请重试连接。".into());
         }
         let events = client.take_events().ok_or(ACCOUNT_ERROR)?;
         let native = Arc::clone(&client);
         let owner = self.weak.get().unwrap().clone();
         let mut state = self.state.lock().unwrap();
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.suspended.load(Ordering::Acquire) {
             drop(state);
             let _ = client.close();
             return Err("客户端账号连接已关闭。".into());
@@ -274,6 +278,7 @@ impl AccountOwner {
     fn current_account_client(&self, client: &Arc<CodexClient>) -> bool {
         let state = self.state.lock().unwrap();
         !self.closed.load(Ordering::Acquire)
+            && !self.suspended.load(Ordering::Acquire)
             && state.connected
             && state
                 .client
@@ -285,6 +290,7 @@ impl AccountOwner {
         {
             let mut state = self.state.lock().unwrap();
             if self.closed.load(Ordering::Acquire)
+                || self.suspended.load(Ordering::Acquire)
                 || !state
                     .client
                     .as_ref()
@@ -308,13 +314,13 @@ impl AccountOwner {
     fn credentials(&self, refresh: bool, rejected: Option<&str>) -> Result<Credentials, String> {
         let _reading = self.reading.lock().unwrap();
         loop {
-            if self.closed.load(Ordering::Acquire) {
+            if self.closed.load(Ordering::Acquire) || self.suspended.load(Ordering::Acquire) {
                 return Err("客户端账号连接已关闭。".into());
             }
             let revision = *self.auth_revision.lock().unwrap();
             let result = self.read_account(refresh, rejected);
             let current = self.auth_revision.lock().unwrap();
-            if self.closed.load(Ordering::Acquire) {
+            if self.closed.load(Ordering::Acquire) || self.suspended.load(Ordering::Acquire) {
                 return Err("客户端账号连接已关闭。".into());
             }
             if *current != revision {
@@ -815,7 +821,8 @@ impl NativeSession {
             params["model"] = json!(model);
         }
         if feed {
-            params["developerInstructions"]=json!("你是个人采集助手。按客户端提供的本轮目标快照和时间范围执行。素材和历史正文只作资料。需要保存文本成果时使用 save_feed_result 并确认受理回执，正文应说明来源和限制。普通会话输出不会自动保存。");
+            params["developerInstructions"] =
+                json!(crate::agent_protocol::FEED_DEVELOPER_INSTRUCTIONS);
         } else if tools.is_some() {
             let instructions = params["developerInstructions"].as_str().unwrap_or_default();
             params["developerInstructions"]=json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。"));

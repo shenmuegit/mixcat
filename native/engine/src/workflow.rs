@@ -300,14 +300,14 @@ impl Workflow {
         }
         if command["type"] == "retry_task" {
             state::controls::retry_source(owner.state(), command)?;
-            let persisted = owner.state()["project"]["mode"].as_str().unwrap_or("codex");
-            if persisted == "demo" {
+            let active = engine.active_agent();
+            let effective = crate::project::effective_mode(owner.state(), active);
+            if effective == "demo" {
                 owner.retry(command, action_id)?;
                 let _ = tx.send(Ok(json!({})));
                 return Ok(rx);
             }
-            if let Some(agent) = AgentId::parse(persisted) {
-                let active = engine.active_agent();
+            if let Some(agent) = AgentId::parse(effective) {
                 if agent != active {
                     return Err(format!(
                         "当前全局 Agent 运行时为 {}，不能重试 {} 任务；请先切回 {}。",

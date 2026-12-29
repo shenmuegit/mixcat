@@ -10,7 +10,7 @@ pub(super) struct LoginAttempt {
 
 impl AccountOwner {
     pub(super) fn account_notification(self: &Arc<Self>, method: &str, params: &Value) {
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.suspended.load(Ordering::Acquire) {
             return;
         }
         if method == "account/updated" {
@@ -136,9 +136,9 @@ impl AccountController {
             AccountOwner::shared(workbench, &executable)
         })();
         if let Ok(owner) = &owner {
-            if active == crate::agent_protocol::AgentId::Codex
-                && auth_source(workbench).is_ok_and(|(path, _)| path.is_file())
-            {
+            let is_codex = active == crate::agent_protocol::AgentId::Codex;
+            owner.suspended.store(!is_codex, Ordering::Release);
+            if is_codex && auth_source(workbench).is_ok_and(|(path, _)| path.is_file()) {
                 let restoring = Arc::clone(owner);
                 let _ = thread::Builder::new()
                     .name("mixcat-account-restore".into())
@@ -159,12 +159,11 @@ impl AccountController {
         let Ok(owner) = &self.owner else {
             return Ok(());
         };
+        owner.suspended.store(true, Ordering::Release);
+        *owner.auth_revision.lock().unwrap() += 1;
         let _connecting = owner.connecting.lock().unwrap();
         let (client, events) = {
             let mut state = owner.state.lock().unwrap();
-            if !state.connected && state.client.is_none() && state.events.is_none() {
-                return Ok(());
-            }
             state.connected = false;
             state.stopping.store(true, Ordering::Release);
             state.stopping = Arc::new(AtomicBool::new(false));
@@ -186,6 +185,9 @@ impl AccountController {
         }
         owner.publish(|status| {
             status["connected"] = json!(false);
+            status["authenticated"] = json!(false);
+            status["accountLabel"] = Value::Null;
+            status["error"] = Value::Null;
             status.as_object_mut().unwrap().remove("login");
         });
         result
@@ -198,6 +200,7 @@ impl AccountController {
         if owner.closed.load(Ordering::Acquire) {
             return;
         }
+        owner.suspended.store(false, Ordering::Release);
         if auth_source(&owner.workbench).is_ok_and(|(path, _)| path.is_file()) {
             let restoring = Arc::clone(owner);
             let _ = thread::Builder::new()

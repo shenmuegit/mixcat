@@ -3,13 +3,13 @@
 use super::{
     acp_client::{AcpClient, AcpEvent, AcpOptions, AcpRequestToken},
     acp_translation::{
-        build_catalog_json, build_feed_prompt_blocks, build_instructions, build_prompt_blocks,
-        build_provenance_and_config, convert_input_block, find_option_current_value,
-        handle_permission_request, handle_prompt_response, handle_session_update,
-        update_catalog_from_options, FEED_DEVELOPER_INSTRUCTIONS,
+        build_catalog_json, build_feed_prompt_blocks, build_instructions, build_mcp_servers_json,
+        build_prompt_blocks, build_provenance_and_config, convert_input_block,
+        find_option_current_value, handle_permission_request, handle_prompt_response,
+        handle_session_update, update_catalog_from_options,
     },
     AcpAgentProfile, AgentCapabilities, AgentError, AgentEvent, AgentId, AgentRequestToken,
-    AgentSession,
+    AgentSession, FEED_DEVELOPER_INSTRUCTIONS,
 };
 use crate::native_session::PreparedThread;
 use serde_json::{json, Value};
@@ -255,6 +255,19 @@ impl AcpAgentSession {
         let state = self.state.lock().unwrap();
         Ok(build_catalog_json(&state.catalog))
     }
+    fn apply_config_option(&self, session_id: &str, config_id: &str, value: &str, fallback: &str) -> Result<(), String> {
+        let response = self
+            .client
+            .rpc(
+                "session/set_config_option",
+                json!({ "sessionId": session_id, "configId": config_id, "value": value }),
+                RPC_TIMEOUT,
+            )
+            .map_err(|error| self.map_acp_error(&error, fallback))?;
+        self.apply_config_options(&response);
+        Ok(())
+    }
+
     fn prepare_session(
         &self,
         existing: Option<&str>,
@@ -271,17 +284,7 @@ impl AcpAgentSession {
         let catalog_hash = tools
             .map(|(_, connection)| connection.catalog.clone())
             .unwrap_or_default();
-        let mcp_servers = match tools {
-            Some((name, connection)) => json!([{
-                "type": "http",
-                "name": name,
-                "url": connection.url,
-                "headers": [
-                    { "name": "Authorization", "value": format!("Bearer {}", connection.token) }
-                ]
-            }]),
-            None => json!([]),
-        };
+        let mcp_servers = build_mcp_servers_json(tools);
         let needs_session_setup = match existing {
             Some(id) => {
                 let state = self.state.lock().unwrap();
@@ -447,37 +450,18 @@ impl AcpAgentSession {
             )
         };
         if let Some(model) = requested_model {
-            let response = self
-                .client
-                .rpc(
-                    "session/set_config_option",
-                    json!({
-                        "sessionId": session_id,
-                        "configId": model_config_id,
-                        "value": model,
-                    }),
-                    RPC_TIMEOUT,
-                )
-                .map_err(|error| self.map_acp_error(&error, "设置 ACP 模型失败。"))?;
-            self.apply_config_options(&response);
+            self.apply_config_option(&session_id, &model_config_id, model, "设置 ACP 模型失败。")?;
             if let Some(track) = self.state.lock().unwrap().sessions.get_mut(&session_id) {
                 track.current_model = Some(model.to_owned());
             }
         }
         if let Some(effort) = requested_effort {
-            let response = self
-                .client
-                .rpc(
-                    "session/set_config_option",
-                    json!({
-                        "sessionId": session_id,
-                        "configId": thought_config_id,
-                        "value": effort,
-                    }),
-                    RPC_TIMEOUT,
-                )
-                .map_err(|error| self.map_acp_error(&error, "设置 ACP 思考强度失败。"))?;
-            self.apply_config_options(&response);
+            self.apply_config_option(
+                &session_id,
+                &thought_config_id,
+                effort,
+                "设置 ACP 思考强度失败。",
+            )?;
             if let Some(track) = self.state.lock().unwrap().sessions.get_mut(&session_id) {
                 track.current_effort = Some(effort.to_owned());
             }

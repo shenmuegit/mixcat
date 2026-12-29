@@ -373,6 +373,29 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     }
     let workspace = runtime.workspace.clone();
     let goal = runtime.goal.clone();
+    let planned_agent = owner.runtime_manager.active();
+    if planned_agent != AgentId::Codex {
+        let has_codex_caps = ["skills", "plugins"].iter().any(|k| {
+            run["capabilitiesSnapshot"][*k]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        });
+        if has_codex_caps {
+            return Err(format!(
+                "当前 Agent 运行时（{}）暂不支持 Codex 专属插件或 Skill 绑定，请切回 Codex 或清除相关配置后重试。",
+                planned_agent.display_name()
+            ));
+        }
+        if c.get("notion")
+            .and_then(|n| n.get("target"))
+            .is_some_and(|t| !t.is_null())
+        {
+            return Err(format!(
+                "当前采集配置了 Codex 托管的 Notion 保存位置，{} 运行时暂不支持该集成；请先切回 Codex 清除或调整 Notion 保存位置。",
+                planned_agent.display_name()
+            ));
+        }
+    }
     let session = runtime.connect()?;
     let active_agent = session.agent_id();
     let events = runtime.listen(id, run["threadId"].is_null())?;
@@ -402,21 +425,6 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
             &run["capabilitiesSnapshot"],
             &mut dispatch["feedServers"],
         )?;
-    } else {
-        let has_codex_caps = ["skills", "plugins"].iter().any(|k| {
-            run["capabilitiesSnapshot"][*k]
-                .as_array()
-                .is_some_and(|items| !items.is_empty())
-        });
-        if has_codex_caps {
-            return Err("当前 Agent 运行时暂不支持 Codex 专属插件或 Skill 绑定，请清除相关配置或切回 Codex。".into());
-        }
-        if c.get("notion")
-            .and_then(|n| n.get("target"))
-            .is_some_and(|t| !t.is_null())
-        {
-            return Err("当前采集配置了 Codex 托管的 Notion 保存位置，Antigravity 运行时暂不支持该集成；请清除 Notion 保存位置或切回 Codex。".into());
-        }
     }
     if let Some(thread) = run["threadId"].as_str() {
         let state = owner.state.lock().map_err(|_| "信息流状态不可用。")?;
@@ -465,6 +473,7 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     observed["type"] = json!("runtimeCapabilities");
     observed["text"] = json!("原生插件、hooks 与 MCP 状态");
     let agent_key = active_agent.as_str();
+    let (outer_thread_path, inner_thread_path) = super::feed_thread_json_paths(active_agent);
     owner.change(id,|db,current|{
         let occupied: bool = if active_agent == AgentId::Codex {
             db.query_row(
@@ -474,16 +483,14 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
             )
             .map_err(database_error)?
         } else {
-            let path = format!("$.threads.{agent_key}");
             db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM feed_collections WHERE id<>?1 AND json_extract(body,'$.deletedAt') IS NULL AND json_extract(body,?2)=?3)",
-                params![collection, path, thread],
+                params![collection, outer_thread_path, thread],
                 |r| r.get(0),
             )
             .map_err(database_error)?
         };
         if occupied || current["status"]!="starting"{return Err("原生会话归属已变化。".into());}
-        let inner_thread_path = format!("$.{agent_key}");
         if active_agent == AgentId::Codex {
             db.execute(
                 "UPDATE feed_collections SET body=json_set(body,'$.threadId',?1,'$.threads',json_set(coalesce(json_extract(body,'$.threads'),json('{}')),'$.codex',?1)) WHERE id=?2",
@@ -598,6 +605,9 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
                 record(db, current, &turn, &p["item"], method == "item/completed")
             })?,
             "turn/completed" => {
+                // Release active attempt before notifying DB subscribers so a client
+                // reacting immediately to `activeRun == null` never sees `rt.busy() == true`.
+                runtime.release(id);
                 owner.change(id, |db, current| {
                     remember_start(current, &p["turn"]["startedAt"]);
                     for item in p["turn"]["items"].as_array().into_iter().flatten() {

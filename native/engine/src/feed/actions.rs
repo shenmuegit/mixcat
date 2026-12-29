@@ -238,85 +238,105 @@ pub(super) fn reconcile(owner: &Arc<Shared>, cmd: &Value) -> Result<Value, Strin
         return Ok(receipt);
     }
     let run = owner.run(id)?;
+    let run_agent = run["agent"]
+        .as_str()
+        .and_then(AgentId::parse)
+        .unwrap_or(AgentId::Codex);
+    let active_agent = owner.runtime_manager.active();
+    if run_agent != active_agent {
+        return Err(format!(
+            "该信息流运行由 {} 发起，当前全局 Agent 运行时为 {}，请先切回 {} 后再核对。",
+            run_agent.display_name(),
+            active_agent.display_name(),
+            run_agent.display_name()
+        ));
+    }
     let runtime = owner.runtime(required(&run, "collectionId")?)?;
     let _guard = runtime.operation()?;
-    if let (Some(thread), Some(turn)) = (run["threadId"].as_str(), run["turnId"].as_str()) {
+    if let Some(thread) = run["threadId"].as_str() {
         let session = runtime.connect()?;
         if let Some(codex) = session.as_codex() {
-            let reply = codex
-                .rpc(
-                    "thread/read",
-                    json!({"threadId":thread,"includeTurns":true}),
-                )
-                .map_err(|e| e.message)?;
-            let original = &reply["thread"];
-            if !runtime
-                .current()
-                .is_some_and(|current| Arc::ptr_eq(&current, &session))
-                || original["id"] != thread
-                || !original["turns"].is_array()
-            {
-                return Err("原生核对缺少匹配的会话证据。".into());
-            }
-            if let Some(evidence) = original["turns"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["id"] == turn)
-            {
-                owner.write(|db| {
-                    let mut current = run_by_id(db, id)?;
-                    if current["threadId"] != thread || current["turnId"] != turn {
-                        return Err("原生核对已失效，请重新核对。".into());
-                    }
-                    if current["status"] == "steered" && current["dispatchState"] == "unknown" {
-                        let recipient = find_run(db, &runtime.id, thread, turn)?;
-                        if let (Some(recipient), Some(item)) = (
-                            recipient,
-                            evidence["items"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|i| i["type"] == "userMessage" && i["clientId"] == id),
-                        ) {
-                            execution::record(db, &recipient, turn, item, true)?;
-                        }
-                    } else if current["status"] == "needs_reconciliation" {
-                        let col = collection(db, &runtime.id)?;
-                        if collection_thread_id(&col, AgentId::Codex) != Some(thread) {
+            if let Some(turn) = run["turnId"].as_str() {
+                let reply = codex
+                    .rpc(
+                        "thread/read",
+                        json!({"threadId":thread,"includeTurns":true}),
+                    )
+                    .map_err(|e| e.message)?;
+                let original = &reply["thread"];
+                if !runtime
+                    .current()
+                    .is_some_and(|current| Arc::ptr_eq(&current, &session))
+                    || original["id"] != thread
+                    || !original["turns"].is_array()
+                {
+                    return Err("原生核对缺少匹配的会话证据。".into());
+                }
+                if let Some(evidence) = original["turns"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|t| t["id"] == turn)
+                {
+                    owner.write(|db| {
+                        let mut current = run_by_id(db, id)?;
+                        if current["threadId"] != thread || current["turnId"] != turn {
                             return Err("原生核对已失效，请重新核对。".into());
                         }
-                        execution::remember_start(&mut current, &evidence["startedAt"]);
-                        let status = match evidence["status"].as_str() {
-                            Some("completed") => Some("completed"),
-                            Some("interrupted") => Some("stopped"),
-                            Some("failed") => Some("failed"),
-                            _ => None,
-                        };
-                        if let Some(status) = status {
-                            for item in evidence["items"].as_array().into_iter().flatten() {
-                                if !recorded(db, &runtime.id, thread, turn, item)? {
-                                    execution::record(db, &current, turn, item, true)?;
+                        if current["status"] == "steered" && current["dispatchState"] == "unknown" {
+                            let recipient = find_run(db, &runtime.id, thread, turn)?;
+                            if let (Some(recipient), Some(item)) = (
+                                recipient,
+                                evidence["items"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .find(|i| i["type"] == "userMessage" && i["clientId"] == id),
+                            ) {
+                                execution::record(db, &recipient, turn, item, true)?;
+                            }
+                        } else if current["status"] == "needs_reconciliation" {
+                            let col = collection(db, &runtime.id)?;
+                            if collection_thread_id(&col, AgentId::Codex) != Some(thread) {
+                                return Err("原生核对已失效，请重新核对。".into());
+                            }
+                            execution::remember_start(&mut current, &evidence["startedAt"]);
+                            let status = match evidence["status"].as_str() {
+                                Some("completed") => Some("completed"),
+                                Some("interrupted") => Some("stopped"),
+                                Some("failed") => Some("failed"),
+                                _ => None,
+                            };
+                            if let Some(status) = status {
+                                for item in evidence["items"].as_array().into_iter().flatten() {
+                                    if !recorded(db, &runtime.id, thread, turn, item)? {
+                                        execution::record(db, &current, turn, item, true)?;
+                                    }
+                                }
+                                current["status"] = json!(status);
+                                current["dispatchState"] = json!("acknowledged");
+                                current["error"] = evidence["error"]["message"].clone();
+                                current["completedAt"] = json!(now());
+                                if status == "completed" {
+                                    feed_goal::accept(db, &mut current, &runtime.goal, &now())?;
                                 }
                             }
-                            current["status"] = json!(status);
-                            current["dispatchState"] = json!("acknowledged");
-                            current["error"] = evidence["error"]["message"].clone();
-                            current["completedAt"] = json!(now());
-                            if status == "completed" {
-                                feed_goal::accept(db, &mut current, &runtime.goal, &now())?;
-                            }
+                            save_run(db, &current)?;
                         }
-                        save_run(db, &current)?;
-                    }
-                    Ok(())
-                })?;
+                        Ok(())
+                    })?;
+                }
             }
         } else {
             session.check_thread_idle(thread)?;
+            let expected_turn = run["turnId"].clone();
             owner.write(|db| {
                 let mut current = run_by_id(db, id)?;
-                if current["threadId"] != thread || current["turnId"] != turn {
+                if current["threadId"] != thread || current["turnId"] != expected_turn {
+                    return Err("原生核对已失效，请重新核对。".into());
+                }
+                let col = collection(db, &runtime.id)?;
+                if collection_thread_id(&col, run_agent) != Some(thread) {
                     return Err("原生核对已失效，请重新核对。".into());
                 }
                 if current["status"] == "steered" && current["dispatchState"] == "unknown" {
@@ -370,6 +390,9 @@ pub(super) fn history(
     command: &Value,
 ) -> Result<Value, String> {
     fields(command, &["collectionId", "cursor"])?;
+    if owner.runtime_manager.active() != AgentId::Codex {
+        return Ok(json!({"nativeHistory":{"nextCursor":null}}));
+    }
     let _guard = runtime.operation()?;
     let session = runtime.connect()?;
     let Some(codex) = session.as_codex() else {
@@ -597,6 +620,9 @@ pub(super) fn command(
                     }
                 }
             } else {
+                if owner.is_switching_runtime() {
+                    return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+                }
                 let models = match owner.runtime_manager.active() {
                     AgentId::Codex => account.models()?,
                     agent => owner.runtime_manager.probe_models(agent)?,

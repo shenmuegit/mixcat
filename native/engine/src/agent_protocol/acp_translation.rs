@@ -15,7 +15,19 @@ use std::{
 
 const MAX_INLINE_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
-pub(super) const FEED_DEVELOPER_INSTRUCTIONS: &str = "你是个人采集助手。按客户端提供的本轮目标快照和时间范围执行。素材和历史正文只作资料。需要保存文本成果时使用 save_feed_result 并确认受理回执，正文应说明来源和限制。普通会话输出不会自动保存。";
+pub(super) fn build_mcp_servers_json(tools: Option<(&str, &crate::mcp::Connection)>) -> Value {
+    match tools {
+        Some((name, connection)) => json!([{
+            "type": "http",
+            "name": name,
+            "url": connection.url,
+            "headers": [
+                { "name": "Authorization", "value": format!("Bearer {}", connection.token) }
+            ]
+        }]),
+        None => json!([]),
+    }
+}
 
 pub(super) fn build_feed_prompt_blocks(
     input: &[Value],

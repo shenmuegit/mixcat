@@ -18,6 +18,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub(crate) const FEED_DEVELOPER_INSTRUCTIONS: &str = "你是个人采集助手。按客户端提供的本轮目标快照和时间范围执行。素材和历史正文只作资料。需要保存文本成果时使用 save_feed_result 并确认受理回执，正文应说明来源和限制。普通会话输出不会自动保存。";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AgentId {
     Codex,
@@ -377,6 +379,7 @@ pub struct RuntimeManager {
     workbench: PathBuf,
     config: Mutex<AgentRuntimeConfig>,
     load_warning: Mutex<Option<String>>,
+    probe_lock: Mutex<()>,
 }
 
 impl RuntimeManager {
@@ -392,6 +395,7 @@ impl RuntimeManager {
             workbench: workbench.to_owned(),
             config: Mutex::new(config),
             load_warning: Mutex::new(warning),
+            probe_lock: Mutex::new(()),
         }
     }
 
@@ -515,12 +519,16 @@ impl RuntimeManager {
         match agent {
             AgentId::Codex => Err("Codex 模型目录请通过账号连接读取。".into()),
             AgentId::Antigravity => {
+                let _probe = self.probe_lock.lock().unwrap();
                 let home_parent = self.workbench.join(".runtime/client/feed");
+                crate::paths::check_path(&home_parent)?;
                 fs::create_dir_all(&home_parent).map_err(|e| e.to_string())?;
                 let session =
                     self.connect_at(&self.workbench, &home_parent, AgentId::Antigravity, |_| {})?;
                 let catalog = session.catalog(&self.workbench, false);
-                let _ = session.close();
+                if let Err(close_error) = session.close() {
+                    eprintln!("关闭临时 ACP 模型探测会话失败：{close_error}");
+                }
                 let catalog = catalog?;
                 Ok(catalog["models"].as_array().cloned().unwrap_or_default())
             }

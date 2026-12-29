@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { getViewportForBounds, Handle, MarkerType, Panel, Position, ReactFlow, useInternalNode, useNodesState, useUpdateNodeInternals, type Edge, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
-import type { AppCommand, AppSnapshot, CapabilityCatalog, EdgeLayout, NodeDefinition, NodeStatus, NodeView, ProjectSnapshot, WorkflowEdge, WorkflowGroup } from '../shared/types';
+import { agentDisplayName, type AppCommand, type AppSnapshot, type CapabilityCatalog, type EdgeLayout, type NodeDefinition, type NodeStatus, type NodeView, type ProjectSnapshot, type WorkflowEdge, type WorkflowGroup } from '../shared/types';
 import { EditableEdge } from './EditableEdge';
 import { Dialog } from './Dialog';
 import { Icon } from './Icon';
@@ -340,7 +340,7 @@ export function Workbench({ snapshot, snapshotReplayEpoch = 0, runtime, execute,
       type: 'conversation',
       zIndex: 5,
       // The card and configuration use the same model before and after an inherited model is saved.
-      data: { node, model: nodeConfigModel(node, snapshot.tasks), agentLabel: project.mode === 'antigravity' ? 'Antigravity' : 'Codex' },
+      data: { node, model: nodeConfigModel(node, snapshot.tasks), agentLabel: agentDisplayName(project.mode) },
     })));
   }, [snapshot.nodes, snapshot.tasks, project.mode, pendingMoves, setNodes]);
   useEffect(() => {

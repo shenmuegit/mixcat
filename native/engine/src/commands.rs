@@ -588,18 +588,6 @@ impl Dispatcher {
         command: &Value,
         action_id: &str,
     ) -> Result<std::sync::mpsc::Receiver<Result<Value, String>>, String> {
-        if crate::feed::is_command(command) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let (feed, account, command) =
-                (engine.feed.clone(), self.account.clone(), command.clone());
-            std::thread::Builder::new()
-                .name("mixcat-feed-command".into())
-                .spawn(move || {
-                    let _ = tx.send(feed.command(&command, &account));
-                })
-                .map_err(|e| e.to_string())?;
-            return Ok(rx);
-        }
         if command["type"] == "set_agent_runtime" {
             if self.switching_runtime {
                 return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
@@ -644,6 +632,7 @@ impl Dispatcher {
                 .collect();
             let (tx, rx) = std::sync::mpsc::channel();
             let manager = Arc::clone(&self.runtime_manager);
+            let previous_agent = manager.active();
             let feed = engine.feed.clone();
             let account = Arc::clone(&self.account);
             let spawned = std::thread::Builder::new()
@@ -656,11 +645,17 @@ impl Dispatcher {
                                 .map_err(|_| "关闭已有项目原生会话失败，请重试。".to_owned())??;
                         }
                         feed.close_all_runtimes()?;
-                        if agent != AgentId::Codex {
+                        let disconnected_codex = agent != AgentId::Codex;
+                        if disconnected_codex {
                             account.disconnect_idle()?;
                         }
                         let exe_arg = executable.as_ref().map(|opt| opt.as_deref());
-                        manager.update(agent, exe_arg)?;
+                        if let Err(error) = manager.update(agent, exe_arg) {
+                            if disconnected_codex && previous_agent == AgentId::Codex {
+                                account.restore_if_saved();
+                            }
+                            return Err(error);
+                        }
                         if agent == AgentId::Codex {
                             account.restore_if_saved();
                         }
@@ -678,6 +673,18 @@ impl Dispatcher {
         }
         if self.switching_runtime {
             return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+        }
+        if crate::feed::is_command(command) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (feed, account, command) =
+                (engine.feed.clone(), self.account.clone(), command.clone());
+            std::thread::Builder::new()
+                .name("mixcat-feed-command".into())
+                .spawn(move || {
+                    let _ = tx.send(feed.command(&command, &account));
+                })
+                .map_err(|e| e.to_string())?;
+            return Ok(rx);
         }
         if matches!(
             command["type"].as_str(),

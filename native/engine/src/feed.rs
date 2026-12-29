@@ -57,6 +57,11 @@ pub(super) fn collection_thread_id(collection: &Value, agent: AgentId) -> Option
     None
 }
 
+pub(super) fn feed_thread_json_paths(agent: AgentId) -> (String, String) {
+    let key = agent.as_str();
+    (format!("$.threads.{key}"), format!("$.{key}"))
+}
+
 fn database_error(e: rusqlite::Error) -> String {
     format!("信息流存储失败：{e}")
 }
@@ -345,6 +350,10 @@ impl Feed {
 }
 
 impl Shared {
+    pub(super) fn is_switching_runtime(&self) -> bool {
+        self.state.lock().map_or(true, |s| s.switching_runtime)
+    }
+
     fn fault(&self, error: String) {
         if let Ok(mut state) = self.state.lock() {
             state.error.get_or_insert(error);

@@ -17,7 +17,7 @@ import { ProjectWorkspace, confirmProjectNavigation } from './ProjectManagement'
 import type { ReviewAction } from './HumanReviews';
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
-import type { AgentRuntimeState, AppCommand, AppReply, AppSnapshot, NativeAgentId, ProjectSummary, RuntimeStatus } from '../shared/types';
+import { supportsAgentCodexPlugins, type AgentRuntimeState, type AppCommand, type AppReply, type AppSnapshot, type NativeAgentId, type ProjectSummary, type RuntimeStatus } from '../shared/types';
 import { BUILTIN_TEMPLATES, type BuiltinTemplateId } from '../shared/templates';
 import { TemplateSetup } from './TemplateSetup';
 import { applyTheme, readTheme } from './theme';
@@ -355,7 +355,7 @@ export default function App() {
   const projectFocus = useRef<HTMLElement | null>(null);
   const foregroundSection = settingsOverProject ? 'settings' : section;
   const activeAgent: NativeAgentId = snapshot?.agentRuntime?.active ?? 'codex';
-  const supportsCodexPlugins = snapshot?.agentRuntime?.providers.find(provider => provider.id === activeAgent)?.capabilities.supportsCodexPlugins ?? true;
+  const supportsCodexPlugins = supportsAgentCodexPlugins(snapshot?.agentRuntime, activeAgent);
   const activeSetup = supportsCodexPlugins && openProject && section === 'projects' && snapshot?.selected?.project.id === setupProject?.id ? setupProject : null;
   const setupStatus = snapshot?.selected?.templateSetup?.status;
   const setupNeedsAttention = supportsCodexPlugins && (setupStatus === 'pending' || setupStatus === 'partial');
@@ -526,8 +526,7 @@ export default function App() {
     setOpenProject(true);
     const created = reply.projectCreated ? reply.snapshot.selected : null;
     setCreatedProjectId(created?.project.id ?? null);
-    const replyAgent = reply.snapshot.agentRuntime?.active ?? activeAgent;
-    const replySupportsPlugins = reply.snapshot.agentRuntime?.providers.find(provider => provider.id === replyAgent)?.capabilities.supportsCodexPlugins ?? supportsCodexPlugins;
+    const replySupportsPlugins = supportsAgentCodexPlugins(reply.snapshot.agentRuntime, reply.snapshot.agentRuntime?.active ?? activeAgent);
     if (replySupportsPlugins && created?.templateSetup) setSetupProject({ id: created.project.id, autoReuseOnCreate: true });
   }
   function dismissError() {

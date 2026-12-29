@@ -148,6 +148,9 @@ impl Runtime {
     }
     pub fn connect(self: &Arc<Self>) -> Result<Arc<dyn AgentSession>, String> {
         let owner = self.owner.upgrade().ok_or("信息流已关闭。")?;
+        if owner.is_switching_runtime() {
+            return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+        }
         owner.collection(&self.id)?;
         let active_agent = owner.runtime_manager.active();
         if let Some(session) = self.current() {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import type { FeedCollectionSummary } from '../shared/feed';
-import type { NativeAgentId } from '../shared/types';
+import { agentDisplayName, type NativeAgentId } from '../shared/types';
 import { feedTime, feedRunLabel, scheduleLabel } from './FeedCollection';
 import { useFeedForm, useFeedPage, type FeedFormMemory } from './FeedForms';
 import type { FeedExecute } from './FeedWorkspace';
@@ -57,7 +57,7 @@ export function FeedCollectionList({ execute, revision, onOpen, onNew, onError, 
   onError(message: string): void; memory?: FeedFormMemory; disabled?: boolean; active?: boolean; activeAgent?: NativeAgentId; compact?: boolean; selectedId?: string;
   onDeleted?(id: string): void; beforeCollections?: ReactNode; rememberedPageCount?: RefObject<number>;
 }) {
-  const agentName = activeAgent === 'antigravity' ? 'Antigravity' : 'Codex';
+  const agentName = agentDisplayName(activeAgent);
   const [refresh, setRefresh] = useState(0), [menu, setMenu] = useState<{ item: FeedCollectionSummary; x: number; y: number } | null>(null), [deleting, setDeleting] = useState<FeedCollectionSummary | null>(null), [editing, setEditing] = useState<FeedCollectionSummary | null>(null);
   const [pressedPage, setPressedPage] = useState<{
     pointerId: number; items: FeedCollectionSummary[]; cursor: string | null; beforeCollections?: ReactNode;
