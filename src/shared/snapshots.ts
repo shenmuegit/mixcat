@@ -11,6 +11,7 @@ export function mergeUpdate(previous: AppSnapshot | null, update: AppUpdate): { 
   const entries = new Map((previous.selected.conversation ?? []).map(entry => [entry.id, entry]));
   for (const entry of update.entries) entries.set(entry.id, entry);
   return { snapshot: { generation: update.generation, revision: update.revision, projects: update.projects, runtime: update.runtime, account: update.account,
+    agentRuntime: update.agentRuntime ?? previous.agentRuntime,
     selected: { ...update.selected, conversation: [...entries.values()].sort((a, b) => a.seq - b.seq) } }, resyncProjectId: null };
 }
 

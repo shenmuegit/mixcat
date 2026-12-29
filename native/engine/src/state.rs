@@ -33,7 +33,7 @@ pub(crate) fn decode_project(
         "completed",
     ]
     .contains(&state["project"]["status"].as_str().unwrap())
-        || !["codex", "demo"].contains(&state["project"]["mode"].as_str().unwrap())
+        || !["codex", "antigravity", "demo"].contains(&state["project"]["mode"].as_str().unwrap())
         || state["project"].get("template").is_some_and(|value| {
             ![
                 "research-analysis",

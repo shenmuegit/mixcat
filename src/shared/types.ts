@@ -5,7 +5,29 @@ import type { ProjectTemplate } from './templates.js';
 import type { PlanStepReceipt } from './native-records.js';
 export const WORKFLOW_TOOLS = ['get_project_context', 'handoff', 'complete_task', 'update_workflow', 'send_message', 'get_delivery', 'read_history', 'request_review', 'get_review', ...MANAGEMENT_TOOLS, ...COMFY_TOOLS] as const;
 export type WorkflowTool = typeof WORKFLOW_TOOLS[number];
-export type RunMode = 'codex' | 'demo';
+export type NativeAgentId = 'codex' | 'antigravity';
+export type RunMode = NativeAgentId | 'demo';
+export interface AgentCapabilities {
+  supportsSteer: boolean;
+  supportsCodexPlugins: boolean;
+  supportsOauthBrowserLogin: boolean;
+  requiresMcpTurnMetadata: boolean;
+}
+export interface AgentProviderStatus {
+  id: NativeAgentId;
+  name: string;
+  protocol: 'codex-app-server' | 'acp-v1';
+  available: boolean;
+  executable: string | null;
+  configuredExecutable: string | null;
+  authenticated: boolean;
+  statusText: string;
+  capabilities: AgentCapabilities;
+}
+export interface AgentRuntimeState {
+  active: NativeAgentId;
+  providers: AgentProviderStatus[];
+}
 export type ProjectStatus = 'idle' | 'running' | 'pausing' | 'paused' | 'blocked' | 'completed';
 export type NodeStatus = 'idle' | 'starting' | 'running' | 'pausing' | 'resuming' | 'paused' | 'queued' | 'blocked' | 'completed';
 export type TaskStatus = 'queued' | 'running' | 'paused' | 'waiting_source' | 'waiting_review' | 'completed' | 'failed' | 'cancelled' | 'needs_reconciliation';
@@ -123,10 +145,10 @@ export interface RuntimeStatus {
   login?: { requestId: string; phase: 'opening' | 'waiting' };
   loginError?: string;
 }
-export interface AppSnapshot { generation?: number; revision?: number; projects: ProjectSummary[]; selected: ProjectSnapshot | null; runtime: RuntimeStatus | null; account?: RuntimeStatus | null; }
+export interface AppSnapshot { generation?: number; revision?: number; projects: ProjectSummary[]; selected: ProjectSnapshot | null; runtime: RuntimeStatus | null; account?: RuntimeStatus | null; agentRuntime?: AgentRuntimeState | null; }
 export type AppUpdate = { kind: 'full'; snapshot: AppSnapshot } | {
   kind: 'delta'; generation: number; revision: number; baseRevision: number; projectId: string;
-  projects: ProjectSummary[]; runtime: RuntimeStatus | null; account?: RuntimeStatus | null;
+  projects: ProjectSummary[]; runtime: RuntimeStatus | null; account?: RuntimeStatus | null; agentRuntime?: AgentRuntimeState | null;
   selected: Omit<ProjectSnapshot, 'conversation'>; entries: ConversationEntry[];
 };
 export type AppCommand =
@@ -176,6 +198,7 @@ export type AppCommand =
   | { type: 'connect_account' }
   | { type: 'login' }
   | { type: 'cancel_account_login'; requestId: string }
+  | { type: 'set_agent_runtime'; agent: NativeAgentId; executable?: string | null }
   | { type: 'retry_task'; projectId: string; taskId: string; confirmed: boolean }
   | { type: 'create_demo' };
 export interface AppReply { feed?: import('./feed.js').FeedCommandResult; feedExecutionComparison?: import('./feed.js').FeedExecutionComparison; snapshot: AppSnapshot; projectCreated?: boolean; authUrl?: string; catalog?: CapabilityCatalog; historyPending?: boolean; projectItems?: import('./project-items.js').ItemPage; projectItem?: import('./project-items.js').ItemDetail; itemReceipt?: import('./project-items.js').ItemReceipt; personalTodos?: import('./personal-todos.js').PersonalTodo[]; notes?: import('./notes.js').NotesSnapshot; noteId?: string; templateSetup?: import('./template-setup.js').TemplateSetupReport; }

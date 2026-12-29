@@ -1,6 +1,7 @@
 mod removal;
 use crate::{
-    native_session::{account_available, AccountController},
+    agent_protocol::{AgentEvent, AgentId, AgentSession, RuntimeManager},
+    native_session::AccountController,
     project::{load_projects, Project},
     registration,
     workflow::Workflow,
@@ -21,6 +22,7 @@ struct Entry {
 pub struct Dispatcher {
     root: PathBuf,
     account: Arc<AccountController>,
+    runtime_manager: Arc<RuntimeManager>,
     identities: HashMap<String, crate::deletion::DirectoryIdentity>,
     pending: HashMap<String, crate::deletion::ProjectDeletion>,
     deleting: std::collections::HashSet<String>,
@@ -31,6 +33,7 @@ pub struct Dispatcher {
     selected: Option<String>,
     entries: HashMap<String, Entry>,
     latest_resets: HashMap<String, String>,
+    switching_runtime: bool,
     generation: u64,
     revision: u64,
 }
@@ -40,6 +43,7 @@ pub struct Dispatcher {
 pub struct Engine {
     feed: crate::feed::Feed,
     bridge: Arc<crate::comfy_rpc::Bridge>,
+    runtime_manager: Arc<RuntimeManager>,
     dispatcher: Mutex<Dispatcher>,
     changed: Condvar,
 }
@@ -47,11 +51,13 @@ pub struct Engine {
 impl Engine {
     pub fn new(mut dispatcher: Dispatcher) -> Arc<Self> {
         let account = Arc::clone(&dispatcher.account);
+        let runtime_manager = Arc::clone(&dispatcher.runtime_manager);
         let feed = crate::feed::Feed::open(&dispatcher.root);
         dispatcher.finish_interrupted(&feed);
         let engine = Arc::new(Self {
             feed,
             bridge: dispatcher.bridge.clone(),
+            runtime_manager,
             dispatcher: Mutex::new(dispatcher),
             changed: Condvar::new(),
         });
@@ -73,6 +79,23 @@ impl Engine {
 
     pub fn login_pending(&self) -> bool {
         self.feed.login_pending()
+    }
+
+    pub fn active_agent(&self) -> AgentId {
+        self.runtime_manager.active()
+    }
+
+    pub fn account_ready(&self, agent: AgentId) -> bool {
+        self.runtime_manager.account_ready(agent)
+    }
+
+    pub fn connect_agent(
+        &self,
+        project: &Path,
+        agent: AgentId,
+        on_event: impl Fn(AgentEvent) + Send + 'static,
+    ) -> Result<Arc<dyn AgentSession>, String> {
+        self.runtime_manager.connect(project, agent, on_event)
     }
 
     pub(crate) fn comfy(&self, id: &str) -> Result<Arc<crate::comfy_host::Slot>, String> {
@@ -243,6 +266,7 @@ impl Engine {
                             | "connect_account"
                             | "login"
                             | "cancel_account_login"
+                            | "set_agent_runtime"
                             | "delete_project"
                             | "template_setup"
                             | "configure_template"
@@ -273,6 +297,12 @@ impl Engine {
                             .dispatcher
                             .lock()
                             .map_err(|_| "Engine state unavailable")?;
+                        if command["type"] == "set_agent_runtime" {
+                            state.switching_runtime = false;
+                            if result.is_ok() {
+                                state.revision += 1;
+                            }
+                        }
                         result.map(|mut reply| {
                             reply["snapshot"] = state.snapshot(command["projectId"].as_str());
                             reply
@@ -324,6 +354,26 @@ impl Engine {
         Ok(json!({"kind":"full","snapshot":state.snapshot(project_id)}))
     }
 
+    fn has_pending_turn(
+        state: &Dispatcher,
+        project: &str,
+        node: &str,
+        thread: Option<&str>,
+    ) -> bool {
+        state
+            .projects
+            .iter()
+            .find(|p| p.id() == project)
+            .is_some_and(|p| {
+                p.state()["tasks"].as_array().unwrap().iter().any(|task| {
+                    task["nodeId"] == node
+                        && thread.is_none_or(|expected| task["threadId"] == expected)
+                        && task["status"] == "running"
+                        && task["turnId"].is_null()
+                })
+            })
+    }
+
     pub fn wait_for_turn(&self, project: &str, node: &str, thread: &str) -> Result<(), String> {
         let locked = self
             .dispatcher
@@ -331,28 +381,53 @@ impl Engine {
             .map_err(|_| "Engine state unavailable")?;
         // MCP is a separate transport. Its first request can reach us before
         // the turn/start response has committed the Turn on the stdio side.
-        let pending = |state: &mut Dispatcher| {
-            state
-                .projects
-                .iter()
-                .find(|p| p.id() == project)
-                .is_some_and(|p| {
-                    p.state()["tasks"].as_array().unwrap().iter().any(|task| {
-                        task["nodeId"] == node
-                            && task["threadId"] == thread
-                            && task["status"] == "running"
-                            && task["turnId"].is_null()
-                    })
-                })
-        };
-        let (mut state, _) = self
+        let (state, _) = self
             .changed
-            .wait_timeout_while(locked, Duration::from_secs(10), pending)
+            .wait_timeout_while(locked, Duration::from_secs(10), |s| {
+                Self::has_pending_turn(s, project, node, Some(thread))
+            })
             .map_err(|_| "Engine state unavailable")?;
-        if pending(&mut state) {
+        if Self::has_pending_turn(&state, project, node, Some(thread)) {
             return Err("原生轮次仍在启动。".into());
         }
         Ok(())
+    }
+
+    pub fn active_turn_for_node(
+        &self,
+        project: &str,
+        node: &str,
+    ) -> Result<(String, String), String> {
+        let locked = self
+            .dispatcher
+            .lock()
+            .map_err(|_| "Engine state unavailable")?;
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(locked, Duration::from_secs(10), |s| {
+                Self::has_pending_turn(s, project, node, None)
+            })
+            .map_err(|_| "Engine state unavailable")?;
+        let Some(entry) = state.projects.iter().find(|p| p.id() == project) else {
+            return Err("项目已关闭。".into());
+        };
+        entry.state()["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|task| {
+                task["nodeId"] == node
+                    && task["status"] == "running"
+                    && task["threadId"].as_str().is_some_and(|v| !v.is_empty())
+                    && task["turnId"].as_str().is_some_and(|v| !v.is_empty())
+            })
+            .map(|task| {
+                (
+                    task["threadId"].as_str().unwrap().to_owned(),
+                    task["turnId"].as_str().unwrap().to_owned(),
+                )
+            })
+            .ok_or_else(|| "来源任务未处于活动轮次。".into())
     }
 
     pub fn update<T>(
@@ -428,6 +503,7 @@ impl Dispatcher {
             deleting: Default::default(),
             root: root.to_owned(),
             account: Arc::new(AccountController::new(root)),
+            runtime_manager: Arc::new(RuntimeManager::open(root)),
             projects: catalog.projects,
             comfy: HashMap::new(),
             bridge: Arc::default(),
@@ -435,6 +511,7 @@ impl Dispatcher {
             selected: None,
             entries: HashMap::new(),
             latest_resets: HashMap::new(),
+            switching_runtime: false,
             generation,
             revision: 0,
         })
@@ -516,6 +593,70 @@ impl Dispatcher {
                 .map_err(|e| e.to_string())?;
             return Ok(rx);
         }
+        if command["type"] == "set_agent_runtime" {
+            if self.switching_runtime {
+                return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+            }
+            let agent = command["agent"]
+                .as_str()
+                .and_then(AgentId::parse)
+                .ok_or("不支持的 Agent 运行时类型。")?;
+            let executable = match command.get("executable") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(Value::String(text)) => {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        Some(None)
+                    } else {
+                        crate::agent_protocol::validate_executable_override(agent, trimmed)?;
+                        Some(Some(trimmed.to_owned()))
+                    }
+                }
+                _ => return Err("CLI 可执行文件路径格式不正确。".into()),
+            };
+            if engine.login_pending()
+                || self
+                    .projects
+                    .iter()
+                    .any(|p| matches!(p, Project::Owned(owner) if owner.is_busy_for_runtime_switch()))
+            {
+                return Err("请先停止或等待正在运行的任务结束后，再切换全局 Agent 运行时。".into());
+            }
+            let closers: Vec<_> = self
+                .projects
+                .iter()
+                .filter_map(|p| match p {
+                    Project::Owned(owner) => owner.request_close_session(),
+                    Project::Snapshot(_) => None,
+                })
+                .collect();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let manager = Arc::clone(&self.runtime_manager);
+            std::thread::Builder::new()
+                .name("mixcat-runtime-switch".into())
+                .spawn(move || {
+                    let outcome = (|| {
+                        for closer in closers {
+                            closer
+                                .recv()
+                                .map_err(|_| "关闭已有原生会话失败，请重试。".to_owned())??;
+                        }
+                        let exe_arg = executable
+                            .as_ref()
+                            .map(|opt| opt.as_deref());
+                        manager.update(agent, exe_arg)?;
+                        Ok(json!({}))
+                    })();
+                    let _ = tx.send(outcome);
+                })
+                .map_err(|e| e.to_string())?;
+            self.switching_runtime = true;
+            return Ok(rx);
+        }
+        if self.switching_runtime {
+            return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+        }
         if matches!(
             command["type"].as_str(),
             Some("connect_account" | "login" | "cancel_account_login")
@@ -526,7 +667,7 @@ impl Dispatcher {
                         .as_array()
                         .unwrap()
                         .iter()
-                        .any(|t| t["status"] == "running" && t["mode"] != "demo")
+                        .any(|t| t["status"] == "running" && t["mode"] == "codex")
                 })
             {
                 return Err("请先暂停或等待正在执行的 Codex 任务结束，再登录账号。".into());
@@ -560,7 +701,7 @@ impl Dispatcher {
             .find(|item| item.id() == id)
             .ok_or("找不到项目。")?;
         if command["type"] == "retry_task"
-            && project.state()["project"]["mode"] != "demo"
+            && project.state()["project"]["mode"] == "codex"
             && engine.login_pending()
         {
             return Err("正在等待 Codex 登录，请在授权结束后再执行。".into());
@@ -609,8 +750,13 @@ impl Dispatcher {
         {
             project.id().to_string()
         } else {
-            let (store, new) =
-                registration::register(&root, command, self.unavailable.iter().any(matches_root))?;
+            let default_mode = self.runtime_manager.active().as_str();
+            let (store, new) = registration::register(
+                &root,
+                command,
+                self.unavailable.iter().any(matches_root),
+                default_mode,
+            )?;
             let id = store.current()["project"]["id"]
                 .as_str()
                 .ok_or("缺少项目编号。")?
@@ -676,6 +822,14 @@ impl Dispatcher {
             .map(|value| value.as_str().ok_or("项目编号格式不正确。"))
             .transpose()?;
         if command["type"] != "snapshot" {
+            if self.switching_runtime
+                && matches!(
+                    command["type"].as_str(),
+                    Some("start" | "send_message" | "resume" | "resume_node")
+                )
+            {
+                return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+            }
             let id = requested.ok_or("必须指定项目。")?;
             let project = self
                 .projects
@@ -718,16 +872,28 @@ impl Dispatcher {
             .projects
             .iter()
             .find(|project| Some(project.id()) == selected_id);
-        let available = account_available(&self.root);
+        let active_agent = self.runtime_manager.active();
         let runtime = match selected {
-            Some(Project::Owned(workflow)) => workflow.runtime_status(available),
+            Some(Project::Owned(workflow)) => {
+                let mode = crate::project::effective_mode(workflow.state(), active_agent);
+                let ready = AgentId::parse(mode)
+                    .map(|agent| self.runtime_manager.account_ready(agent))
+                    .unwrap_or(true);
+                workflow.runtime_status(ready, active_agent)
+            }
             _ => Value::Null,
         };
-        let selected = selected.map(Project::snapshot).unwrap_or(Value::Null);
-        let mut projects: Vec<_> = self.projects.iter().map(Project::summary).collect();
+        let selected = selected
+            .map(|project| project.snapshot_for(active_agent))
+            .unwrap_or(Value::Null);
+        let mut projects: Vec<_> = self
+            .projects
+            .iter()
+            .map(|project| project.summary_for(active_agent))
+            .collect();
         projects.extend(self.unavailable.iter().cloned());
         projects.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
         json!({"generation":self.generation,"revision":self.revision,"projects":projects,"selected":selected,"runtime":runtime,
-            "account":self.account.status()})
+            "account":self.account.status(),"agentRuntime":self.runtime_manager.status(&self.account)})
     }
 }

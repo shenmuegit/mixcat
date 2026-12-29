@@ -32,9 +32,12 @@ pub fn application(envelope: &Value) -> Result<&str, String> {
         || command
             .get("projectId")
             .is_some_and(|value| !value.is_string())
-        || ["nodeId", "mode", "instruction"]
+        || ["nodeId", "mode", "instruction", "agent"]
             .iter()
             .any(|key| command.get(*key).is_some_and(|value| !value.is_string()))
+        || command
+            .get("executable")
+            .is_some_and(|value| !value.is_null() && !value.is_string())
         || name == "send_message" && command.get("input").is_some_and(|value| !value.is_array())
         || command
             .get("work_context")

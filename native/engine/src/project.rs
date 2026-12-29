@@ -103,6 +103,29 @@ pub fn load_projects(root: &Path) -> Result<Catalog, String> {
     })
 }
 
+pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentId) -> &str {
+    let persisted = state["project"]["mode"].as_str().unwrap_or("codex");
+    if persisted == "demo" {
+        return "demo";
+    }
+    let has_pending_reviews = state["humanReviews"]
+        .as_array()
+        .is_some_and(|reviews| reviews.iter().any(|r| r["status"] == "pending"));
+    let has_unfinished_tasks = state["tasks"].as_array().is_some_and(|tasks| {
+        tasks.iter().any(|task| {
+            !matches!(
+                task["status"].as_str(),
+                Some("completed" | "failed" | "cancelled")
+            )
+        })
+    });
+    if has_pending_reviews || has_unfinished_tasks {
+        persisted
+    } else {
+        active_agent.as_str()
+    }
+}
+
 impl Project {
     pub(crate) fn open(root: &Path) -> Result<Self, String> {
         check_root(root)?;
@@ -129,15 +152,20 @@ impl Project {
         self.state()["project"]["id"].as_str().unwrap()
     }
 
-    pub fn summary(&self) -> Value {
-        let mut project = self.state()["project"].as_object().unwrap().clone();
+    pub fn summary_for(&self, active_agent: crate::agent_protocol::AgentId) -> Value {
+        let state = self.state();
+        let mut project = state["project"].as_object().unwrap().clone();
         project.remove("goal");
+        project.insert(
+            "mode".into(),
+            json!(effective_mode(state, active_agent)),
+        );
         Value::Object(project)
     }
 
-    pub fn snapshot(&self) -> Value {
+    pub fn snapshot_for(&self, active_agent: crate::agent_protocol::AgentId) -> Value {
         let state = self.state();
-        let mode = state["project"]["mode"].as_str().unwrap();
+        let mode = effective_mode(state, active_agent);
         let nodes: Vec<Value> = state["nodes"]
             .as_array()
             .unwrap()
@@ -283,7 +311,7 @@ impl Project {
         }
         conversation.sort_by_key(|entry| entry["seq"].as_u64().unwrap_or(0));
         let mut result = json!({
-            "project":self.summary(),"managementRevision":state["management"]["revision"].as_u64().unwrap_or(0),
+            "project":self.summary_for(active_agent),"managementRevision":state["management"]["revision"].as_u64().unwrap_or(0),
             "nodes":nodes,"archivedNodes":archived,"tasks":tasks,"handoffs":state["handoffs"],"activities":state["activities"],
             "resumeNodeIds":state.get("pauseSnapshot").cloned().unwrap_or_else(|| json!([])),
             "reviewPolicy":state["reviewPolicy"],"humanReviews":reviews,"messages":messages,

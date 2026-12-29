@@ -312,6 +312,8 @@ pub(super) fn execute(owner: &Arc<Shared>, c: &Value, run: &Value) -> Result<(),
     let server = McpServer::start(move |given| (given == secret).then(|| tool.clone()))?;
     let tools = ToolConnection {
         catalog: format!("feed-{id}"),
+        url: server.url.clone(),
+        token: token.clone(),
         config: json!({"url":server.url,"http_headers":{"Authorization":format!("Bearer {token}")},
         "enabled":true,"required":true,"default_tools_approval_mode":"approve","startup_timeout_sec":20,"tool_timeout_sec":30}),
     };

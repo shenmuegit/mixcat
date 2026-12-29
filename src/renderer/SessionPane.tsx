@@ -390,7 +390,8 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     if (reviewFilter !== 'reviews') for (const request of questions) {
       const prompt = request.params?.questions?.[0]?.question;
       const feedback = nativeAnswers[request.key]?.feedback;
-      reviewNotices.push({ id: request.key, source: 'request', kind: 'question', title: typeof prompt === 'string' && prompt.trim() ? prompt : 'Codex 需要你的回答',
+      const agentLabel = typeof request.params?.agentName === 'string' && request.params.agentName.trim() ? request.params.agentName.trim() : 'Codex';
+      reviewNotices.push({ id: request.key, source: 'request', kind: 'question', title: typeof prompt === 'string' && prompt.trim() ? prompt : `${agentLabel} 需要你的回答`,
         time: request.receivedAt, unavailableReason: feedback?.state === 'unavailable' ? feedback.message : undefined });
     }
     for (const review of pendingReviews) {
@@ -481,7 +482,7 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
       throw new Error(attachmentPreviewError(error));
     }
   }, [project.id, previewNodeId]);
-  const nativeConnected = runtime?.mode === 'codex' && runtime.connected;
+  const nativeConnected = runtime?.mode !== 'demo' && !!runtime?.connected;
   const reconciliationNodes = new Set(snapshot.tasks.filter(task => task.status === 'needs_reconciliation' && !task.steering).map(task => task.nodeId));
   const reconciliationReason = selected && reconciliationNodes.has(selected.id) ? '上次执行结果待核对，请先查看会话记录，再决定是否重试。' : undefined;
   const historyNodes = [...snapshot.nodes, ...(snapshot.archivedNodes ?? []).map(node => ({ ...node, name: `${node.name}（已移除）`, archived: true }))];
@@ -542,7 +543,7 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     if (tab === 'config') void reloadCatalog(selected?.id ?? null);
     else setLoadingCatalog(false);
     return () => { catalogRequest.current++; };
-  }, [project.id, selected?.id, selected?.threadId, tab]);
+  }, [project.id, project.mode, selected?.id, selected?.threadId, tab]);
   async function reloadCatalog(nodeId: string | null = catalogNodeId.current) {
     const request = ++catalogRequest.current;
     const isCurrent = () => request === catalogRequest.current && nodeId === catalogNodeId.current;

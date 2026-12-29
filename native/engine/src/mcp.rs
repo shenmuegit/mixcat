@@ -40,13 +40,16 @@ struct Binding {
     node: String,
     tools: Vec<String>,
     edges: Vec<Value>,
-    session: Weak<crate::native_session::NativeSession>,
+    session: Weak<dyn crate::agent_protocol::AgentSession>,
     root: PathBuf,
+    requires_native_meta: bool,
 }
 
 pub struct Connection {
     pub config: Value,
     pub catalog: String,
+    pub url: String,
+    pub token: String,
 }
 
 fn edge_name(edge: &Value) -> String {
@@ -71,9 +74,10 @@ impl Gateway {
         project: &str,
         node: &Value,
         edges: Vec<Value>,
-        session: Weak<crate::native_session::NativeSession>,
+        session: Weak<dyn crate::agent_protocol::AgentSession>,
         root: &Path,
         comfy: bool,
+        requires_native_meta: bool,
     ) -> Result<Connection, String> {
         let id = node["id"].as_str().ok_or("缺少节点编号。")?;
         let tools = node["tools"]
@@ -87,10 +91,12 @@ impl Gateway {
             .identities
             .lock()
             .map_err(|_| "无法读取节点工具目录。")?;
-        let token = if let Some((token, _)) = identities
-            .iter()
-            .find(|(_, b)| b.node == id && b.tools == tools && b.edges == edges)
-        {
+        let token = if let Some((token, _)) = identities.iter().find(|(_, b)| {
+            b.node == id
+                && b.tools == tools
+                && b.edges == edges
+                && b.requires_native_meta == requires_native_meta
+        }) {
             token.clone()
         } else {
             let mut bytes = [0; 32];
@@ -108,12 +114,15 @@ impl Gateway {
                     edges,
                     session,
                     root: root.into(),
+                    requires_native_meta,
                 },
             );
             token
         };
         Ok(Connection {
             catalog: format!("{:x}", Sha256::digest(token.as_bytes())),
+            url: self.server.url.clone(),
+            token: token.clone(),
             config: json!({"url":self.server.url,"http_headers":{"Authorization":format!("Bearer {token}")},
                 "enabled":true,"required":true,"default_tools_approval_mode":"approve","startup_timeout_sec":20,"tool_timeout_sec":30}),
         })
@@ -222,26 +231,73 @@ impl McpHandler for Binding {
     }
 
     fn call(&self, name: &str, args: Value, meta: Value) -> Result<Value, Value> {
-        let turn = &meta["x-codex-turn-metadata"];
-        let metadata = if let Some(text) = turn.as_str() {
-            serde_json::from_str(text)
-                .map_err(|_| json!({"code":-32602,"message":"Invalid native Turn metadata."}))?
-        } else {
-            turn.clone()
-        };
-        let thread = meta["threadId"].as_str().unwrap_or_default();
-        let turn = metadata["turn_id"].as_str().unwrap_or_default();
-        let call = meta["callId"].as_str().unwrap_or_default();
         let Some(engine) = self.engine.upgrade() else {
             return Ok(response(Err(denied())));
         };
-        if !thread.is_empty() && !turn.is_empty() {
-            if let Err(message) = engine.wait_for_turn(&self.project, &self.node, thread) {
-                return Ok(response(Err(
-                    json!({"code":"SOURCE_NOT_ACTIVE","message":message}),
-                )));
+        let (thread_owned, turn_owned, call_owned) = if self.requires_native_meta {
+            let turn_meta = &meta["x-codex-turn-metadata"];
+            let metadata = if let Some(text) = turn_meta.as_str() {
+                serde_json::from_str(text)
+                    .map_err(|_| json!({"code":-32602,"message":"Invalid native Turn metadata."}))?
+            } else {
+                turn_meta.clone()
+            };
+            let thread = meta["threadId"].as_str().unwrap_or_default().to_owned();
+            let turn = metadata["turn_id"].as_str().unwrap_or_default().to_owned();
+            let call = meta["callId"].as_str().unwrap_or_default().to_owned();
+            if !thread.is_empty() && !turn.is_empty() {
+                if let Err(message) = engine.wait_for_turn(&self.project, &self.node, &thread) {
+                    return Ok(response(Err(
+                        json!({"code":"SOURCE_NOT_ACTIVE","message":message}),
+                    )));
+                }
             }
-        }
+            (thread, turn, call)
+        } else {
+            match engine.active_turn_for_node(&self.project, &self.node) {
+                Ok((thread, turn)) => {
+                    let call = if let Some(explicit) =
+                        meta["callId"].as_str().filter(|value| !value.trim().is_empty())
+                    {
+                        explicit.to_owned()
+                    } else if let Some(rid) =
+                        args["request_id"].as_str().filter(|value| !value.trim().is_empty())
+                    {
+                        format!("acp:{turn}:req:{rid}")
+                    } else {
+                        match crate::registration::id() {
+                            Ok(unique) => format!("acp:{turn}:{unique}"),
+                            Err(message) => {
+                                return Ok(response(Err(
+                                    json!({"code":"STORAGE_UNAVAILABLE","message":message}),
+                                )));
+                            }
+                        }
+                    };
+                    (thread, turn, call)
+                }
+                Err(message) => {
+                    if matches!(
+                        name,
+                        "get_project_context"
+                            | "get_delivery"
+                            | "read_history"
+                            | "get_review"
+                            | "search_project_items"
+                            | "get_project_item"
+                    ) {
+                        (String::new(), String::new(), String::new())
+                    } else {
+                        return Ok(response(Err(
+                            json!({"code":"SOURCE_NOT_ACTIVE","message":message}),
+                        )));
+                    }
+                }
+            }
+        };
+        let thread = thread_owned.as_str();
+        let turn = turn_owned.as_str();
+        let call = call_owned.as_str();
         if crate::graph::COMFY_TOOLS.contains(&name) {
             return Ok(response(
                 self.comfy_call(&engine, name, &args, thread, turn, call),
@@ -283,7 +339,7 @@ impl McpHandler for Binding {
             let Some(session) = self.session.upgrade() else {
                 return Ok(response(Err(denied())));
             };
-            Some(crate::session_queries::catalog(&session, &self.root))
+            Some(session.catalog(&self.root, false))
         } else {
             None
         };

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import type { NativeServerRequest } from '../shared/types';
-import { classifyNativeRequest, nativeApprovalDecisions } from '../shared/native-requests';
+import { acpPermissionOptions, classifyNativeRequest, nativeApprovalDecisions } from '../shared/native-requests';
 import { Icon } from './Icon';
 import { commandMessage } from './execute-command';
 
@@ -65,9 +65,11 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
     if (questions.every((question: any) => values[question.id]?.trim())) void respond({ answers: Object.fromEntries(questions.map((question: any) => [question.id, { answers: [values[question.id]] }])) });
   }
   const kind = classifyNativeRequest(request);
-  const isApproval = kind === 'approval', isQuestion = kind === 'question', isPermissions = kind === 'permissions';
+  const isApproval = kind === 'approval', isAcpPermission = kind === 'acp-permission', isQuestion = kind === 'question', isPermissions = kind === 'permissions';
   const isElicitation = kind === 'elicitation-form' || kind === 'elicitation-url';
   const isUrlElicitation = kind === 'elicitation-url';
+  const agentName = typeof params.agentName === 'string' && params.agentName.trim() ? params.agentName.trim() : 'Codex';
+  const acpOptions = isAcpPermission ? acpPermissionOptions(request) : [];
   const hasTextAnswer = isQuestion && questions.some((question: any) => !question.options?.length && !question.isSecret);
   const failure = questionFeedback && questionFeedback.state !== 'sending' ? commandMessage(questionFeedback.message) : undefined;
   const failureId = failure ? `${optionsId}-answer-error` : undefined;
@@ -79,7 +81,7 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
   </>;
   const decisions = nativeApprovalDecisions(request);
   const decisionLabel = (decision: unknown) => ['accept', 'approved'].includes(String(decision)) ? '批准这次操作' : ['acceptForSession', 'approved_for_session'].includes(String(decision)) ? '批准本会话' : decision === 'decline' || (decision && typeof decision === 'object' && 'denied' in decision) ? '拒绝' : ['cancel', 'abort'].includes(String(decision)) ? '取消' : '确认所列规则';
-  return <section ref={requestCard} className="native-request" data-question={isQuestion || undefined} aria-label="Codex 等待你的响应"><div className="native-request-heading"><Icon name="alert" size={18} /><strong>{isApproval || isPermissions ? 'Codex 请求批准' : isQuestion ? 'Codex 需要你的回答' : isElicitation ? '插件请求信息' : '原生请求'}</strong></div>
+  return <section ref={requestCard} className="native-request" data-question={isQuestion || undefined} aria-label={`${agentName} 等待你的响应`}><div className="native-request-heading"><Icon name="alert" size={18} /><strong>{isApproval || isPermissions || isAcpPermission ? `${agentName} 请求批准` : isQuestion ? `${agentName} 需要你的回答` : isElicitation ? '插件请求信息' : '原生请求'}</strong></div>
     {params.reason && <p>{params.reason}</p>}{params.command && <pre className="result-json">{typeof params.command === 'string' ? params.command : JSON.stringify(params.command, null, 2)}</pre>}
     {params.cwd && <p className="field-note">工作目录：{params.cwd}</p>}
     {request.method === 'item/fileChange/requestApproval' && <><p className="field-note">{params.grantRoot ? `请求写入目录：${params.grantRoot}` : '请求应用文件变更'}</p><pre className="result-json">{JSON.stringify(item ?? params, null, 2)}</pre></>}
@@ -105,6 +107,11 @@ export function NativeRequestCard({ request, item, onRespond, onError, onOpenUrl
       {!hasTextAnswer && answerError}
     </form>}
     {isApproval && <div className="approval-actions">{decisions.map((decision, index) => <div key={index}>{typeof decision === 'object' && <pre className="result-json">{JSON.stringify(decision, null, 2)}</pre>}<button className={`button ${decision === 'decline' || decision === 'cancel' ? 'secondary' : 'primary'}`} disabled={sending} onClick={() => void respond({ decision })}>{decisionLabel(decision)}</button></div>)}</div>}
+    {isAcpPermission && <div className="approval-actions">
+      {acpOptions.map(option => <button key={option.optionId} type="button" className={`button ${option.kind?.startsWith('reject') ? 'secondary' : 'primary'}`} disabled={sending}
+        onClick={() => void respond({ outcome: { outcome: 'selected', optionId: option.optionId } })}>{option.name}</button>)}
+      <button type="button" className="button secondary" disabled={sending} onClick={() => void respond({ outcome: { outcome: 'cancelled' } })}>取消</button>
+    </div>}
     {isPermissions && <><pre className="result-json">{JSON.stringify(params.permissions, null, 2)}</pre><div className="approval-actions"><button className="button secondary" disabled={sending} onClick={() => void respond({ permissions: {}, scope: 'turn' })}>拒绝</button><button className="button primary" disabled={sending} onClick={() => void respond({ permissions: params.permissions, scope: 'turn' })}>批准本轮所列权限</button></div></>}
     {isUrlElicitation && <><p>{params.message}</p><button className="text-button" onClick={() => onOpenUrl?.(params.url)}>打开插件授权页面</button><div className="approval-actions"><button className="button secondary" disabled={sending} onClick={() => void respond({ action: 'cancel', content: null, _meta: null })}>取消</button><button className="button primary" disabled={sending} onClick={() => void respond({ action: 'accept', content: null, _meta: null })}>我已完成授权</button></div></>}
     {kind === 'elicitation-form' && <>
