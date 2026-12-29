@@ -6,7 +6,12 @@ use std::{
 /// The desktop that records login startup and the engine that runs a task
 /// must resolve the same executable from the launching user's environment.
 pub fn codex_executable() -> Option<PathBuf> {
-    resolve_executable("MIXCAT_CODEX", "codex", None, false)
+    codex_executable_with(None)
+}
+
+/// Resolve the Codex CLI executable with an optional explicit path override.
+pub fn codex_executable_with(configured: Option<&Path>) -> Option<PathBuf> {
+    resolve_executable("MIXCAT_CODEX", "codex", configured, false)
 }
 
 /// Resolve an agent CLI executable from an explicit configured override,
@@ -19,9 +24,12 @@ pub fn agent_executable(
     resolve_executable(env_var, default_name, configured, true)
 }
 
-/// Resolve the Antigravity CLI (`agy`) executable used for `agy acp`.
-pub fn antigravity_executable(configured: Option<&Path>) -> Option<PathBuf> {
-    resolve_executable("MIXCAT_AGY", "agy", configured, true)
+fn is_windows_script(path: &Path) -> bool {
+    cfg!(windows)
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
 }
 
 fn resolve_executable(
@@ -31,7 +39,10 @@ fn resolve_executable(
     allow_windows_scripts: bool,
 ) -> Option<PathBuf> {
     if let Some(path) = configured {
-        if path.is_absolute() && path.is_file() {
+        if path.is_absolute()
+            && path.is_file()
+            && (allow_windows_scripts || !is_windows_script(path))
+        {
             return fs::canonicalize(path).ok();
         }
         return None;

@@ -2,7 +2,7 @@
 async function serve() {
   const { createInterface } = await import('node:readline');
   const { createHash } = await import('node:crypto');
-  const { appendFileSync, existsSync, readFileSync, writeFileSync } = await import('node:fs');
+  const { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } = await import('node:fs');
   const { setTimeout: delay } = await import('node:timers/promises');
   const assert = (await import('node:assert/strict')).default;
 
@@ -286,12 +286,13 @@ async function serve() {
     const reply = result => write({ jsonrpc: '2.0', id, result });
 
     if (method === 'initialize') {
+      const useLoad = existsSync('use-session-load');
       return reply({
         protocolVersion: 1,
         agentCapabilities: {
-          loadSession: false,
+          loadSession: useLoad,
           promptCapabilities: { image: true },
-          sessionCapabilities: { resume: {}, systemPrompt: {} },
+          sessionCapabilities: useLoad ? { systemPrompt: {} } : { resume: {}, systemPrompt: {} },
         },
         authMethods: [{ id: 'gemini-api-key', name: 'Gemini API Key' }],
         agentInfo: { name: 'antigravity-fixture', version: '1.0.0-fixture' },
@@ -335,6 +336,32 @@ async function serve() {
       } else {
         session.mcpServers = params.mcpServers ?? [];
       }
+      appendFileSync('acp-events.jsonl', JSON.stringify({ method, sessionId, mcpCount: session.mcpServers.length }) + '\n');
+      return reply({ configOptions: buildConfigOptions(session) });
+    }
+    if (method === 'session/load') {
+      const sessionId = params.sessionId;
+      if (existsSync('fail-session-load-once')) {
+        unlinkSync('fail-session-load-once');
+        appendFileSync('acp-events.jsonl', JSON.stringify({ method, sessionId, failed: true }) + '\n');
+        return write({ jsonrpc: '2.0', id, error: { code: -32002, message: 'Transient session/load failure' } });
+      }
+      const session = {
+        id: sessionId,
+        model: 'gemini-2.5-flash',
+        thoughtLevel: 'medium',
+        mcpServers: params.mcpServers ?? [],
+        systemPrompt: params.systemPrompt ?? null,
+        promptCount: 0,
+        cancelled: false,
+        cancelCurrent: null,
+      };
+      sessions.set(sessionId, session);
+      // Emit a historical replay chunk during session/load to verify loading_history filters it out.
+      sendUpdate(sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'replayed-during-load' },
+      });
       appendFileSync('acp-events.jsonl', JSON.stringify({ method, sessionId, mcpCount: session.mcpServers.length }) + '\n');
       return reply({ configOptions: buildConfigOptions(session) });
     }

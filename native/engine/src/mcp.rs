@@ -256,28 +256,35 @@ impl McpHandler for Binding {
         } else {
             match engine.active_turn_for_node(&self.project, &self.node) {
                 Ok((thread, turn)) => {
-                    let call = meta["callId"]
-                        .as_str()
-                        .filter(|value| !value.trim().is_empty())
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            args["request_id"]
-                                .as_str()
-                                .filter(|value| !value.trim().is_empty())
-                                .map(|rid| format!("acp:{turn}:req:{rid}"))
-                        })
-                        .unwrap_or_else(|| {
-                            format!(
-                                "acp:{turn}:{}",
-                                crate::registration::id().unwrap_or_else(|_| "call".into())
-                            )
-                        });
+                    let call = if let Some(explicit) =
+                        meta["callId"].as_str().filter(|value| !value.trim().is_empty())
+                    {
+                        explicit.to_owned()
+                    } else if let Some(rid) =
+                        args["request_id"].as_str().filter(|value| !value.trim().is_empty())
+                    {
+                        format!("acp:{turn}:req:{rid}")
+                    } else {
+                        match crate::registration::id() {
+                            Ok(unique) => format!("acp:{turn}:{unique}"),
+                            Err(message) => {
+                                return Ok(response(Err(
+                                    json!({"code":"STORAGE_UNAVAILABLE","message":message}),
+                                )));
+                            }
+                        }
+                    };
                     (thread, turn, call)
                 }
                 Err(message) => {
                     if matches!(
                         name,
-                        "get_project_context" | "get_delivery" | "read_history"
+                        "get_project_context"
+                            | "get_delivery"
+                            | "read_history"
+                            | "get_review"
+                            | "search_project_items"
+                            | "get_project_item"
                     ) {
                         (String::new(), String::new(), String::new())
                     } else {

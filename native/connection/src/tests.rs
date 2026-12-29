@@ -169,8 +169,11 @@ fn agent_executable_prefers_configured_override_and_rejects_missing_paths() {
     );
     assert_eq!(resolved, Some(canonical_fake.clone()));
 
-    let via_preset = antigravity_executable(Some(&fake));
-    assert_eq!(via_preset, Some(canonical_fake));
+    let via_codex = codex_executable_with(Some(&fake));
+    #[cfg(windows)]
+    assert_eq!(via_codex, None, "codex must not accept Windows batch scripts");
+    #[cfg(not(windows))]
+    assert_eq!(via_codex, Some(canonical_fake));
 
     let missing = directory.join("does-not-exist.cmd");
     assert_eq!(

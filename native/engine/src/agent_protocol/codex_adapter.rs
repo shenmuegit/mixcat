@@ -14,9 +14,10 @@ impl CodexAgentSession {
     pub fn connect(
         workbench: &Path,
         project: &Path,
+        executable: Option<&Path>,
         on_event: impl Fn(AgentEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        let inner = NativeSession::connect(workbench, project, move |event| {
+        let inner = NativeSession::connect_with_executable(workbench, project, executable, move |event| {
             let translated = match event {
                 CodexEvent::Notification { method, params } => {
                     AgentEvent::Notification { method, params }
@@ -102,7 +103,7 @@ impl AgentSession for CodexAgentSession {
     }
 
     fn read_history(&self, state: &mut Value, node_id: &str) -> Result<bool, String> {
-        crate::session_queries::history(&self.inner, state, node_id)
+        crate::session_queries::history_for_mode(&self.inner, state, node_id, "codex")
     }
 
     fn check_thread_idle(&self, thread_id: &str) -> Result<(), String> {

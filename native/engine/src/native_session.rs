@@ -546,15 +546,26 @@ impl NativeSession {
             }
         }
     }
+    #[cfg(test)]
     pub fn connect(
         workbench: &Path,
         project: &Path,
+        on_event: impl Fn(CodexEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::connect_with_executable(workbench, project, None, on_event)
+    }
+
+    pub fn connect_with_executable(
+        workbench: &Path,
+        project: &Path,
+        executable: Option<&Path>,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
         Self::open(
             workbench,
             project,
             &project.join(".mixcat/codex"),
+            executable,
             true,
             on_event,
         )
@@ -566,7 +577,7 @@ impl NativeSession {
         home: &Path,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        Self::open(workbench, project, home, true, on_event)
+        Self::open(workbench, project, home, None, true, on_event)
     }
 
     pub fn reject_request(
@@ -591,13 +602,14 @@ impl NativeSession {
         workbench: &Path,
         project: &Path,
         home: &Path,
+        configured_executable: Option<&Path>,
         interactive: bool,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
         crate::paths::check_root(workbench)?;
         crate::paths::check_root(project)?;
         let project_identity = project.canonicalize().map_err(|_| "项目目录不可用。")?;
-        let executable = mixcat_connection::codex_executable()
+        let executable = mixcat_connection::codex_executable_with(configured_executable)
             .ok_or("无法找到 Codex，请配置 MIXCAT_CODEX 或系统 PATH。")?;
         let account = AccountOwner::shared(workbench, &executable)?;
         account.credentials(false, None)?;

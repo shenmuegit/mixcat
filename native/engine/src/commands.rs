@@ -33,6 +33,7 @@ pub struct Dispatcher {
     selected: Option<String>,
     entries: HashMap<String, Entry>,
     latest_resets: HashMap<String, String>,
+    switching_runtime: bool,
     generation: u64,
     revision: u64,
 }
@@ -296,8 +297,11 @@ impl Engine {
                             .dispatcher
                             .lock()
                             .map_err(|_| "Engine state unavailable")?;
-                        if command["type"] == "set_agent_runtime" && result.is_ok() {
-                            state.revision += 1;
+                        if command["type"] == "set_agent_runtime" {
+                            state.switching_runtime = false;
+                            if result.is_ok() {
+                                state.revision += 1;
+                            }
                         }
                         result.map(|mut reply| {
                             reply["snapshot"] = state.snapshot(command["projectId"].as_str());
@@ -350,6 +354,26 @@ impl Engine {
         Ok(json!({"kind":"full","snapshot":state.snapshot(project_id)}))
     }
 
+    fn has_pending_turn(
+        state: &Dispatcher,
+        project: &str,
+        node: &str,
+        thread: Option<&str>,
+    ) -> bool {
+        state
+            .projects
+            .iter()
+            .find(|p| p.id() == project)
+            .is_some_and(|p| {
+                p.state()["tasks"].as_array().unwrap().iter().any(|task| {
+                    task["nodeId"] == node
+                        && thread.is_none_or(|expected| task["threadId"] == expected)
+                        && task["status"] == "running"
+                        && task["turnId"].is_null()
+                })
+            })
+    }
+
     pub fn wait_for_turn(&self, project: &str, node: &str, thread: &str) -> Result<(), String> {
         let locked = self
             .dispatcher
@@ -357,25 +381,13 @@ impl Engine {
             .map_err(|_| "Engine state unavailable")?;
         // MCP is a separate transport. Its first request can reach us before
         // the turn/start response has committed the Turn on the stdio side.
-        let pending = |state: &mut Dispatcher| {
-            state
-                .projects
-                .iter()
-                .find(|p| p.id() == project)
-                .is_some_and(|p| {
-                    p.state()["tasks"].as_array().unwrap().iter().any(|task| {
-                        task["nodeId"] == node
-                            && task["threadId"] == thread
-                            && task["status"] == "running"
-                            && task["turnId"].is_null()
-                    })
-                })
-        };
-        let (mut state, _) = self
+        let (state, _) = self
             .changed
-            .wait_timeout_while(locked, Duration::from_secs(10), pending)
+            .wait_timeout_while(locked, Duration::from_secs(10), |s| {
+                Self::has_pending_turn(s, project, node, Some(thread))
+            })
             .map_err(|_| "Engine state unavailable")?;
-        if pending(&mut state) {
+        if Self::has_pending_turn(&state, project, node, Some(thread)) {
             return Err("原生轮次仍在启动。".into());
         }
         Ok(())
@@ -390,22 +402,11 @@ impl Engine {
             .dispatcher
             .lock()
             .map_err(|_| "Engine state unavailable")?;
-        let pending = |state: &mut Dispatcher| {
-            state
-                .projects
-                .iter()
-                .find(|p| p.id() == project)
-                .is_some_and(|p| {
-                    p.state()["tasks"].as_array().unwrap().iter().any(|task| {
-                        task["nodeId"] == node
-                            && task["status"] == "running"
-                            && task["turnId"].is_null()
-                    })
-                })
-        };
         let (state, _) = self
             .changed
-            .wait_timeout_while(locked, Duration::from_secs(10), pending)
+            .wait_timeout_while(locked, Duration::from_secs(10), |s| {
+                Self::has_pending_turn(s, project, node, None)
+            })
             .map_err(|_| "Engine state unavailable")?;
         let Some(entry) = state.projects.iter().find(|p| p.id() == project) else {
             return Err("项目已关闭。".into());
@@ -510,6 +511,7 @@ impl Dispatcher {
             selected: None,
             entries: HashMap::new(),
             latest_resets: HashMap::new(),
+            switching_runtime: false,
             generation,
             revision: 0,
         })
@@ -592,6 +594,9 @@ impl Dispatcher {
             return Ok(rx);
         }
         if command["type"] == "set_agent_runtime" {
+            if self.switching_runtime {
+                return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+            }
             let agent = command["agent"]
                 .as_str()
                 .and_then(AgentId::parse)
@@ -604,12 +609,7 @@ impl Dispatcher {
                     if trimmed.is_empty() {
                         Some(None)
                     } else {
-                        if !crate::agent_protocol::valid_executable_setting(trimmed) {
-                            return Err("CLI 可执行文件路径必须是有效的绝对路径。".into());
-                        }
-                        if !Path::new(trimmed).is_file() {
-                            return Err("指定的 CLI 可执行文件不存在，请检查路径后重试。".into());
-                        }
+                        crate::agent_protocol::validate_executable_override(agent, trimmed)?;
                         Some(Some(trimmed.to_owned()))
                     }
                 }
@@ -651,7 +651,11 @@ impl Dispatcher {
                     let _ = tx.send(outcome);
                 })
                 .map_err(|e| e.to_string())?;
+            self.switching_runtime = true;
             return Ok(rx);
+        }
+        if self.switching_runtime {
+            return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
         }
         if matches!(
             command["type"].as_str(),
@@ -810,6 +814,14 @@ impl Dispatcher {
             .map(|value| value.as_str().ok_or("项目编号格式不正确。"))
             .transpose()?;
         if command["type"] != "snapshot" {
+            if self.switching_runtime
+                && matches!(
+                    command["type"].as_str(),
+                    Some("start" | "send_message" | "resume" | "resume_node")
+                )
+            {
+                return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+            }
             let id = requested.ok_or("必须指定项目。")?;
             let project = self
                 .projects

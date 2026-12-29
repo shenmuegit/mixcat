@@ -2,7 +2,7 @@
 use super::{
     acp_process::{
         acp_environment, executable_path, executable_version, finish_writer, spawn_command,
-        spawn_line_reader, spawn_stderr_drain, write_input,
+        spawn_line_reader, spawn_stderr_drain, spawn_writer_thread,
     },
     AgentError,
 };
@@ -192,9 +192,9 @@ impl AcpClient {
             ..AcpRuntimeInfo::default()
         };
         let executable = executable.as_deref().unwrap_or(&self.options.executable);
-        let mut command = spawn_command(executable, &self.options.cwd, &environment);
+        let mut command =
+            spawn_command(executable, &self.options.args, &self.options.cwd, &environment)?;
         command
-            .args(&self.options.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -206,7 +206,7 @@ impl AcpClient {
         })?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
+        let stdin = child.stdin.take().unwrap();
         #[cfg(unix)]
         if let Err(error) = configure_input(&stdin) {
             let _ = child.kill();
@@ -248,33 +248,22 @@ impl AcpClient {
             state.current = Some(Arc::clone(&session));
             state.owned.push(Arc::clone(&session));
         }
-        let writer_session = Arc::clone(&session);
-        let writer_shared = Arc::downgrade(&self.shared);
-        let writer_worker = thread::spawn(move || {
-            while !writer_session.stop.load(Ordering::Acquire) {
-                let bytes = match outgoing.recv_timeout(Duration::from_millis(5)) {
-                    Ok(bytes) => bytes,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(_) => break,
-                };
-                if writer_session.stop.load(Ordering::Acquire) {
-                    break;
+        let writer_worker = {
+            let writer_session = Arc::clone(&session);
+            let writer_shared = Arc::downgrade(&self.shared);
+            spawn_writer_thread(stdin, outgoing, Arc::clone(&session.stop), move || {
+                if let Some(shared) = writer_shared.upgrade() {
+                    disconnect(
+                        &shared,
+                        &writer_session,
+                        &format!(
+                            "{} input stream failed; outstanding outcomes are unknown",
+                            shared.label
+                        ),
+                    );
                 }
-                if write_input(&mut stdin, &bytes, &writer_session.stop).is_err() {
-                    if let Some(shared) = writer_shared.upgrade() {
-                        disconnect(
-                            &shared,
-                            &writer_session,
-                            &format!(
-                                "{} input stream failed; outstanding outcomes are unknown",
-                                shared.label
-                            ),
-                        );
-                    }
-                    break;
-                }
-            }
-        });
+            })
+        };
         let stdout_worker = {
             let shared_line = Arc::downgrade(&self.shared);
             let session_line = Arc::clone(&session);
@@ -789,10 +778,12 @@ fn receive(shared: &Shared, session: &Arc<Session>, bytes: &[u8]) {
     } else if let Some(result) = message.get("result") {
         Ok(result.clone())
     } else {
-        Err(AgentError::dispatch(
-            "ACP response had neither a result nor an error",
-            "unknown",
-        ))
+        Err(AgentError {
+            message: "ACP response had neither a result nor an error".into(),
+            outcome: None,
+            code: None,
+            data: None,
+        })
     };
     if let Some(reply) = reply {
         let _ = reply.send(response);

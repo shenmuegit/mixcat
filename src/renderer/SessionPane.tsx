@@ -543,7 +543,7 @@ export function SessionPane({ snapshot, snapshotReplayEpoch = 0, runtime, execut
     if (tab === 'config') void reloadCatalog(selected?.id ?? null);
     else setLoadingCatalog(false);
     return () => { catalogRequest.current++; };
-  }, [project.id, selected?.id, selected?.threadId, tab]);
+  }, [project.id, project.mode, selected?.id, selected?.threadId, tab]);
   async function reloadCatalog(nodeId: string | null = catalogNodeId.current) {
     const request = ++catalogRequest.current;
     const isCurrent = () => request === catalogRequest.current && nodeId === catalogNodeId.current;

@@ -29,6 +29,7 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) struct ActiveTurn {
     pub(super) turn_id: String,
     pub(super) request_id: Option<u64>,
+    pub(super) cancelling: bool,
     pub(super) message_item_id: Option<String>,
     pub(super) message_text: String,
     pub(super) thought_item_id: Option<String>,
@@ -148,6 +149,7 @@ impl AcpAgentSession {
                         } => {
                             if method == "session/request_permission" {
                                 handle_permission_request(
+                                    &pump_client,
                                     &pump_state,
                                     &pump_emit,
                                     &pump_profile,
@@ -368,19 +370,28 @@ impl AgentSession for AcpAgentSession {
                 }
                 id.to_owned()
             } else if self.supports_load() {
-                {
+                let inserted = {
                     let mut state = self.state.lock().unwrap();
-                    let entry = state.sessions.entry(id.to_owned()).or_insert_with(|| SessionTrack {
-                        mcp_catalog: catalog_hash.clone(),
-                        system_prompt_sent: true,
-                        pending_instructions: None,
-                        loading_history: true,
-                        active_turn: None,
-                        current_model: None,
-                        current_effort: None,
-                    });
-                    entry.loading_history = true;
-                }
+                    if let Some(entry) = state.sessions.get_mut(id) {
+                        entry.loading_history = true;
+                        false
+                    } else {
+                        state.sessions.insert(
+                            id.to_owned(),
+                            SessionTrack {
+                                mcp_catalog: String::new(),
+                                system_prompt_sent: use_system_prompt,
+                                pending_instructions: (!use_system_prompt)
+                                    .then_some(instructions.clone()),
+                                loading_history: true,
+                                active_turn: None,
+                                current_model: None,
+                                current_effort: None,
+                            },
+                        );
+                        true
+                    }
+                };
                 let mut params = json!({
                     "sessionId": id,
                     "cwd": project,
@@ -390,17 +401,34 @@ impl AgentSession for AcpAgentSession {
                     params["systemPrompt"] = json!(instructions);
                 }
                 let loaded = self.client.rpc("session/load", params, RPC_TIMEOUT);
-                {
-                    let mut state = self.state.lock().unwrap();
-                    if let Some(entry) = state.sessions.get_mut(id) {
-                        entry.loading_history = false;
-                        entry.mcp_catalog = catalog_hash.clone();
+                match loaded {
+                    Ok(response) => {
+                        {
+                            let mut state = self.state.lock().unwrap();
+                            if let Some(entry) = state.sessions.get_mut(id) {
+                                entry.loading_history = false;
+                                entry.mcp_catalog = catalog_hash.clone();
+                                if use_system_prompt {
+                                    entry.system_prompt_sent = true;
+                                    entry.pending_instructions = None;
+                                }
+                            }
+                        }
+                        self.apply_config_options(&response);
+                        id.to_owned()
+                    }
+                    Err(error) => {
+                        let mut state = self.state.lock().unwrap();
+                        if inserted {
+                            state.sessions.remove(id);
+                        } else if let Some(entry) = state.sessions.get_mut(id) {
+                            entry.loading_history = false;
+                        }
+                        return Err(
+                            self.map_acp_error(&error, "载入 ACP 会话失败，请核对已保存的会话。")
+                        );
                     }
                 }
-                let response = loaded
-                    .map_err(|error| self.map_acp_error(&error, "载入 ACP 会话失败，请核对已保存的会话。"))?;
-                self.apply_config_options(&response);
-                id.to_owned()
             } else {
                 return Err(format!(
                     "{} 未宣告支持 session/resume 或 session/load，无法恢复已保存的会话。",
@@ -546,8 +574,10 @@ impl AgentSession for AcpAgentSession {
     }
 
     fn start_turn(&self, task: &Value, thread_id: &str) -> Result<String, AgentError> {
-        let mut state = self.state.lock().unwrap();
+        // Read prompt inputs under lock, then build blocks (including any bounded image reads)
+        // outside the mutex so event pumping is never blocked on disk I/O.
         let prepended = {
+            let state = self.state.lock().unwrap();
             let track = state.sessions.get(thread_id).ok_or_else(|| {
                 AgentError::dispatch("ACP 会话尚未准备，无法启动轮次。", "not-sent")
             })?;
@@ -559,6 +589,13 @@ impl AgentSession for AcpAgentSession {
                 .flatten()
         };
         let prompt = build_prompt_blocks(task, prepended.as_deref(), self.supports_image_prompt())?;
+        let mut state = self.state.lock().unwrap();
+        let Some(track) = state.sessions.get(thread_id) else {
+            return Err(AgentError::dispatch("ACP 会话尚未准备，无法启动轮次。", "not-sent"));
+        };
+        if track.active_turn.is_some() {
+            return Err(AgentError::dispatch("该 ACP 会话已有运行中的轮次。", "not-sent"));
+        }
         let seq = state.next_turn_seq;
         let turn_id = format!("acp-turn-{seq}");
         let request_id = self.client.start_event_request(
@@ -575,6 +612,7 @@ impl AgentSession for AcpAgentSession {
         track.active_turn = Some(ActiveTurn {
             turn_id: turn_id.clone(),
             request_id: Some(request_id),
+            cancelling: false,
             message_item_id: None,
             message_text: String::new(),
             thought_item_id: None,
@@ -644,7 +682,10 @@ impl AgentSession for AcpAgentSession {
                 .sessions
                 .get_mut(thread_id)
                 .and_then(|track| track.active_turn.as_mut())
-                .map(|turn| std::mem::take(&mut turn.pending_permissions))
+                .map(|turn| {
+                    turn.cancelling = true;
+                    std::mem::take(&mut turn.pending_permissions)
+                })
                 .unwrap_or_default()
         };
         for (request_id, token) in pending {

@@ -13,7 +13,7 @@ use mixcat_engine::codex::{CodexError, CodexServerRequestToken};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fmt, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -305,33 +305,80 @@ impl AgentRuntimeConfig {
         .map_err(|error| error.to_string())?;
         let temporary = path.with_extension(format!("tmp-{}", crate::registration::id()?));
         fs::write(&temporary, encoded).map_err(|error| error.to_string())?;
-        fs::rename(&temporary, &path).or_else(|_| {
-            let _ = fs::remove_file(&path);
-            fs::rename(&temporary, &path).map_err(|error| error.to_string())
-        })?;
+        if let Err(first_error) = fs::rename(&temporary, &path) {
+            let replaced = if path.exists() {
+                fs::remove_file(&path)
+                    .and_then(|_| fs::rename(&temporary, &path))
+                    .map_err(|error| error.to_string())
+            } else {
+                Err(first_error.to_string())
+            };
+            if let Err(error) = replaced {
+                let _ = fs::remove_file(&temporary);
+                return Err(error);
+            }
+        }
         Ok(())
     }
 }
 
 pub fn valid_executable_setting(value: &str) -> bool {
     let trimmed = value.trim();
-    !trimmed.is_empty()
-        && !trimmed.contains(['\r', '\n', '\0'])
-        && Path::new(trimmed).is_absolute()
-        && Path::new(trimmed).file_name().is_some()
+    if trimmed.is_empty() || trimmed.contains(['\r', '\n', '\0']) {
+        return false;
+    }
+    let path = Path::new(trimmed);
+    if !path.is_absolute() || path.file_name().is_none() {
+        return false;
+    }
+    if is_windows_batch(path) && acp_process::has_cmd_metacharacters(trimmed) {
+        return false;
+    }
+    true
+}
+
+fn is_windows_batch(path: &Path) -> bool {
+    cfg!(windows)
+        && path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+}
+
+pub fn validate_executable_override(agent: AgentId, raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if !valid_executable_setting(trimmed) {
+        return Err("CLI 可执行文件路径必须是有效的绝对路径（批处理路径不得包含 shell 元字符）。".into());
+    }
+    let path = Path::new(trimmed);
+    if agent == AgentId::Codex && is_windows_batch(path) {
+        return Err("Codex CLI 路径必须指向可执行程序，不能为 Windows 批处理脚本。".into());
+    }
+    if !path.is_file() {
+        return Err("指定的 CLI 可执行文件不存在，请检查路径后重试。".into());
+    }
+    Ok(path.to_path_buf())
 }
 
 pub struct RuntimeManager {
     workbench: PathBuf,
     config: Mutex<AgentRuntimeConfig>,
+    load_warning: Mutex<Option<String>>,
 }
 
 impl RuntimeManager {
     pub fn open(workbench: &Path) -> Self {
-        let config = AgentRuntimeConfig::load(workbench).unwrap_or_default();
+        let (config, warning) = match AgentRuntimeConfig::load(workbench) {
+            Ok(config) => (config, None),
+            Err(error) => {
+                eprintln!("读取 Agent 运行时配置失败，已回退为 Codex：{error}");
+                (AgentRuntimeConfig::default(), Some(error))
+            }
+        };
         Self {
             workbench: workbench.to_owned(),
             config: Mutex::new(config),
+            load_warning: Mutex::new(warning),
         }
     }
 
@@ -346,13 +393,7 @@ impl RuntimeManager {
     pub fn resolve_executable(&self, agent: AgentId) -> Option<PathBuf> {
         let configured = self.configured_executable(agent);
         match agent {
-            AgentId::Codex => {
-                if let Some(path) = configured.as_deref() {
-                    mixcat_connection::agent_executable("MIXCAT_CODEX", "codex", Some(path))
-                } else {
-                    mixcat_connection::codex_executable()
-                }
-            }
+            AgentId::Codex => mixcat_connection::codex_executable_with(configured.as_deref()),
             AgentId::Antigravity => {
                 AcpAgentProfile::antigravity().resolve_executable(configured.as_deref())
             }
@@ -377,13 +418,8 @@ impl RuntimeManager {
         if let Some(override_value) = executable {
             match override_value.map(str::trim).filter(|value| !value.is_empty()) {
                 Some(path) => {
-                    if !valid_executable_setting(path) {
-                        return Err("CLI 可执行文件路径必须是有效的绝对路径。".into());
-                    }
-                    if !Path::new(path).is_file() {
-                        return Err("指定的 CLI 可执行文件不存在，请检查路径后重试。".into());
-                    }
-                    next.executables.insert(agent, PathBuf::from(path));
+                    next.executables
+                        .insert(agent, validate_executable_override(agent, path)?);
                 }
                 None => {
                     next.executables.remove(&agent);
@@ -392,6 +428,7 @@ impl RuntimeManager {
         }
         next.save(&self.workbench)?;
         *config = next.clone();
+        *self.load_warning.lock().unwrap() = None;
         Ok(next)
     }
 
@@ -403,8 +440,13 @@ impl RuntimeManager {
     ) -> Result<Arc<dyn AgentSession>, String> {
         match agent {
             AgentId::Codex => {
-                let session =
-                    codex_adapter::CodexAgentSession::connect(&self.workbench, project, on_event)?;
+                let configured = self.configured_executable(AgentId::Codex);
+                let session = codex_adapter::CodexAgentSession::connect(
+                    &self.workbench,
+                    project,
+                    configured.as_deref(),
+                    on_event,
+                )?;
                 Ok(Arc::new(session))
             }
             AgentId::Antigravity => {
@@ -424,22 +466,32 @@ impl RuntimeManager {
 
     pub fn status(&self, codex_account: &AccountController) -> Value {
         let config = self.config.lock().unwrap().clone();
+        let warning = self.load_warning.lock().unwrap().clone();
         let codex_status = codex_account.status();
         let codex_exe = self.resolve_executable(AgentId::Codex);
         let codex_authenticated =
             codex_status["authenticated"] == true || account_available(&self.workbench);
-        let codex_text = if codex_exe.is_none() {
-            "未检测到 Codex CLI，请配置 MIXCAT_CODEX 或系统 PATH。"
+        let codex_text = if let Some(ref warn) = warning {
+            format!("配置读取异常（已回退为 Codex）：{warn}")
+        } else if codex_exe.is_none() {
+            "未检测到 Codex CLI，请配置 MIXCAT_CODEX 或系统 PATH。".into()
         } else if codex_authenticated {
-            "Codex 已就绪"
+            "Codex 已就绪".into()
         } else {
-            "请在「Codex 账号」中完成登录"
+            "请在「Codex 账号」中完成登录".into()
         };
 
         let agy_exe = self.resolve_executable(AgentId::Antigravity);
         let agy_available = agy_exe.is_some();
+        let agy_api_key = env::var("GEMINI_API_KEY")
+            .ok()
+            .is_some_and(|key| !key.trim().is_empty());
         let agy_text = if agy_available {
-            "已检测到 Antigravity CLI（ACP v1），连接会话时将复用本机 agy 凭据或 GEMINI_API_KEY。"
+            if agy_api_key {
+                "已检测到 Antigravity CLI（ACP v1），已配置 GEMINI_API_KEY。"
+            } else {
+                "已检测到 Antigravity CLI（ACP v1）；连接会话时将验证本机 agy 登录或 GEMINI_API_KEY。"
+            }
         } else {
             "未检测到 agy CLI，请安装 Antigravity CLI、设置 MIXCAT_AGY 或在下方指定可执行文件路径。"
         };
@@ -465,7 +517,7 @@ impl RuntimeManager {
                     "available": agy_available,
                     "executable": agy_exe.map(|p| p.to_string_lossy().into_owned()),
                     "configuredExecutable": config.executables.get(&AgentId::Antigravity).map(|p| p.to_string_lossy().into_owned()),
-                    "authenticated": agy_available,
+                    "authenticated": agy_available && agy_api_key,
                     "statusText": agy_text,
                     "capabilities": AgentId::Antigravity.capabilities().to_json(),
                 }

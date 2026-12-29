@@ -324,6 +324,43 @@ fn acp_full_lifecycle_streaming_config_permission_and_cancel() {
             && e["params"]["value"] == "high"
     }));
 
+    // 2b. Verify selecting the advertised reject-once permission option works cleanly.
+    let turn_reject = send(
+        &engine,
+        "turn-reject",
+        json!({"type":"send_message","projectId":"project-fixture","nodeId":"node-review","mode":"antigravity","input":[{"type":"text","text":"测试拒绝审批"}]}),
+    );
+    let waiting_reject = wait_for(&engine, turn_reject, |s| {
+        s["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["method"] == "acp/requestPermission")
+    });
+    let reject_key = waiting_reject["selected"]["requests"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let rejected = send(
+        &engine,
+        "reject-perm",
+        json!({
+            "type": "respond_native",
+            "projectId": "project-fixture",
+            "requestKey": reject_key,
+            "result": { "outcome": { "outcome": "selected", "optionId": "reject-once" } }
+        }),
+    );
+    let reject_done = wait_for(&engine, rejected, |s| s["tasks"][2]["status"] == "completed");
+    assert!(reject_done["selected"]["conversation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| {
+            e["taskId"] == reject_done["selected"]["tasks"][2]["id"]
+                && e["text"] == "Antigravity 执行完成（用户拒绝操作）"
+        }));
+
     // 3. Mid-turn pause triggers session/cancel AND cancels pending permission requests.
     fs::write(project.join("hold-acp-turn"), b"").unwrap();
     let turn2 = send(
@@ -335,7 +372,7 @@ fn acp_full_lifecycle_streaming_config_permission_and_cancel() {
         !s["requests"].as_array().unwrap().is_empty()
     });
     let pausing = send(&engine, "pause-turn2", json!({"type":"pause","projectId":"project-fixture"}));
-    let paused = wait_for(&engine, pausing, |s| s["tasks"][2]["status"] == "paused");
+    let paused = wait_for(&engine, pausing, |s| s["tasks"][3]["status"] == "paused");
     assert!(paused["selected"]["requests"].as_array().unwrap().is_empty());
     let perms = read_jsonl(&project.join("acp-permissions.jsonl"));
     assert_eq!(perms.last().unwrap()["outcome"]["outcome"], "cancelled");
@@ -348,8 +385,8 @@ fn acp_full_lifecycle_streaming_config_permission_and_cancel() {
     drop(engine);
     let reopened = Engine::start(&root);
     let resumed = send(&reopened, "resume-after-restart", json!({"type":"resume","projectId":"project-fixture"}));
-    let resumed_done = wait_for(&reopened, resumed, |s| s["tasks"][2]["status"] == "completed");
-    assert_eq!(resumed_done["selected"]["tasks"][2]["threadId"], first_session_id);
+    let resumed_done = wait_for(&reopened, resumed, |s| s["tasks"][3]["status"] == "completed");
+    assert_eq!(resumed_done["selected"]["tasks"][3]["threadId"], first_session_id);
     let events_after = read_jsonl(&project.join("acp-events.jsonl"));
     assert!(events_after.iter().any(|e| {
         e["method"] == "session/resume" && e["sessionId"] == first_session_id
@@ -368,8 +405,8 @@ fn acp_full_lifecycle_streaming_config_permission_and_cancel() {
         std::thread::sleep(Duration::from_millis(25));
     }
     let stopping = send(&reopened, "stop-turn3", json!({"type":"stop","projectId":"project-fixture"}));
-    let stopped = wait_for(&reopened, stopping, |s| s["tasks"][3]["status"] == "cancelled");
-    assert_eq!(stopped["selected"]["tasks"][3]["status"], "cancelled");
+    let stopped = wait_for(&reopened, stopping, |s| s["tasks"][4]["status"] == "cancelled");
+    assert_eq!(stopped["selected"]["tasks"][4]["status"], "cancelled");
 }
 
 #[test]
@@ -493,7 +530,8 @@ fn idle_project_runtime_switch_isolates_codex_and_antigravity_threads() {
     assert_ne!(agy_thread, "thread-existing");
     assert_eq!(after_agy["selected"]["nodes"][0]["threadId"], agy_thread);
 
-    // 4. Switch back to Codex: original thread-existing is restored, both histories preserved, next turn resumes thread-existing.
+    // 4. Switch back to Codex: original thread-existing is restored, read_history reads Codex thread
+    //    even while persisted project.mode is still "antigravity", and next turn resumes thread-existing.
     let back_codex = send(
         &engine,
         "back-codex",
@@ -501,7 +539,13 @@ fn idle_project_runtime_switch_isolates_codex_and_antigravity_threads() {
     );
     assert_eq!(back_codex["selected"]["project"]["mode"], "codex");
     assert_eq!(back_codex["selected"]["nodes"][0]["threadId"], "thread-existing");
-    let history = back_codex["selected"]["conversation"].as_array().unwrap();
+    let read_history = send(
+        &engine,
+        "read-codex-history",
+        json!({"type":"read_history","projectId":"project-fixture","nodeId":"node-review"}),
+    );
+    let history = read_history["selected"]["conversation"].as_array().unwrap();
+    assert!(history.iter().any(|e| e["text"] == "历史补齐"));
     assert!(history.iter().any(|e| e["text"] == "独立引擎执行完成"));
     assert!(history.iter().any(|e| e["text"] == "Antigravity 执行完成"));
 
@@ -515,4 +559,104 @@ fn idle_project_runtime_switch_isolates_codex_and_antigravity_threads() {
     let codex_turns = read_jsonl(&project.join("turns.jsonl"));
     assert_eq!(codex_turns.len(), 2);
     assert_eq!(codex_turns[1]["threadId"], "thread-existing");
+}
+
+#[test]
+fn acp_session_load_rolls_back_failed_load_and_recovers() {
+    let root = setup_workbench("current");
+    let project = root.join("项目 空间");
+    let node_bin = node_executable();
+    fs::write(project.join("use-session-load"), b"").unwrap();
+    let engine = Engine::start(&root);
+    let _ = send(&engine, "snap-0", json!({"type":"snapshot","projectId":"project-fixture"}));
+    let _ = send(
+        &engine,
+        "switch-agy",
+        json!({"type":"set_agent_runtime","agent":"antigravity","executable":node_bin}),
+    );
+
+    // First turn creates acp-session-1.
+    let t1 = send(
+        &engine,
+        "load-turn-1",
+        json!({"type":"send_message","projectId":"project-fixture","nodeId":"node-review","mode":"antigravity","input":[{"type":"text","text":"首次会话"}]}),
+    );
+    let done1 = wait_for(&engine, t1, |s| s["tasks"][1]["status"] == "completed");
+    let session_id = done1["selected"]["tasks"][1]["threadId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Restart engine so session must be restored via session/load, and inject one transient failure.
+    drop(engine);
+    fs::write(project.join("fail-session-load-once"), b"").unwrap();
+    let reopened = Engine::start(&root);
+    let _ = send(&reopened, "snap-1", json!({"type":"snapshot","projectId":"project-fixture"}));
+    let t2 = send(
+        &reopened,
+        "load-turn-2-fail",
+        json!({"type":"send_message","projectId":"project-fixture","nodeId":"node-review","mode":"antigravity","input":[{"type":"text","text":"首次载入失败"}]}),
+    );
+    let failed = wait_for(&reopened, t2, |s| s["tasks"][2]["status"] == "failed");
+    assert!(failed["selected"]["tasks"][2]["error"]
+        .as_str()
+        .is_some_and(|e| e.contains("Transient session/load failure")));
+
+    // Next turn MUST retry session/load (not skip it due to poisoned cache) and succeed cleanly.
+    let t3 = send(
+        &reopened,
+        "load-turn-3-recover",
+        json!({"type":"send_message","projectId":"project-fixture","nodeId":"node-review","mode":"antigravity","input":[{"type":"text","text":"重试载入恢复"}]}),
+    );
+    let recovered = wait_for(&reopened, t3, |s| s["tasks"][3]["status"] == "completed");
+    assert_eq!(recovered["selected"]["tasks"][3]["threadId"], session_id);
+    assert!(!recovered["selected"]["conversation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["text"] == "replayed-during-load"));
+    let events = read_jsonl(&project.join("acp-events.jsonl"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["method"] == "session/load" && e["sessionId"] == session_id)
+            .count(),
+        2
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn acp_spawns_windows_cmd_wrapper_from_spaced_path() {
+    let root = setup_workbench("current");
+    let node_bin = node_executable();
+    let wrapper_dir = root.join("bin dir");
+    fs::create_dir_all(&wrapper_dir).unwrap();
+    let wrapper = wrapper_dir.join("agy wrapper.cmd");
+    fs::write(
+        &wrapper,
+        format!("@echo off\r\n\"{node_bin}\" %*\r\n"),
+    )
+    .unwrap();
+
+    let engine = Engine::start(&root);
+    let _ = send(&engine, "snap-0", json!({"type":"snapshot","projectId":"project-fixture"}));
+    let switched = send(
+        &engine,
+        "switch-cmd",
+        json!({"type":"set_agent_runtime","agent":"antigravity","executable":wrapper.to_string_lossy()}),
+    );
+    assert_eq!(switched["agentRuntime"]["active"], "antigravity");
+
+    let t1 = send(
+        &engine,
+        "cmd-turn",
+        json!({"type":"send_message","projectId":"project-fixture","nodeId":"node-review","mode":"antigravity","input":[{"type":"text","text":"通过 cmd 包装器执行"}]}),
+    );
+    let done = wait_for(&engine, t1, |s| s["tasks"][1]["status"] == "completed");
+    assert!(done["selected"]["conversation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["taskId"] == done["selected"]["tasks"][1]["id"] && e["text"] == "Antigravity 执行完成"));
 }

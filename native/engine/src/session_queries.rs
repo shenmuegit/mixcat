@@ -9,14 +9,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn history(session: &NativeSession, state: &mut Value, node_id: &str) -> Result<bool, String> {
-    history_with(|method, params| session.rpc(method, params), state, node_id)
+pub fn history_for_mode(
+    session: &NativeSession,
+    state: &mut Value,
+    node_id: &str,
+    mode: &str,
+) -> Result<bool, String> {
+    history_with_mode(
+        |method, params| session.rpc(method, params),
+        state,
+        node_id,
+        Some(mode),
+    )
 }
 
+#[cfg(test)]
 fn history_with(
+    rpc: impl FnMut(&str, Value) -> Result<Value, CodexError>,
+    destination: &mut Value,
+    node_id: &str,
+) -> Result<bool, String> {
+    history_with_mode(rpc, destination, node_id, None)
+}
+
+fn history_with_mode(
     mut rpc: impl FnMut(&str, Value) -> Result<Value, CodexError>,
     destination: &mut Value,
     node_id: &str,
+    explicit_mode: Option<&str>,
 ) -> Result<bool, String> {
     let mut candidate = destination.clone();
     let state = &mut candidate;
@@ -28,9 +48,12 @@ fn history_with(
         .find(|node| node["id"] == node_id)
         .ok_or("节点不存在。")?
         .clone();
-    let mode = state["project"]["mode"]
-        .as_str()
-        .ok_or("项目运行模式无效。")?;
+    let mode = match explicit_mode {
+        Some(mode) => mode,
+        None => state["project"]["mode"]
+            .as_str()
+            .ok_or("项目运行模式无效。")?,
+    };
     let Some(thread_id) = node["threads"][mode]
         .as_str()
         .filter(|id| !id.is_empty())

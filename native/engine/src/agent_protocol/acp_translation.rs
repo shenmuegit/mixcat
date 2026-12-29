@@ -1,7 +1,7 @@
 //! Pure ACP v1 event, tool-call, permission, and catalog translation into
 //! Mixcat's normalized conversation and workflow event format.
 use super::{
-    acp_client::AcpRequestToken,
+    acp_client::{AcpClient, AcpRequestToken},
     acp_session::{AcpState, ActiveTurn, CatalogCache, EventSink},
     AcpAgentProfile, AgentError, AgentEvent, AgentRequestToken,
 };
@@ -12,6 +12,8 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
+
+const MAX_INLINE_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
 pub(super) fn build_instructions(task: &Value, tools: Option<&crate::mcp::Connection>) -> String {
     let node = &task["nodeSnapshot"];
@@ -96,7 +98,13 @@ pub(super) fn convert_input_block(
         "localImage" => {
             let path_str = part["path"].as_str().unwrap_or("");
             let path = Path::new(path_str);
-            if supports_image_prompt && path.is_file() {
+            if supports_image_prompt
+                && crate::paths::check_path(path).is_ok()
+                && path.is_file()
+                && fs::metadata(path)
+                    .map(|meta| meta.len() <= MAX_INLINE_IMAGE_BYTES)
+                    .unwrap_or(false)
+            {
                 if let Ok(bytes) = fs::read(path) {
                     let mime = guess_image_mime(path);
                     return Ok(json!({
@@ -213,6 +221,7 @@ pub(super) fn handle_prompt_response(
 }
 
 pub(super) fn handle_permission_request(
+    client: &AcpClient,
     state: &Arc<Mutex<AcpState>>,
     emit: &Arc<EventSink>,
     profile: &AcpAgentProfile,
@@ -221,20 +230,25 @@ pub(super) fn handle_permission_request(
     token: AcpRequestToken,
 ) {
     let session_id = params["sessionId"].as_str().unwrap_or("").to_owned();
-    let turn_id = {
+    let active_turn_id = {
         let mut locked = state.lock().unwrap();
-        if let Some(active) = locked
+        match locked
             .sessions
             .get_mut(&session_id)
             .and_then(|track| track.active_turn.as_mut())
         {
-            active
-                .pending_permissions
-                .push((id.clone(), token.clone()));
-            active.turn_id.clone()
-        } else {
-            String::new()
+            Some(active) if !active.cancelling => {
+                active
+                    .pending_permissions
+                    .push((id.clone(), token.clone()));
+                Some(active.turn_id.clone())
+            }
+            _ => None,
         }
+    };
+    let Some(turn_id) = active_turn_id else {
+        let _ = client.respond(&token, json!({ "outcome": { "outcome": "cancelled" } }));
+        return;
     };
     let tool_call = &params["toolCall"];
     let title = tool_call["title"]

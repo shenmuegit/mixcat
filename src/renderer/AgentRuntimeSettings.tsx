@@ -93,7 +93,7 @@ export function AgentRuntimeSettings({ agentRuntime, execute, busy }: {
       <div className="agent-runtime-list">
         {providers.map(provider => {
           const selected = active === provider.id;
-          return <label className="agent-runtime-choice" key={provider.id} data-selected={selected || undefined}>
+          return <label className="agent-runtime-choice" key={provider.id}>
             <input type="radio" name={groupId} value={provider.id} checked={selected} disabled={disabled}
               onChange={() => { if (!selected) void applyRuntime(provider.id); }} />
             <div className="agent-runtime-copy">
@@ -119,7 +119,9 @@ export function AgentRuntimeSettings({ agentRuntime, execute, busy }: {
           {active === 'antigravity' ? '保存路径' : '保存并切换到 Antigravity'}
         </button>
         {antigravity?.configuredExecutable && <button type="button" className="button secondary" disabled={disabled}
-          onClick={() => { setAgyPath(''); void applyRuntime('antigravity', null); }}>恢复自动检测</button>}
+          onClick={() => { setAgyPath(''); void applyRuntime('antigravity', null); }}>
+          {active === 'antigravity' ? '恢复自动检测' : '清除路径并切换到 Antigravity'}
+        </button>}
       </div>
       <p className="field-note">支持标准 ACP v1（<code>agy acp</code>）。连接时复用本机 <code>agy login</code> 凭据或 <code>GEMINI_API_KEY</code>。</p>
     </form>

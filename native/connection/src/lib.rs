@@ -6,7 +6,7 @@ mod registry;
 mod transport;
 #[cfg(windows)]
 mod windows_spawn;
-pub use codex::{agent_executable, antigravity_executable, codex_executable};
+pub use codex::{agent_executable, codex_executable, codex_executable_with};
 pub use registry::{connect_or_start, state_directory, EngineLease};
 pub use transport::exchange;
 pub const FRAME_LIMIT: u64 = 65 * 1024 * 1024;

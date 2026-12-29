@@ -7,19 +7,42 @@ use std::{
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
+
+const MAX_STDOUT_LINE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(super) fn has_cmd_metacharacters(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '&' | '|' | '<' | '>' | '^' | '%' | '!' | '(' | ')' | '"' | ';'))
+}
+
+#[cfg(windows)]
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if !rest.starts_with("UNC\\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
 
 #[cfg(unix)]
 pub(super) fn configure_input(stdin: &std::process::ChildStdin) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let fd = stdin.as_raw_fd();
+    // SAFETY: `fd` is borrowed from a live `ChildStdin` owned by the caller for this call.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 {
         return Err(io::Error::last_os_error());
     }
+    // SAFETY: `fd` remains valid; toggling `O_NONBLOCK` uses standard POSIX fcntl flags.
     if unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -53,6 +76,30 @@ pub(super) fn write_input(
     stdin.flush()
 }
 
+pub(super) fn spawn_writer_thread(
+    mut stdin: std::process::ChildStdin,
+    outgoing: mpsc::Receiver<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+    on_error: impl Fn() + Send + 'static,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        while !stop.load(Ordering::Acquire) {
+            let bytes = match outgoing.recv_timeout(Duration::from_millis(5)) {
+                Ok(bytes) => bytes,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => break,
+            };
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
+            if write_input(&mut stdin, &bytes, &stop).is_err() {
+                on_error();
+                break;
+            }
+        }
+    })
+}
+
 #[cfg(windows)]
 pub(super) fn finish_writer(
     worker: thread::JoinHandle<()>,
@@ -64,6 +111,8 @@ pub(super) fn finish_writer(
         fn CancelIoEx(handle: *mut std::ffi::c_void, overlapped: *mut std::ffi::c_void) -> i32;
     }
     while !worker.is_finished() {
+        // SAFETY: `writer_handle` is a valid owned Windows pipe handle alive until `finish_writer` returns;
+        // passing a null OVERLAPPED pointer cancels any pending synchronous write on that handle.
         let _ = unsafe { CancelIoEx(writer_handle.as_raw_handle(), std::ptr::null_mut()) };
         thread::sleep(Duration::from_millis(5));
     }
@@ -131,6 +180,10 @@ pub(super) fn spawn_line_reader(
                             on_line(&line);
                             line.clear();
                         } else if *byte != b'\r' {
+                            if line.len() >= MAX_STDOUT_LINE_BYTES {
+                                on_closed();
+                                return;
+                            }
                             line.push(*byte);
                         }
                     }
@@ -168,6 +221,7 @@ pub(super) fn pipe_ready(pipe: &impl std::os::windows::io::AsRawHandle) -> io::R
         ) -> i32;
     }
     let mut available = 0;
+    // SAFETY: `pipe` is a valid borrowed pipe handle and `&mut available` points to valid stack storage.
     let result = unsafe {
         PeekNamedPipe(
             pipe.as_raw_handle(),
@@ -210,6 +264,7 @@ pub(super) fn pipe_ready(pipe: &impl std::os::fd::AsRawFd) -> io::Result<PipeRea
         events: 1,
         revents: 0,
     };
+    // SAFETY: `fd` is a valid stack-allocated `PollFd` with count 1 and a valid borrowed fd.
     match unsafe { poll(&mut fd, 1, 0) } {
         -1 => Err(io::Error::last_os_error()),
         0 => Ok(PipeReady::Idle),
@@ -220,32 +275,78 @@ pub(super) fn pipe_ready(pipe: &impl std::os::fd::AsRawFd) -> io::Result<PipeRea
 
 pub(super) fn spawn_command(
     executable: &Path,
+    args: &[String],
     cwd: &Path,
     environment: &BTreeMap<String, String>,
-) -> Command {
+) -> Result<Command, AgentError> {
     #[cfg(windows)]
     let mut command = {
+        use std::os::windows::process::CommandExt;
         let is_batch = executable
             .extension()
             .and_then(|ext| ext.to_str())
             .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
         if is_batch {
-            let mut cmd = Command::new("cmd.exe");
-            cmd.arg("/C").arg(executable);
+            let clean = strip_verbatim_prefix(executable);
+            let clean_text = clean.to_string_lossy();
+            if has_cmd_metacharacters(&clean_text) {
+                return Err(AgentError::dispatch(
+                    "Windows batch executable path contains disallowed shell metacharacters",
+                    "not-sent",
+                ));
+            }
+            let system_root = environment
+                .get("SystemRoot")
+                .map(PathBuf::from)
+                .or_else(|| env::var_os("SystemRoot").map(PathBuf::from))
+                .ok_or_else(|| AgentError::dispatch("Missing SystemRoot for cmd.exe", "not-sent"))?;
+            let cmd_exe = system_root.join("System32").join("cmd.exe");
+            if !cmd_exe.is_file() {
+                return Err(AgentError::dispatch(
+                    "System cmd.exe could not be located",
+                    "not-sent",
+                ));
+            }
+            let mut inner = format!("\"{clean_text}\"");
+            for arg in args {
+                if has_cmd_metacharacters(arg) || arg.contains(['\r', '\n', '\0']) {
+                    return Err(AgentError::dispatch(
+                        "Windows batch argument contains disallowed shell metacharacters",
+                        "not-sent",
+                    ));
+                }
+                inner.push(' ');
+                if arg.is_empty() || arg.contains([' ', '\t']) {
+                    inner.push('"');
+                    inner.push_str(arg);
+                    inner.push('"');
+                } else {
+                    inner.push_str(arg);
+                }
+            }
+            let mut cmd = Command::new(cmd_exe);
+            // With `/s`, cmd.exe strips the single outer pair of quotes and executes `inner` verbatim.
+            cmd.arg("/d").arg("/s").arg("/c").raw_arg(format!("\"{inner}\""));
             cmd
         } else {
-            Command::new(executable)
+            let mut cmd = Command::new(executable);
+            cmd.args(args);
+            cmd
         }
     };
     #[cfg(not(windows))]
-    let mut command = Command::new(executable);
+    let mut command = {
+        let mut cmd = Command::new(executable);
+        cmd.args(args);
+        cmd
+    };
     command.current_dir(cwd).env_clear().envs(environment);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    command
+    Ok(command)
 }
 
 pub(super) fn executable_path(
@@ -295,8 +396,9 @@ pub(super) fn executable_version(
     cwd: &Path,
     environment: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let mut child = spawn_command(executable, cwd, environment)
-        .arg("--version")
+    let version_args = vec!["--version".to_owned()];
+    let mut child = spawn_command(executable, &version_args, cwd, environment)
+        .ok()?
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -395,6 +497,37 @@ fn validate_no_links(path: &Path) -> Result<(), AgentError> {
     Ok(())
 }
 
+fn validate_tree_no_links(path: &Path) -> Result<(), AgentError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(AgentError::dispatch(error.to_string(), "not-sent")),
+    };
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    if metadata.file_type().is_symlink() || reparse {
+        return Err(AgentError::dispatch(
+            "Native paths cannot contain a symlink, junction or reparse point",
+            "not-sent",
+        ));
+    }
+    if metadata.is_dir() {
+        for entry in
+            fs::read_dir(path).map_err(|error| AgentError::dispatch(error.to_string(), "not-sent"))?
+        {
+            let entry =
+                entry.map_err(|error| AgentError::dispatch(error.to_string(), "not-sent"))?;
+            validate_tree_no_links(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Build an allowlisted environment for ACP agents: preserves the host user's
 /// cached CLI keyring/config paths while confining temp files inside the project.
 pub fn acp_environment(cwd: &Path, home: &Path) -> Result<BTreeMap<String, String>, AgentError> {
@@ -425,6 +558,7 @@ pub fn acp_environment(cwd: &Path, home: &Path) -> Result<BTreeMap<String, Strin
     }
     validate_no_links(&root)?;
     validate_no_links(&target)?;
+    validate_tree_no_links(&target)?;
     let actual = fs::canonicalize(&root)
         .map_err(|error| AgentError::dispatch(error.to_string(), "not-sent"))?;
     if !root.is_dir() || comparable(&actual) != comparable(&root) {
