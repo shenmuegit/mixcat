@@ -1,6 +1,8 @@
 use super::{execution, notion::Notion, *};
-use crate::{native_session::NativeSession, registration};
-use mixcat_engine::codex::{CodexEvent, CodexServerRequestToken};
+use crate::{
+    agent_protocol::{AgentEvent, AgentRequestToken, AgentSession},
+    registration,
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -18,25 +20,25 @@ pub(super) struct Runtime {
     pub cursors: Mutex<HashMap<String, (String, String, Vec<String>)>>,
     owner: Weak<Shared>,
     generation: AtomicU64,
-    session: Mutex<Option<Arc<NativeSession>>>,
+    session: Mutex<Option<Arc<dyn AgentSession>>>,
     active: Mutex<Option<Attempt>>,
 }
 
 struct Request {
     key: String,
     public: Value,
-    token: CodexServerRequestToken,
+    token: AgentRequestToken,
 }
 struct Attempt {
     id: String,
     fresh: bool,
-    tx: mpsc::Sender<CodexEvent>,
+    tx: mpsc::Sender<AgentEvent>,
     requests: Vec<Request>,
 }
 
 pub(super) struct Events {
     runtime: Arc<Runtime>,
-    pub rx: mpsc::Receiver<CodexEvent>,
+    pub rx: mpsc::Receiver<AgentEvent>,
     id: String,
 }
 impl Drop for Events {
@@ -141,22 +143,26 @@ impl Runtime {
             }
         }
     }
-    pub fn current(&self) -> Option<Arc<NativeSession>> {
+    pub fn current(&self) -> Option<Arc<dyn AgentSession>> {
         self.session.lock().ok()?.clone()
     }
-    pub fn connect(self: &Arc<Self>) -> Result<Arc<NativeSession>, String> {
+    pub fn connect(self: &Arc<Self>) -> Result<Arc<dyn AgentSession>, String> {
         let owner = self.owner.upgrade().ok_or("信息流已关闭。")?;
         owner.collection(&self.id)?;
+        let active_agent = owner.runtime_manager.active();
         if let Some(session) = self.current() {
-            session.ensure_account()?;
-            return Ok(session);
+            if session.agent_id() == active_agent {
+                session.ensure_account()?;
+                return Ok(session);
+            }
+            self.close()?;
         }
         let weak = Arc::downgrade(self);
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
-        let session = Arc::new(NativeSession::connect_at(
-            &owner.workbench,
+        let session = owner.runtime_manager.connect_at(
             &self.workspace,
-            &self.goal.join(".codex"),
+            &self.goal,
+            active_agent,
             move |event| {
                 if let Some(runtime) = weak.upgrade() {
                     if runtime.generation.load(Ordering::Acquire) == generation {
@@ -164,7 +170,7 @@ impl Runtime {
                     }
                 }
             },
-        )?);
+        )?;
         {
             let mut active = self.session.lock().unwrap();
             if self.generation.load(Ordering::Acquire) != generation {
@@ -237,16 +243,16 @@ impl Runtime {
             .collect()
     }
 
-    fn receive(self: &Arc<Self>, event: CodexEvent) {
+    fn receive(self: &Arc<Self>, event: AgentEvent) {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
-        if matches!(event, CodexEvent::Disconnected { .. }) {
+        if matches!(event, AgentEvent::Disconnected { .. }) {
             self.generation.fetch_add(1, Ordering::AcqRel);
             let previous = self.session.lock().unwrap().take();
             self.notion.disconnected();
             self.cursors.lock().unwrap().clear();
-            // NativeSession::close joins its reader. Release it off that thread.
+            // AgentSession::close joins its reader. Release it off that thread.
             if let Some(session) = previous {
                 thread::spawn(move || {
                     let _ = session.close();
@@ -254,14 +260,16 @@ impl Runtime {
             }
             owner.notify();
         }
-        if let CodexEvent::Notification { method, params } = &event {
+        if let AgentEvent::Notification { method, params } = &event {
             if method == "mcpServer/oauthLogin/completed" {
                 if let Some(session) = self.current() {
                     let runtime = self.clone();
                     let (method, params) = (method.clone(), params.clone());
                     thread::spawn(move || {
-                        if runtime.notion.notification(&session, &method, &params) {
-                            owner.notify();
+                        if let Some(codex) = session.as_codex() {
+                            if runtime.notion.notification(codex, &method, &params) {
+                                owner.notify();
+                            }
                         }
                     });
                 }
@@ -286,7 +294,7 @@ impl Runtime {
                 return;
             }
         }
-        if let CodexEvent::ServerRequest {
+        if let AgentEvent::ServerRequest {
             id,
             method,
             params,
@@ -314,7 +322,7 @@ impl Runtime {
         &self,
         owner: &Shared,
         public: Value,
-        token: CodexServerRequestToken,
+        token: AgentRequestToken,
     ) -> Result<(), String> {
         let id = self
             .active

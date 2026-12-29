@@ -124,15 +124,21 @@ pub struct AccountController {
 }
 
 impl AccountController {
-    pub fn new(workbench: &Path) -> Self {
+    pub fn new_for_agent(
+        workbench: &Path,
+        active: crate::agent_protocol::AgentId,
+        configured_codex: Option<&Path>,
+    ) -> Self {
         let owner = (|| {
             crate::paths::check_root(workbench)?;
-            let executable = mixcat_connection::codex_executable()
+            let executable = mixcat_connection::codex_executable_with(configured_codex)
                 .ok_or("无法找到 Codex，请配置 MIXCAT_CODEX 或系统 PATH。")?;
             AccountOwner::shared(workbench, &executable)
         })();
         if let Ok(owner) = &owner {
-            if auth_source(workbench).is_ok_and(|(path, _)| path.is_file()) {
+            if active == crate::agent_protocol::AgentId::Codex
+                && auth_source(workbench).is_ok_and(|(path, _)| path.is_file())
+            {
                 let restoring = Arc::clone(owner);
                 let _ = thread::Builder::new()
                     .name("mixcat-account-restore".into())
@@ -142,6 +148,64 @@ impl AccountController {
             }
         }
         Self { owner }
+    }
+
+    #[cfg(test)]
+    pub fn new(workbench: &Path) -> Self {
+        Self::new_for_agent(workbench, crate::agent_protocol::AgentId::Codex, None)
+    }
+
+    pub fn disconnect_idle(&self) -> Result<(), String> {
+        let Ok(owner) = &self.owner else {
+            return Ok(());
+        };
+        let _connecting = owner.connecting.lock().unwrap();
+        let (client, events) = {
+            let mut state = owner.state.lock().unwrap();
+            if !state.connected && state.client.is_none() && state.events.is_none() {
+                return Ok(());
+            }
+            state.connected = false;
+            state.stopping.store(true, Ordering::Release);
+            state.stopping = Arc::new(AtomicBool::new(false));
+            (state.client.take(), state.events.take())
+        };
+        *owner.login.lock().unwrap() = None;
+        let result = client
+            .as_ref()
+            .map(|client| {
+                client
+                    .close()
+                    .map_err(|_| "客户端账号连接关闭失败。".to_owned())
+            })
+            .unwrap_or(Ok(()));
+        if let Some(events) = events {
+            if events.thread().id() != thread::current().id() {
+                events.join().map_err(|_| "账号事件处理异常退出。")?;
+            }
+        }
+        owner.publish(|status| {
+            status["connected"] = json!(false);
+            status.as_object_mut().unwrap().remove("login");
+        });
+        result
+    }
+
+    pub fn restore_if_saved(&self) {
+        let Ok(owner) = &self.owner else {
+            return;
+        };
+        if owner.closed.load(Ordering::Acquire) {
+            return;
+        }
+        if auth_source(&owner.workbench).is_ok_and(|(path, _)| path.is_file()) {
+            let restoring = Arc::clone(owner);
+            let _ = thread::Builder::new()
+                .name("mixcat-account-restore".into())
+                .spawn(move || {
+                    let _ = restoring.credentials(false, None);
+                });
+        }
     }
 
     pub fn status(&self) -> Value {

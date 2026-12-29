@@ -1,4 +1,7 @@
-use crate::{native_session::account_available, workflow::now};
+use crate::{
+    agent_protocol::{AgentId, RuntimeManager},
+    workflow::now,
+};
 use mixcat_engine::{feed_reads, feed_store::FeedStore};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -28,6 +31,7 @@ pub struct Feed {
 struct Shared {
     runtimes: Mutex<std::collections::HashMap<String, Arc<runtime::Runtime>>>,
     workbench: PathBuf,
+    runtime_manager: Arc<RuntimeManager>,
     state: Mutex<State>,
     changed: Condvar,
     wake: mpsc::Sender<()>,
@@ -36,7 +40,21 @@ struct State {
     store: Option<FeedStore>,
     error: Option<String>,
     login_pending: bool,
+    switching_runtime: bool,
     cleanup_error: Option<String>,
+}
+
+pub(super) fn collection_thread_id(collection: &Value, agent: AgentId) -> Option<&str> {
+    if let Some(id) = collection["threads"][agent.as_str()]
+        .as_str()
+        .filter(|id| !id.is_empty())
+    {
+        return Some(id);
+    }
+    if agent == AgentId::Codex {
+        return collection["threadId"].as_str().filter(|id| !id.is_empty());
+    }
+    None
 }
 
 fn database_error(e: rusqlite::Error) -> String {
@@ -149,6 +167,63 @@ impl Feed {
         self.shared.state.lock().map_or(true, |s| s.login_pending)
     }
 
+    pub fn begin_runtime_switch(&self) -> Result<(), String> {
+        let mut state = self.shared.state.lock().map_err(|_| "信息流状态不可用。")?;
+        if state.login_pending {
+            return Err("正在等待 Codex 登录授权，请稍后再切换全局 Agent 运行时。".into());
+        }
+        if state.switching_runtime {
+            return Err("正在切换全局 Agent 运行时，请稍后再试。".into());
+        }
+        if state.store.is_some()
+            && state.db()?.query_row(
+                "SELECT EXISTS(SELECT 1 FROM feed_runs r JOIN feed_collections c ON c.id=r.collection_id WHERE json_extract(c.body,'$.deletedAt') IS NULL AND (json_extract(r.body,'$.status') IN ('starting','running','stopping','needs_reconciliation') OR (json_extract(r.body,'$.status')='steered' AND json_extract(r.body,'$.dispatchState')='unknown')))",
+                [],
+                |row| row.get::<_, bool>(0),
+            ).map_err(database_error)?
+        {
+            return Err("请先停止或处理正在执行或待核对的信息流运行后，再切换全局 Agent 运行时。".into());
+        }
+        let runtimes = self
+            .shared
+            .runtimes
+            .lock()
+            .map_err(|_| "信息流连接不可用。")?;
+        if runtimes.values().any(|rt| rt.busy()) {
+            return Err("请等待当前信息流操作完成后，再切换全局 Agent 运行时。".into());
+        }
+        drop(runtimes);
+        state.switching_runtime = true;
+        Ok(())
+    }
+
+    pub fn close_all_runtimes(&self) -> Result<(), String> {
+        let runtimes: Vec<_> = self
+            .shared
+            .runtimes
+            .lock()
+            .map_err(|_| "信息流连接不可用。")?
+            .values()
+            .cloned()
+            .collect();
+        for rt in runtimes {
+            let _guard = rt.operation()?;
+            rt.close()?;
+        }
+        Ok(())
+    }
+
+    pub fn finish_runtime_switch(&self, switched: bool) {
+        if let Ok(mut state) = self.shared.state.lock() {
+            state.switching_runtime = false;
+        }
+        if switched {
+            self.shared.notify();
+        }
+        self.shared.changed.notify_all();
+        self.wake();
+    }
+
     pub fn assert_directory_unused(&self, root: &Path) -> Result<(), String> {
         let state = self.shared.state.lock().map_err(|_| "信息流状态不可用。")?;
         let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
@@ -179,7 +254,7 @@ impl Feed {
         Ok(())
     }
 
-    pub fn open(root: &Path) -> Self {
+    pub fn open(root: &Path, runtime_manager: Arc<RuntimeManager>) -> Self {
         let (wake, rx) = mpsc::channel();
         let opened = FeedStore::open(root).and_then(|store| {
             store.next_generation()?;
@@ -189,6 +264,7 @@ impl Feed {
         let state = match opened {
             Ok(store) => State {
                 login_pending: false,
+                switching_runtime: false,
                 cleanup_error: mixcat_engine::feed_collections::finish_cleanup(store.db(), root)
                     .err(),
                 store: Some(store),
@@ -196,6 +272,7 @@ impl Feed {
             },
             Err(error) => State {
                 login_pending: false,
+                switching_runtime: false,
                 cleanup_error: None,
                 store: None,
                 error: Some(error),
@@ -204,6 +281,7 @@ impl Feed {
         let shared = Arc::new(Shared {
             runtimes: Default::default(),
             workbench: root.into(),
+            runtime_manager,
             state: Mutex::new(state),
             changed: Condvar::new(),
             wake,
@@ -281,12 +359,13 @@ impl Shared {
                 self.changed.notify_all();
             }
         }
-        if state.login_pending {
+        if state.login_pending || state.switching_runtime {
             return Ok(());
         }
-        let authenticated = account_available(&self.workbench);
+        let active_agent = self.runtime_manager.active();
+        let authenticated = self.runtime_manager.account_ready(active_agent);
         let pending = state.store()?.transaction(|tx| {
-            admit_ready(tx, authenticated, |id| {
+            admit_ready(tx, active_agent, authenticated, |id| {
                 self.existing(id).is_some_and(|r| r.busy())
             })
         })?;
@@ -331,7 +410,7 @@ impl Shared {
                 Some("starting" | "running" | "stopping")
             ) {
                 let unsent = current["dispatchState"] == "not_sent" && current["turnId"].is_null();
-                if unsent && !account_available(&self.workbench) {
+                if unsent && !self.runtime_manager.account_ready(self.runtime_manager.active()) {
                     current["status"] = json!("waiting_account");
                 } else if unsent {
                     current["status"] = json!("failed");
@@ -350,6 +429,7 @@ impl Shared {
 // frozen input. A previous native dispatch with unknown outcome keeps its slot.
 fn admit_ready(
     tx: &Connection,
+    active_agent: AgentId,
     authenticated: bool,
     busy: impl Fn(&str) -> bool,
 ) -> Result<Vec<(Value, Value)>, String> {
@@ -375,7 +455,8 @@ fn admit_ready(
         run["instructionSnapshot"]=c["instruction"].clone();
         run["instructionRevision"]=c["instructionRevision"].clone();
         run["sourcePreferencesSnapshot"]=c["sourcePreferences"].clone();
-        run["threadId"]=c["threadId"].clone();
+        run["agent"]=json!(active_agent.as_str());
+        run["threadId"]=json!(collection_thread_id(&c, active_agent));
         run["capabilitiesSnapshot"]=run["inputSnapshot"].get("capabilities").filter(|value|!value.is_null()).unwrap_or(&c["capabilities"]).clone();
         save_run(&tx,&run)?;
         pending.push((c,run));
@@ -388,7 +469,7 @@ fn admit_ready(
 mod tests {
     use super::*;
     fn admit(db: &Connection, authenticated: bool) -> Result<Vec<(Value, Value)>, String> {
-        admit_ready(db, authenticated, |_| false)
+        admit_ready(db, AgentId::Codex, authenticated, |_| false)
     }
     fn queue() -> Connection {
         let db = Connection::open_in_memory().unwrap();

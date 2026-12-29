@@ -552,32 +552,33 @@ impl NativeSession {
         project: &Path,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        Self::connect_with_executable(workbench, project, None, on_event)
-    }
-
-    pub fn connect_with_executable(
-        workbench: &Path,
-        project: &Path,
-        executable: Option<&Path>,
-        on_event: impl Fn(CodexEvent) + Send + 'static,
-    ) -> Result<Self, String> {
-        Self::open(
+        Self::connect_at_with_executable(
             workbench,
             project,
             &project.join(".mixcat/codex"),
-            executable,
-            true,
+            None,
             on_event,
         )
     }
 
+    #[cfg(test)]
     pub fn connect_at(
         workbench: &Path,
         project: &Path,
         home: &Path,
         on_event: impl Fn(CodexEvent) + Send + 'static,
     ) -> Result<Self, String> {
-        Self::open(workbench, project, home, None, true, on_event)
+        Self::connect_at_with_executable(workbench, project, home, None, on_event)
+    }
+
+    pub fn connect_at_with_executable(
+        workbench: &Path,
+        project: &Path,
+        home: &Path,
+        executable: Option<&Path>,
+        on_event: impl Fn(CodexEvent) + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::open(workbench, project, home, executable, true, on_event)
     }
 
     pub fn reject_request(

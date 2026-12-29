@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { FeedCapabilities } from '../shared/feed';
-import type { CapabilityCatalog } from '../shared/types';
+import type { CapabilityCatalog, NativeAgentId } from '../shared/types';
 import { Icon } from './Icon';
 import type { FeedExecute } from './FeedWorkspace';
 import { popoverSpace } from './popover-position';
@@ -9,7 +9,7 @@ function reasoningLabel(effort: string) {
   return effort === 'xhigh' ? 'Extra high' : effort.charAt(0).toUpperCase() + effort.slice(1);
 }
 
-export function FeedModelPicker({ value, onChange, execute, collectionId, disabled = false }: { value: FeedCapabilities; onChange(patch: Partial<FeedCapabilities>): void; execute: FeedExecute; collectionId?: string; disabled?: boolean }) {
+export function FeedModelPicker({ value, onChange, execute, collectionId, activeAgent = 'codex', disabled = false }: { value: FeedCapabilities; onChange(patch: Partial<FeedCapabilities>): void; execute: FeedExecute; collectionId?: string; activeAgent?: NativeAgentId; disabled?: boolean }) {
   const [catalog, setCatalog] = useState<CapabilityCatalog | null>(null), [loading, setLoading] = useState(false);
   const [choosingModel, setChoosingModel] = useState(false), [notice, setNotice] = useState('');
   const id = `feed-model-${useId().replace(/:/g, '')}`, anchorName = `--${id}`;
@@ -22,7 +22,7 @@ export function FeedModelPicker({ value, onChange, execute, collectionId, disabl
     catch (error) { if (sequence.current === token) setCatalog(current => ({ models: [], skills: [], plugins: [], ...current, errors: [String(error)] })); }
     finally { if (sequence.current === token) setLoading(false); }
   }
-  useEffect(() => { void load(); return () => { sequence.current++; }; }, [collectionId]);
+  useEffect(() => { void load(); return () => { sequence.current++; }; }, [collectionId, activeAgent]);
   function positionModelPopover() {
     const controls = popover.current, anchor = trigger.current?.getBoundingClientRect();
     if (!controls || !anchor) return;
