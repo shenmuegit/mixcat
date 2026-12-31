@@ -4,9 +4,20 @@ import { openSync, closeSync, copyFileSync, existsSync, mkdtempSync, readFileSyn
 import { createConnection } from 'node:net';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { insideProject, projectDirectory } from './paths.ts';
 import { bundledEngine } from './desktop-binaries.ts';
+
+const SESSION_TOOLS = [
+  'get_project_context',
+  'read_history',
+  'request_review',
+  'get_review',
+  'search_project_items',
+  'get_project_item',
+  'update_project_item',
+];
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const lifecycle = process.argv[2] === 'lifecycle';
@@ -175,24 +186,190 @@ async function scheduledResult(ready, scheduled, closedAt) {
   throw Error('The scheduled collection did not complete while the workbench was closed.');
 }
 
-async function verifyLifecycle(ready, expected, scheduled) {
+function seedStateDatabase(dbPath, schemaVersion, body) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      PRAGMA journal_mode=WAL;
+      CREATE TABLE project_state (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        schema_version INTEGER NOT NULL,
+        body TEXT NOT NULL
+      );
+    `);
+    db.prepare('INSERT INTO project_state(id, schema_version, body) VALUES(1, ?, ?)').run(schemaVersion, JSON.stringify(body));
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } finally {
+    db.close();
+  }
+}
+
+function seedWorkbenchProjects(workbench) {
+  const projectRoot = projectDirectory(workbench, '项目 空间');
+  projectDirectory(projectRoot, '.mixcat', 'state');
+  const sessionDefinition = {
+    id: 'default-session',
+    kind: 'chat',
+    primaryIssueId: null,
+    name: '默认会话',
+    instructions: 'Read the document',
+    tools: [...SESSION_TOOLS],
+    revision: 1,
+    model: null,
+    reasoningEffort: null,
+    skills: [],
+    plugins: [],
+    createdAt: '2026-12-11T00:00:00.000Z',
+    updatedAt: '2026-12-11T00:00:00.000Z',
+  };
+  const projectSummary = {
+    id: 'project-fixture',
+    name: '已有项目',
+    root: projectRoot,
+    status: 'completed',
+    mode: 'codex',
+    updatedAt: '2026-12-11T00:00:00.000Z',
+  };
+  const stored = {
+    project: projectSummary,
+    management: {
+      revision: 1,
+      items: [{
+        id: 'issue-1',
+        kind: 'issue',
+        number: 1,
+        title: '验证 Issue 执行工作区',
+        body: '验证单屏进入 Issue 专属会话',
+        acceptance: '顶栏与会话面板正常渲染',
+        status: 'open',
+        priority: 'normal',
+        ownerId: 'agent',
+        parentId: null,
+        position: 0,
+        issueType: 'task',
+        path: null,
+        archived: false,
+        revision: 1,
+        createdAt: '2026-12-11T00:00:00.000Z',
+        updatedAt: '2026-12-11T00:00:00.000Z',
+        comments: [],
+      }],
+      events: [],
+      receipts: [],
+    },
+    sessions: [{ ...sessionDefinition, threads: { codex: 'thread-existing' }, status: 'completed' }],
+    tasks: [{
+      id: 'task-existing',
+      sessionId: 'default-session',
+      instruction: '检查已有正文',
+      status: 'completed',
+      nativeThreadId: 'thread-existing',
+      turnId: 'turn-existing',
+      attempt: 1,
+      input: null,
+      result: { text: '审阅完成' },
+      error: null,
+      createdAt: '2026-12-11T00:00:00.000Z',
+      finishedAt: '2026-12-11T00:00:00.000Z',
+      runId: 'run-private',
+      sessionSnapshot: sessionDefinition,
+      mode: 'codex',
+    }],
+    activities: [],
+    conversation: [{
+      id: 'output-existing',
+      seq: 1,
+      sessionId: 'default-session',
+      taskId: 'task-existing',
+      nativeThreadId: 'thread-existing',
+      turnId: 'turn-existing',
+      itemId: 'message-existing',
+      direction: 'output',
+      source: { kind: 'session', sessionId: 'default-session', name: '默认会话' },
+      content: { type: 'agentMessage', text: '原始会话正文' },
+      text: '原始会话正文',
+      createdAt: '2026-12-11T00:00:00.000Z',
+      status: 'completed',
+      rawItem: { type: 'agentMessage', text: '原始会话正文' },
+      nativeRole: 'assistant',
+    }],
+    humanReviews: [],
+  };
+  seedStateDatabase(join(projectRoot, '.mixcat', 'state', 'project.sqlite'), 1, stored);
+
+  const legacyRoot = projectDirectory(workbench, '旧版项目');
+  projectDirectory(legacyRoot, '.mixcat', 'state');
+  projectDirectory(legacyRoot, 'docs');
+  const legacyDocContent = '# 旧版保留文档\n升级后自动发现\n';
+  writeFileSync(join(legacyRoot, 'docs', 'legacy-keep.md'), legacyDocContent);
+  seedStateDatabase(join(legacyRoot, '.mixcat', 'state', 'workflow.sqlite'), 4, {
+    project: {
+      id: 'legacy-old-id',
+      name: '旧版升级项目',
+      root: legacyRoot,
+      status: 'idle',
+      mode: 'codex',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+    nodes: [{ id: 'plan', name: '规划' }],
+    edges: [],
+    tasks: [],
+  });
+
+  const uiCreatedRoot = projectDirectory(workbench, 'CEF界面新建项目');
+  const clientDir = projectDirectory(workbench, '.runtime', 'client');
+  writeFileSync(join(clientDir, 'projects.json'), JSON.stringify([projectRoot, legacyRoot]));
+
+  return {
+    expected: {
+      project: projectSummary,
+      sessions: [{ ...sessionDefinition, nativeThreadId: 'thread-existing', status: 'completed' }],
+      tasks: stored.tasks,
+      conversation: stored.conversation,
+    },
+    projectRoot,
+    legacyRoot,
+    uiCreatedRoot,
+    legacyDocContent,
+  };
+}
+
+async function verifyLegacyUpgrade(ready, legacyRoot, legacyDocContent) {
+  assert.equal(existsSync(join(legacyRoot, '.mixcat', 'state', 'workflow.sqlite')), false, 'Legacy workflow.sqlite must be cleaned');
+  assert.equal(existsSync(join(legacyRoot, '.mixcat', 'state', 'project.sqlite')), true, 'Upgraded project.sqlite must be initialized');
+  assert.equal(readFileSync(join(legacyRoot, 'docs', 'legacy-keep.md'), 'utf8'), legacyDocContent, 'User markdown files outside .mixcat must remain untouched');
+  const listed = await readCommand(ready, { type: 'snapshot' });
+  const upgraded = listed.snapshot.projects.find(item => item.root === legacyRoot);
+  assert.ok(upgraded && !upgraded.unavailable, 'Upgraded legacy project must be available');
+  assert.equal(upgraded.name, '旧版升级项目');
+  const selected = await readProject(ready, upgraded.id);
+  assert.equal(selected.sessions.length, 1);
+  assert.equal(selected.sessions[0].kind, 'chat');
+  assert.equal(selected.sessions[0].name, '默认会话');
+  const docs = await readCommand(ready, { type: 'search_project_items', projectId: upgraded.id, query: { kind: 'document' } });
+  assert.equal(docs.projectItems?.items.some(item => item.path === 'docs/legacy-keep.md'), true, 'Existing markdown documents must be rediscovered');
+  return { projectId: upgraded.id, sessionId: selected.sessions[0].id, discoveredDocument: 'docs/legacy-keep.md' };
+}
+
+async function verifyLifecycle(ready, workbench, expected, scheduled) {
   const launches = [];
   let collection;
   for (const phase of ['running', 'completed']) {
-    const reportPath = join(session, 'workflow-' + phase + '.json');
+    const reportPath = join(session, 'session-' + phase + '.json');
     await run(desktopBinary, [], {
       ...environment,
-      ...(lifecycle ? { MIXCAT_VERIFY_WORKBENCH: ready.workbench, MIXCAT_VERIFY_ENGINE_BINARY: engineBinary }
+      ...(lifecycle ? { MIXCAT_VERIFY_WORKBENCH: workbench, MIXCAT_VERIFY_ENGINE_BINARY: engineBinary }
         : { MIXCAT_ENGINE_READY: JSON.stringify(ready) }),
       MIXCAT_VERIFY_REPORT: reportPath,
       MIXCAT_VERIFY_ENGINE_PHASE: phase,
       MIXCAT_CEF_PROFILE: projectDirectory(session, 'cef-profile'),
-    }, 'workflow-' + phase);
+    }, 'session-' + phase);
     const report = JSON.parse(readFileSync(reportPath, 'utf8'));
     assert.equal(report.ok, true);
     assert.equal(report.frontend.source, 'rust-engine');
     assert.equal(report.frontend.workflow.phase, phase);
-    assert.equal(report.frontend.workflow.threadId, 'thread-existing');
+    assert.equal(report.frontend.workflow.sessionId, expected.sessions[0].id);
+    assert.equal(report.frontend.workflow.nativeThreadId, 'thread-existing');
     assert.equal(report.frontend.workflow.turnId, 'turn-1');
     if (lifecycle) assert.equal(report.enginePid, engine.child.pid);
     assert.equal(engine.child.exitCode, null);
@@ -229,14 +406,40 @@ async function verifyLifecycle(ready, expected, scheduled) {
     assert.equal(visible.collectionId, collection.collectionId);
     assert.equal(visible.rendered,true);
   }
-  return { enginePid: engine.child.pid, taskId: started.taskId, threadId: started.threadId,
-    turnId: started.turnId, completedWhileClosed: true, collection, launches };
+  const issueExecution = launches[1].frontend.issueExecution;
+  assert.ok(issueExecution?.issueId && issueExecution?.sessionId, 'Missing real CEF lazy Issue session execution receipt');
+  assert.equal(issueExecution.sessionKind, 'issue');
+  assert.equal(issueExecution.primaryIssueId, issueExecution.issueId);
+  assert.equal(issueExecution.status, 'completed');
+  const fixtureAfter = await readProject(ready, expected.project.id);
+  const persistedIssueSessions = fixtureAfter.sessions.filter(
+    candidate => candidate.kind === 'issue' && candidate.primaryIssueId === issueExecution.issueId,
+  );
+  assert.equal(persistedIssueSessions.length, 1, 'Engine must persist exactly one 1:1 Issue session');
+  assert.equal(persistedIssueSessions[0].id, issueExecution.sessionId);
+
+  const uiCreated = launches[1].frontend.uiCreatedProject;
+  const uiCreatedRoot = join(workbench, 'CEF界面新建项目');
+  assert.ok(uiCreated?.projectId, 'Missing real CEF UI CreateProject receipt');
+  assert.equal(uiCreated.name, 'CEF 界面无模板项目');
+  assert.equal(uiCreated.defaultSessionName, '默认会话');
+  assert.equal(existsSync(join(uiCreatedRoot, '.mixcat', 'state', 'project.sqlite')), true);
+  assert.equal(existsSync(join(uiCreatedRoot, '.mixcat', 'state', 'workflow.sqlite')), false);
+  const uiCreatedSelected = await readProject(ready, uiCreated.projectId);
+  assert.equal(uiCreatedSelected.project.name, 'CEF 界面无模板项目');
+  assert.equal(uiCreatedSelected.project.template, undefined);
+  assert.equal(uiCreatedSelected.sessions.length, 1);
+  assert.equal(uiCreatedSelected.sessions[0].kind, 'chat');
+  assert.equal(uiCreatedSelected.sessions[0].name, '默认会话');
+
+  return { enginePid: engine.child.pid, taskId: started.taskId, sessionId: started.sessionId,
+    nativeThreadId: started.nativeThreadId, turnId: started.turnId, completedWhileClosed: true,
+    issueExecution, uiCreatedProjectId: uiCreated.projectId, collection, launches };
 }
 
 // The login command runs without a stdout handoff. Observe the committed
 // scheduled run before launching the first desktop that can discover it.
 async function verifyBackground(workbench, scheduled) {
-  const { DatabaseSync } = await import('node:sqlite');
   const due = Date.parse(scheduled.at);
   assert.ok(due > Date.now(), 'Engine must start before the schedule is due');
   const db = new DatabaseSync(insideProject(session, join(workbench, '.runtime/client/feed/feed.sqlite')), { readOnly: true });
@@ -279,9 +482,7 @@ let engine;
 let panels;
 async function verify() {
   const workbench = projectDirectory(session, 'workbench');
-  await run(process.execPath, ['--import', 'tsx', 'native/engine/tests/generate-project.ts', workbench], environment, 'generate-project');
-  const expected = JSON.parse(readFileSync(join(workbench, 'expected.json'), 'utf8')).snapshot.selected;
-  const projectRoot = insideProject(workbench, expected.project.root);
+  const { expected, projectRoot, legacyRoot, uiCreatedRoot, legacyDocContent } = seedWorkbenchProjects(workbench);
   if (!lifecycle && !background) {
     panels = createServer((request,response) => {
       if (request.url === '/one' || request.url === '/two') panelPages.push(request.url);
@@ -299,7 +500,7 @@ async function verify() {
     copyFileSync(insideProject(root,join(root,'tests','fixtures','comfy-preview.mp4')),insideProject(workbench,join(projectRoot,'clip.mp4')));
     const source = insideProject(workbench, join(projectRoot,'sound.wav'));
     writeFileSync(source, wav);
-    environment.MIXCAT_VERIFY_AUDIO_NODE = expected.nodes[0].id;
+    environment.MIXCAT_VERIFY_AUDIO_SESSION = expected.sessions[0].id;
   }
   let scheduled;
   if (lifecycle || background) {
@@ -308,12 +509,18 @@ async function verify() {
   }
   const hostHome = projectDirectory(workbench, 'host-codex');
   writeFileSync(join(hostHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'fixture-access', account_id: 'fixture-account' } }));
-  for (const directory of [workbench, projectRoot]) {
+  for (const directory of [workbench, projectRoot, legacyRoot, uiCreatedRoot]) {
     copyFileSync(join(root, 'native/engine/tests/workflow-server.cjs'), insideProject(root, join(directory, 'app-server')));
   }
   engine = startEngine(workbench, { ...environment, MIXCAT_CODEX: process.execPath, MIXCAT_HOST_CODEX_HOME: hostHome });
   const ready = await engine.ready;
-  if (background) return verifyBackground(workbench, scheduled);
+  if (background) {
+    await verifyBackground(workbench, scheduled);
+    assert.equal(existsSync(join(legacyRoot, '.mixcat', 'state', 'workflow.sqlite')), false);
+    assert.equal(existsSync(join(legacyRoot, '.mixcat', 'state', 'project.sqlite')), true);
+    return;
+  }
+  summary.legacyUpgrade = await verifyLegacyUpgrade(ready, legacyRoot, legacyDocContent);
   // The token is passed to the native host only, never to a page or evidence file.
   for (const phase of (lifecycle ? [] : ['open', 'reopen'])) {
     const reportPath = join(session, phase + '.json');
@@ -353,8 +560,8 @@ async function verify() {
     assert.equal(frontend.engineProject.id, expected.project.id);
     assert.equal(frontend.engineProject.name, expected.project.name);
     assert.equal(frontend.engineProject.root, expected.project.root);
-    assert.equal(frontend.engineProject.nodeId, expected.nodes[0].id);
-    assert.equal(frontend.engineProject.nodeName, expected.nodes[0].name);
+    assert.equal(frontend.engineProject.sessionId, expected.sessions[0].id);
+    assert.equal(frontend.engineProject.sessionName, expected.sessions[0].name);
     assert.deepEqual(frontend.engineProject.taskIds, expected.tasks.map(task => task.id));
     assert.deepEqual(frontend.engineProject.conversation, expected.conversation.map(entry => ({ id: entry.id, text: entry.text })));
     assert.equal(frontend.receiptStatus, 'succeeded');
@@ -362,7 +569,7 @@ async function verify() {
     summary.launches.push({ phase, exitCode: 0, engineStillRunning: true, ...report });
   }
   if (!lifecycle) assert.equal(summary.launches[0].chromiumVersion, summary.launches[1].chromiumVersion);
-  summary.lifecycle = await verifyLifecycle(ready, expected, scheduled);
+  summary.lifecycle = await verifyLifecycle(ready, workbench, expected, scheduled);
 }
 try {
   await verify();

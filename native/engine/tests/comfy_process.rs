@@ -114,7 +114,7 @@ fn assistant_turn_lists_original_tools_and_reads_the_project_run_without_private
         id,
         json!({"type":"feedback","runId":existing["run"]["id"],"assetId":existing["file"]["id"]}),
     );
-    let mut input = json!({"type":"send_message","projectId":id,"nodeId":"comfy-assistant","mode":"codex","input":[{"type":"text","text":feedback["text"]},feedback["attachments"][0]]});
+    let mut input = json!({"type":"send_message","projectId":id,"sessionId":"comfy-assistant","mode":"codex","input":[{"type":"text","text":feedback["text"]},feedback["attachments"][0]]});
     let mut bad = input.clone();
     bad["input"][1]["path"] = json!(path.join("output.png"));
     let rejected = engine.request(json!({"id":"fake","envelope":{"id":"fake","command":bad}}));

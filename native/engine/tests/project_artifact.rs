@@ -1,4 +1,7 @@
-use mixcat_engine::store::{javascript_json, ProjectStore};
+use mixcat_engine::{
+    state::initial_project_state,
+    store::{javascript_json, ProjectStore},
+};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -25,21 +28,24 @@ fn fixture() -> PathBuf {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>(),
     );
-    fs::create_dir_all(&directory).unwrap();
-    let result = Command::new("node")
-        .args(["--import", "tsx", "native/engine/tests/generate-project.ts"])
-        .arg(&directory)
-        .current_dir(repo())
-        .env("TSX_DISABLE_CACHE", "1")
-        .env("NODE_DISABLE_COMPILE_CACHE", "1")
-        .output()
-        .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    directory.join("项目 空间")
+    let project_root = directory.join("项目 空间");
+    fs::create_dir_all(&project_root).unwrap();
+    let project_root = fs::canonicalize(&project_root).unwrap();
+    #[cfg(windows)]
+    let project_root = PathBuf::from(project_root.to_string_lossy().trim_start_matches(r"\\?\"));
+    let (store, _) = ProjectStore::register(&project_root, || {
+        Ok(initial_project_state(
+            &project_root,
+            "project-artifact-fixture".into(),
+            "已有项目".into(),
+            "codex",
+            false,
+            "2026-12-11T00:00:00.000Z",
+        ))
+    })
+    .unwrap();
+    drop(store);
+    project_root
 }
 
 #[test]

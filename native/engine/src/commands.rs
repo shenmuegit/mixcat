@@ -2,7 +2,7 @@ mod removal;
 use crate::{
     agent_protocol::{AgentEvent, AgentId, AgentSession, RuntimeManager},
     native_session::AccountController,
-    project::{load_projects, Project},
+    project::Project,
     registration,
     workflow::Workflow,
 };
@@ -262,17 +262,15 @@ impl Engine {
                         "connect"
                             | "catalog"
                             | "read_history"
-                            | "reset_workflow"
+                            | "reset_sessions"
                             | "connect_account"
                             | "login"
                             | "cancel_account_login"
                             | "set_agent_runtime"
                             | "delete_project"
-                            | "template_setup"
-                            | "configure_template"
                             | "trust_hooks"
                             | "respond_native"
-                            | "steer_node_message"
+                            | "steer_session_message"
                             | "retry_task"
                     )
                 ) {
@@ -357,7 +355,7 @@ impl Engine {
     fn has_pending_turn(
         state: &Dispatcher,
         project: &str,
-        node: &str,
+        session_id: &str,
         thread: Option<&str>,
     ) -> bool {
         state
@@ -366,15 +364,20 @@ impl Engine {
             .find(|p| p.id() == project)
             .is_some_and(|p| {
                 p.state()["tasks"].as_array().unwrap().iter().any(|task| {
-                    task["nodeId"] == node
-                        && thread.is_none_or(|expected| task["threadId"] == expected)
+                    task["sessionId"] == session_id
+                        && thread.is_none_or(|expected| task["nativeThreadId"] == expected)
                         && task["status"] == "running"
                         && task["turnId"].is_null()
                 })
             })
     }
 
-    pub fn wait_for_turn(&self, project: &str, node: &str, thread: &str) -> Result<(), String> {
+    pub fn wait_for_turn(
+        &self,
+        project: &str,
+        session_id: &str,
+        thread: &str,
+    ) -> Result<(), String> {
         let locked = self
             .dispatcher
             .lock()
@@ -384,19 +387,19 @@ impl Engine {
         let (state, _) = self
             .changed
             .wait_timeout_while(locked, Duration::from_secs(10), |s| {
-                Self::has_pending_turn(s, project, node, Some(thread))
+                Self::has_pending_turn(s, project, session_id, Some(thread))
             })
             .map_err(|_| "Engine state unavailable")?;
-        if Self::has_pending_turn(&state, project, node, Some(thread)) {
+        if Self::has_pending_turn(&state, project, session_id, Some(thread)) {
             return Err("原生轮次仍在启动。".into());
         }
         Ok(())
     }
 
-    pub fn active_turn_for_node(
+    pub fn active_turn_for_session(
         &self,
         project: &str,
-        node: &str,
+        session_id: &str,
     ) -> Result<(String, String), String> {
         let locked = self
             .dispatcher
@@ -405,7 +408,7 @@ impl Engine {
         let (state, _) = self
             .changed
             .wait_timeout_while(locked, Duration::from_secs(10), |s| {
-                Self::has_pending_turn(s, project, node, None)
+                Self::has_pending_turn(s, project, session_id, None)
             })
             .map_err(|_| "Engine state unavailable")?;
         let Some(entry) = state.projects.iter().find(|p| p.id() == project) else {
@@ -416,14 +419,16 @@ impl Engine {
             .into_iter()
             .flatten()
             .find(|task| {
-                task["nodeId"] == node
+                task["sessionId"] == session_id
                     && task["status"] == "running"
-                    && task["threadId"].as_str().is_some_and(|v| !v.is_empty())
+                    && task["nativeThreadId"]
+                        .as_str()
+                        .is_some_and(|v| !v.is_empty())
                     && task["turnId"].as_str().is_some_and(|v| !v.is_empty())
             })
             .map(|task| {
                 (
-                    task["threadId"].as_str().unwrap().to_owned(),
+                    task["nativeThreadId"].as_str().unwrap().to_owned(),
                     task["turnId"].as_str().unwrap().to_owned(),
                 )
             })
@@ -526,7 +531,7 @@ impl Dispatcher {
 
     fn prune(&mut self) {
         let protected = |id: &String, entry: &Entry| {
-            entry.command["type"] == "reset_workflow"
+            entry.command["type"] == "reset_sessions"
                 && entry.command["projectId"]
                     .as_str()
                     .and_then(|key| self.latest_resets.get(key))
@@ -746,7 +751,7 @@ impl Dispatcher {
     }
 
     fn finish(&mut self, id: &str, command: &Value, result: &Result<Value, String>) {
-        if command["type"] == "reset_workflow" {
+        if command["type"] == "reset_sessions" {
             if let Some(project) = command["projectId"].as_str() {
                 if self.projects.iter().any(|p| p.id() == project) {
                     self.latest_resets.insert(project.into(), id.into());
@@ -822,9 +827,7 @@ impl Dispatcher {
             Workflow::settle_documents(engine, &self.root, project)?;
         }
         let mut result = json!({"snapshot":self.snapshot(None)});
-        if command["type"] != "create_demo" {
-            result["projectCreated"] = json!(created);
-        }
+        result["projectCreated"] = json!(created);
         Ok(result)
     }
 
@@ -834,11 +837,11 @@ impl Dispatcher {
         engine: &Arc<Engine>,
         action_id: &str,
     ) -> Result<Value, String> {
-        if matches!(
-            command["type"].as_str(),
-            Some("create_project" | "create_demo")
-        ) {
+        if command["type"] == "create_project" {
             return self.create(command, engine);
+        }
+        if command["type"] == "create_demo" {
+            return Err("该旧版工作流命令已下线。".into());
         }
         if matches!(command["type"].as_str(), Some("get_notes" | "update_note")) {
             let mut reply = crate::notes::command(&self.root, command)?;
@@ -861,7 +864,7 @@ impl Dispatcher {
             if self.switching_runtime
                 && matches!(
                     command["type"].as_str(),
-                    Some("start" | "send_message" | "resume" | "resume_node")
+                    Some("start" | "send_message" | "resume_session")
                 )
             {
                 return Err("正在切换全局 Agent 运行时，请稍后再试。".into());

@@ -8,3 +8,6 @@ export function compareConversation(a: Pick<ConversationEntry, 'createdAt' | 'se
 export function orderedConversation<T extends Pick<ConversationEntry, 'id' | 'seq' | 'createdAt'>>(entries: readonly T[]): T[] {
   return [...entries].sort(compareConversation);
 }
+export function orderedSessionConversation<T extends Pick<ConversationEntry, 'id' | 'seq' | 'createdAt' | 'sessionId'>>(entries: readonly T[], sessionId?: string): T[] {
+  return orderedConversation(sessionId === undefined ? entries : entries.filter(entry => entry.sessionId === sessionId));
+}

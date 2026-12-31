@@ -10,11 +10,11 @@ async function wait(condition: () => Promise<boolean>, name: string) {
   }
 }
 
-export async function verifyPanels(api: DesktopApi, projectId: string, nodeId: string, root: string) {
+export async function verifyPanels(api: DesktopApi, projectId: string, sessionId: string, root: string) {
   const fixture = await invoke<{ origin: string; artifact: string } | null>('verification_panel');
   if (!fixture) return;
   const { origin, artifact } = fixture;
-  const media = await api.previewAttachment?.(projectId,nodeId,artifact,false);
+  const media = await api.previewAttachment?.(projectId, sessionId, artifact, false);
   if (media?.mime !== 'audio/wav' || !media.url.startsWith('data:audio/wav')) throw Error('音频附件回读失败。');
   const audio = document.createElement('audio');
   audio.controls = true;
@@ -25,14 +25,14 @@ export async function verifyPanels(api: DesktopApi, projectId: string, nodeId: s
   } finally {
     audio.remove();
   }
-  const scope = { projectId, nodeId };
+  const scope = { projectId, sessionId };
   const ids: string[] = [];
   const events: PanelSnapshot[] = [];
   const unsubscribe = api.subscribePanels(snapshot => events.push(snapshot));
   const list = () => api.panel({ ...scope, type: 'list' });
   try {
     const { generation } = await api.panel({ ...scope, type: 'bind' });
-    if (!generation) throw Error('面板没有绑定到当前节点。');
+    if (!generation) throw Error('面板没有绑定到当前会话。');
     const first = await api.panel({ ...scope, type: 'open', target: { type: 'url', url: origin + '/one' } });
     const panelId = first.activePanelId!;
     ids.push(panelId);

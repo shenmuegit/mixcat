@@ -28,7 +28,7 @@ fn integer(value: &Value, minimum: i64) -> bool {
         .is_some_and(|n| n >= minimum as f64 && n <= SAFE_INTEGER as f64 && n.fract() == 0.0)
 }
 
-use crate::graph::js_trim as trimmed;
+use crate::session_model::js_trim as trimmed;
 
 fn text(value: &Value, title: bool) -> Result<String, String> {
     let error = if title {

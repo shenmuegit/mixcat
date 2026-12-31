@@ -3,7 +3,7 @@ export const COMFY_READ_TOOLS: readonly string[] = ['get_comfy_workflow', 'inspe
 export type ComfyTool = typeof COMFY_TOOLS[number];
 export type ProviderProtocol = 'ark' | 'minimax-cn' | 'minimax-global' | 'vidu';
 export type MediaKind = 'text' | 'image' | 'video';
-export type ComfyActor = { kind: 'user' } | { kind: 'codex'; nodeId: string; threadId: string; turnId: string; callId: string };
+export type ComfyActor = { kind: 'user' } | { kind: 'codex'; sessionId: string; nativeThreadId: string; turnId: string; callId: string };
 export interface ProviderProfile {
   id: string; name: string; protocol: ProviderProtocol; baseUrl: string;
   revision: number; credentialRevision: number; configured: boolean;

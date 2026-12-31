@@ -147,13 +147,12 @@ test('the connected workbench forwards task execution and existing controls unch
     poll: pendingPoll,
   });
   const commands: CommandEnvelope[] = [
-    { id: 'start', command: { type: 'start', projectId: 'existing', nodeId: 'node', mode: 'codex', instruction: 'Continue this project' } },
-    { id: 'message', command: { type: 'send_message', projectId: 'existing', nodeId: 'node', mode: 'codex', input: [{ type: 'text', text: 'Original content' }] } },
-    { id: 'pause', command: { type: 'pause', projectId: 'existing' } },
-    { id: 'pause-node', command: { type: 'pause_node', projectId: 'existing', nodeId: 'node' } },
-    { id: 'resume', command: { type: 'resume', projectId: 'existing' } },
-    { id: 'resume-node', command: { type: 'resume_node', projectId: 'existing', nodeId: 'node' } },
-    { id: 'stop', command: { type: 'stop', projectId: 'existing' } },
+    { id: 'start', command: { type: 'start', projectId: 'existing', sessionId: 'default-session', mode: 'codex', instruction: 'Continue this project' } },
+    { id: 'message', command: { type: 'send_message', projectId: 'existing', sessionId: 'default-session', mode: 'codex', input: [{ type: 'text', text: 'Original content' }] } },
+    { id: 'issue-message', command: { type: 'send_message', projectId: 'existing', issueId: 'issue-1', mode: 'codex', input: [{ type: 'text', text: 'Start issue' }] } },
+    { id: 'pause-session', command: { type: 'pause_session', projectId: 'existing', sessionId: 'default-session' } },
+    { id: 'resume-session', command: { type: 'resume_session', projectId: 'existing', sessionId: 'default-session' } },
+    { id: 'stop-session', command: { type: 'stop_session', projectId: 'existing', sessionId: 'default-session' } },
   ];
   for (const command of commands) assert.deepEqual(await api.command(command), reply);
   assert.deepEqual(calls, commands);
@@ -234,7 +233,7 @@ test('a command for another project preserves the workbench subscription selecti
     poll(cursor) { polls.push(cursor); return heldPoll.promise; },
   });
   await api.command({ id: 'select', command: { type: 'snapshot', projectId: 'selected' } });
-  await api.command({ id: 'pause-other', command: { type: 'pause', projectId: 'other' } });
+  await api.command({ id: 'pause-other', command: { type: 'pause_session', projectId: 'other', sessionId: 'default-session' } });
   const unsubscribe = api.subscribe(() => {});
   await until(() => polls.length === 1);
   assert.deepEqual(polls[0], { projectId: 'selected', generation: 7, revision: 11 });
@@ -271,7 +270,7 @@ test('an old project cannot advance the cursor while opening another project', a
 
 test('a missing delta baseline is read for that project before merging its later update', async () => {
   const project = reply.snapshot.projects[0];
-  const selected = { project, nodes: [], tasks: [], handoffs: [], activities: [] };
+  const selected = { project, sessions: [], tasks: [], activities: [] };
   const seen: AppUpdate[] = [];
   const reads: CommandEnvelope[] = [];
   let count = 0;
@@ -302,13 +301,17 @@ test('desktop storage calls stay separate from command receipts and the feed pol
   });
   await api.comfyProviders!({projectId:'p',op:'list'});
   await api.comfyWorkspace!({projectId:'p',type:'versions'});
-  await api.choosePanelFile('p','n',2);
+  await api.chooseAttachments('p','s');
+  await api.previewAttachment!('p','s','art-1',true);
+  await api.choosePanelFile('p','s',2);
   await api.setFeedUnsaved(true);
   await api.setUnsaved!('p',false);
   assert.deepEqual(calls, [
     ['engine_channel',{channel:'comfyProviders',input:{projectId:'p',op:'list'}}],
     ['engine_channel',{channel:'comfyWorkspace',input:{projectId:'p',type:'versions'}}],
-    ['choose_panel_file',{projectId:'p',nodeId:'n',generation:2}],
+    ['choose_attachments',{projectId:'p',sessionId:'s'}],
+    ['preview_attachment',{projectId:'p',sessionId:'s',artifactId:'art-1',thumbnail:true}],
+    ['choose_panel_file',{projectId:'p',sessionId:'s',generation:2}],
     ['desktop_feed_unsaved',{dirty:true}],
     ['desktop_unsaved',{projectId:'p',dirty:false}],
   ]);
@@ -316,7 +319,7 @@ test('desktop storage calls stay separate from command receipts and the feed pol
 
 test('a command reply cannot consume a live revision before other subscribers see it', async () => {
   const value = (revision: number): AppReply => ({
-    snapshot: { ...reply.snapshot, revision, selected: { project: reply.snapshot.projects[0], nodes: [], tasks: [], handoffs: [], activities: [] } },
+    snapshot: { ...reply.snapshot, revision, selected: { project: reply.snapshot.projects[0], sessions: [], tasks: [], activities: [] } },
   });
   const update = deferred<AppUpdate | null>();
   const delivered: AppUpdate[] = [];

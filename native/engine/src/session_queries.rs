@@ -12,13 +12,13 @@ use std::{
 pub fn history_for_mode(
     session: &NativeSession,
     state: &mut Value,
-    node_id: &str,
+    session_id: &str,
     mode: &str,
 ) -> Result<bool, String> {
     history_with_mode(
         |method, params| session.rpc(method, params),
         state,
-        node_id,
+        session_id,
         Some(mode),
     )
 }
@@ -27,26 +27,25 @@ pub fn history_for_mode(
 fn history_with(
     rpc: impl FnMut(&str, Value) -> Result<Value, CodexError>,
     destination: &mut Value,
-    node_id: &str,
+    session_id: &str,
 ) -> Result<bool, String> {
-    history_with_mode(rpc, destination, node_id, None)
+    history_with_mode(rpc, destination, session_id, None)
 }
 
 fn history_with_mode(
     mut rpc: impl FnMut(&str, Value) -> Result<Value, CodexError>,
     destination: &mut Value,
-    node_id: &str,
+    session_id: &str,
     explicit_mode: Option<&str>,
 ) -> Result<bool, String> {
     let mut candidate = destination.clone();
     let state = &mut candidate;
-    let node = state["nodes"]
+    let session = state["sessions"]
         .as_array()
         .into_iter()
         .flatten()
-        .chain(state["archivedNodes"].as_array().into_iter().flatten())
-        .find(|node| node["id"] == node_id)
-        .ok_or("节点不存在。")?
+        .find(|s| s["id"] == session_id)
+        .ok_or("会话不存在。")?
         .clone();
     let mode = match explicit_mode {
         Some(mode) => mode,
@@ -54,7 +53,7 @@ fn history_with_mode(
             .as_str()
             .ok_or("项目运行模式无效。")?,
     };
-    let Some(thread_id) = node["threads"][mode]
+    let Some(thread_id) = session["threads"][mode]
         .as_str()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
@@ -87,7 +86,7 @@ fn history_with_mode(
             break;
         };
         for entry in entries {
-            import_item(state, &node, &thread_id, entry)?;
+            import_item(state, &session, &thread_id, entry)?;
         }
         cursor = match &page["nextCursor"] {
             Value::Null => None,
@@ -137,7 +136,7 @@ fn history_with_mode(
             for item in list(turn, "items") {
                 import_item(
                     state,
-                    &node,
+                    &session,
                     &thread_id,
                     &json!({"turnId":turn["id"],"item":item,"startedAtMs":started,"completedAtMs":completed}),
                 )?;
@@ -252,60 +251,31 @@ pub(crate) fn ensure_input(state: &mut Value, task: &Value) -> Result<(), String
     {
         return Ok(());
     }
-    let message = list(state, "messages").iter().find(|message| {
-        !task["incomingMessageId"].is_null() && message["message_id"] == task["incomingMessageId"]
+    let content = task
+        .get("nativeInput")
+        .filter(|input| !input.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!([{"type":"text","text":task["instruction"]}]));
+    let text = content_text(&content);
+    let entry = json!({
+        "id": id,
+        "seq": list(state, "conversation")
+            .last()
+            .and_then(|entry| entry["seq"].as_u64())
+            .unwrap_or(0)
+            + 1,
+        "sessionId": task["sessionId"],
+        "taskId": task["id"],
+        "nativeThreadId": task["nativeThreadId"],
+        "turnId": task["turnId"],
+        "itemId": null,
+        "direction": "input",
+        "source": {"kind": "user"},
+        "content": content,
+        "text": text,
+        "createdAt": task["createdAt"],
+        "status": task["status"]
     });
-    let handoff = list(state, "handoffs")
-        .iter()
-        .find(|handoff| handoff["id"] == task["id"]);
-    let content = message
-        .map(|message| message["request"]["content"].clone())
-        .unwrap_or_else(|| {
-            task.get("nativeInput")
-                .filter(|input| !input.is_null())
-                .cloned()
-                .unwrap_or_else(|| {
-                    let mut parts = vec![json!({"type":"text","text":task["instruction"]})];
-                    if handoff.is_some() {
-                        parts.push(json!({"type":"handoff","content":task["input"]}));
-                    }
-                    json!(parts)
-                })
-        });
-    let text = if message.is_some() {
-        content
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| serde_json::to_string_pretty(&content).unwrap_or_default())
-    } else if task["nativeInput"].is_null() && handoff.is_some() {
-        format!("{}\n\n{}",task["instruction"].as_str().unwrap_or(""),task["input"].as_str().map(str::to_owned).unwrap_or_else(||serde_json::to_string_pretty(&task["input"]).unwrap_or_default()))
-    } else {
-        content_text(&content)
-    };
-    let source = if let Some(message) = message {
-        json!({"kind":"node","nodeId":message["fromNodeId"],"name":message["fromName"]})
-    } else if let Some(handoff) = handoff {
-        let name = list(state, "tasks")
-            .iter()
-            .find(|source| source["id"] == handoff["sourceTaskId"])
-            .map(|source| source["nodeSnapshot"]["name"].clone())
-            .filter(|name| !name.is_null())
-            .or_else(|| {
-                list(state, "nodes")
-                    .iter()
-                    .find(|node| node["id"] == handoff["fromNodeId"])
-                    .map(|node| node["name"].clone())
-            })
-            .unwrap_or_else(|| handoff["fromNodeId"].clone());
-        json!({"kind":"node","nodeId":handoff["fromNodeId"],"name":name})
-    } else {
-        json!({"kind":"user"})
-    };
-    let mut entry = json!({"id":id,"seq":list(state,"conversation").last().and_then(|entry|entry["seq"].as_u64()).unwrap_or(0)+1,"nodeId":task["nodeId"],"taskId":task["id"],"threadId":task["threadId"],"turnId":task["turnId"],"itemId":null,"direction":"input","source":source,"content":content,"text":text,"createdAt":task["createdAt"],"status":task["status"]});
-    if let Some(message) = message {
-        entry["messageId"] = message["message_id"].clone();
-        entry["replyTo"] = message["request"]["reply_to"].clone();
-    }
     state["conversation"]
         .as_array_mut()
         .ok_or("项目会话记录无效。")?
@@ -315,7 +285,7 @@ pub(crate) fn ensure_input(state: &mut Value, task: &Value) -> Result<(), String
 
 pub(crate) fn import_item(
     state: &mut Value,
-    node: &Value,
+    session: &Value,
     thread_id: &str,
     entry: &Value,
 ) -> Result<(), String> {
@@ -331,7 +301,7 @@ pub(crate) fn import_item(
         .iter()
         .find(|task| {
             task["steering"].is_null()
-                && task["threadId"] == thread_id
+                && task["nativeThreadId"] == thread_id
                 && (task["turnId"] == turn_id
                     || list(task, "previousTurnIds").iter().any(|id| id == turn_id))
         })
@@ -340,8 +310,8 @@ pub(crate) fn import_item(
         list(state, "tasks").iter().position(|task| {
             !task["steering"].is_null()
                 && task["id"] == item["clientId"]
-                && task["nodeId"] == node["id"]
-                && task["threadId"] == thread_id
+                && task["sessionId"] == session["id"]
+                && task["nativeThreadId"] == thread_id
                 && task["turnId"] == turn_id
         })
     } else {
@@ -363,7 +333,7 @@ pub(crate) fn import_item(
     } else {
         conversation.iter().position(|record| {
             record["id"] == id
-                || (record["threadId"] == thread_id
+                || (record["nativeThreadId"] == thread_id
                     && record["turnId"] == turn_id
                     && record["itemId"] == item_id)
         })
@@ -412,10 +382,48 @@ pub(crate) fn import_item(
     }) {
         return Ok(());
     }
-    let mut record = position.map(|position|conversation[position].clone()).unwrap_or_else(|| {
-        json!({"id":id,"seq":conversation.iter().filter_map(|entry|entry["seq"].as_u64()).max().unwrap_or(0)+1,"nodeId":node["id"],"taskId":task.as_ref().map(|task|task["id"].clone()),"threadId":thread_id,"turnId":turn_id,"itemId":item_id,"direction":if kind == "userMessage" {"input"} else if ["agentMessage","reasoning"].contains(&kind) {"output"} else {"event"},"source":if kind == "userMessage" {json!({"kind":"unknown"})} else {json!({"kind":"node","nodeId":node["id"],"name":task.as_ref().map(|task|&task["nodeSnapshot"]["name"]).filter(|name|!name.is_null()).unwrap_or(&node["name"])})},"text":"","content":null,"createdAt":created_at})
-    });
-    record["threadId"] = json!(thread_id);
+    let mut record = position
+        .map(|position| conversation[position].clone())
+        .unwrap_or_else(|| {
+            json!({
+                "id": id,
+                "seq": conversation
+                    .iter()
+                    .filter_map(|entry| entry["seq"].as_u64())
+                    .max()
+                    .unwrap_or(0)
+                    + 1,
+                "sessionId": session["id"],
+                "taskId": task.as_ref().map(|task| task["id"].clone()),
+                "nativeThreadId": thread_id,
+                "turnId": turn_id,
+                "itemId": item_id,
+                "direction": if kind == "userMessage" {
+                    "input"
+                } else if ["agentMessage", "reasoning"].contains(&kind) {
+                    "output"
+                } else {
+                    "event"
+                },
+                "source": if kind == "userMessage" {
+                    json!({"kind": "unknown"})
+                } else {
+                    json!({
+                        "kind": "session",
+                        "sessionId": session["id"],
+                        "name": task
+                            .as_ref()
+                            .map(|task| &task["sessionSnapshot"]["name"])
+                            .filter(|name| !name.is_null())
+                            .unwrap_or(&session["name"])
+                    })
+                },
+                "text": "",
+                "content": null,
+                "createdAt": created_at
+            })
+        });
+    record["nativeThreadId"] = json!(thread_id);
     record["turnId"] = json!(turn_id);
     record["itemId"] = json!(item_id);
     record["fromHistory"] = json!(true);
@@ -432,9 +440,12 @@ pub(crate) fn import_item(
             .as_str()
             .is_some_and(|id| id.starts_with("input:") || id.starts_with("continuation:"));
     if input {
-        if record["messageId"].is_null() && record["content"]["type"] != "reviewDecision" {
+        if record["content"]["type"] != "reviewDecision" {
             let content = record["content"].clone();
-            record["content"] = json!({"input":if content.is_array(){content}else{content["input"].clone()},"native":item});
+            record["content"] = json!({
+                "input": if content.is_array() { content } else { content["input"].clone() },
+                "native": item
+            });
         }
     } else {
         record["content"] = item.clone();
@@ -458,16 +469,16 @@ pub(crate) fn import_item(
                 .enumerate()
                 .any(|(other_index, other)| {
                     other_index != index
-                        && other["nodeId"] == node["id"]
+                        && other["sessionId"] == session["id"]
                         && other["status"] == "needs_reconciliation"
                 })
         {
-            if let Some(node) = state["nodes"]
+            if let Some(target_session) = state["sessions"]
                 .as_array_mut()
-                .and_then(|nodes| nodes.iter_mut().find(|entry| entry["id"] == node["id"]))
+                .and_then(|sessions| sessions.iter_mut().find(|entry| entry["id"] == session["id"]))
             {
-                if node["status"] == "blocked" {
-                    node["status"] = json!("idle");
+                if target_session["status"] == "blocked" {
+                    target_session["status"] = json!("idle");
                 }
             }
         }
@@ -1149,7 +1160,7 @@ mod tests {
     }
 
     fn project() -> Value {
-        json!({"project":{"mode":"codex"},"nodes":[{"id":"node","name":"Writer","threads":{"codex":"old-thread"}}],"archivedNodes":[],"tasks":[],"conversation":[]})
+        json!({"project":{"mode":"codex"},"sessions":[{"id":"node","name":"Writer","threads":{"codex":"old-thread"}}],"tasks":[],"conversation":[]})
     }
 
     #[test]
@@ -1182,12 +1193,10 @@ mod tests {
     }
 
     #[test]
-    fn paged_history_reuses_an_archived_thread_and_keeps_the_human_input() {
+    fn paged_history_reuses_an_existing_thread_and_keeps_the_human_input() {
         let mut state = project();
-        state["archivedNodes"] = state["nodes"].clone();
-        state["nodes"] = json!([]);
-        state["tasks"] = json!([{"id":"task","nodeId":"node","threadId":"old-thread","turnId":"turn","status":"completed","nodeSnapshot":{"name":"Original writer"}}]);
-        state["conversation"] = json!([{"id":"input:task","seq":1,"nodeId":"node","taskId":"task","threadId":"old-thread","turnId":"turn","itemId":null,"direction":"input","source":{"kind":"user"},"text":"Human input","content":[{"type":"text","text":"Human input"}],"createdAt":"original-time"}]);
+        state["tasks"] = json!([{"id":"task","sessionId":"node","nativeThreadId":"old-thread","turnId":"turn","status":"completed","sessionSnapshot":{"name":"Original writer"}}]);
+        state["conversation"] = json!([{"id":"input:task","seq":1,"sessionId":"node","taskId":"task","nativeThreadId":"old-thread","turnId":"turn","itemId":null,"direction":"input","source":{"kind":"user"},"text":"Human input","content":[{"type":"text","text":"Human input"}],"createdAt":"original-time"}]);
         for _ in 0..2 {
             history_with(|method, params| {
                 assert_eq!(method, "thread/items/list");
@@ -1272,7 +1281,7 @@ mod tests {
     #[test]
     fn late_in_progress_history_cannot_downgrade_a_completed_native_item() {
         let mut state = project();
-        state["conversation"] = json!([{"id":"native:old-thread:turn:reply","seq":1,"nodeId":"node","threadId":"old-thread","turnId":"turn","itemId":"reply","direction":"output","text":"Final answer","content":{"type":"agentMessage","text":"Final answer"},"status":"completed","completedAt":"finished"}]);
+        state["conversation"] = json!([{"id":"native:old-thread:turn:reply","seq":1,"sessionId":"node","nativeThreadId":"old-thread","turnId":"turn","itemId":"reply","direction":"output","text":"Final answer","content":{"type":"agentMessage","text":"Final answer"},"status":"completed","completedAt":"finished"}]);
         history_with(|_,_|Ok(json!({"data":[{"turnId":"turn","item":{"id":"reply","type":"agentMessage","text":"Old partial answer","status":"inProgress"}}]})),&mut state,"node").unwrap();
         assert_eq!(state["conversation"][0]["text"], "Final answer");
         assert_eq!(state["conversation"][0]["status"], "completed");
@@ -1309,16 +1318,16 @@ mod tests {
     }
 
     #[test]
-    fn confirmed_steering_history_completes_the_matching_task_and_releases_its_node() {
+    fn confirmed_steering_history_completes_the_matching_task_and_releases_its_session() {
         let mut state = project();
-        state["nodes"][0]["status"] = json!("blocked");
-        state["tasks"] = json!([{"id":"steer","nodeId":"node","threadId":"old-thread","turnId":"turn","steering":"unknown","status":"needs_reconciliation","instruction":"New direction","nativeInput":[{"type":"text","text":"New direction"}],"createdAt":"original-time","nodeSnapshot":{"name":"Original writer"},"error":"Acknowledgement lost"}]);
+        state["sessions"][0]["status"] = json!("blocked");
+        state["tasks"] = json!([{"id":"steer","sessionId":"node","nativeThreadId":"old-thread","turnId":"turn","steering":"unknown","status":"needs_reconciliation","instruction":"New direction","nativeInput":[{"type":"text","text":"New direction"}],"createdAt":"original-time","sessionSnapshot":{"name":"Original writer"},"error":"Acknowledgement lost"}]);
         history_with(|_,_|Ok(json!({"data":[{"turnId":"turn","item":{"id":"steered-input","clientId":"steer","type":"userMessage","content":[{"type":"text","text":"New direction"}]},"startedAtMs":1700000000000_i64}]})),&mut state,"node").unwrap();
         assert_eq!(state["tasks"][0]["steering"], "accepted");
         assert_eq!(state["tasks"][0]["status"], "completed");
         assert_eq!(state["tasks"][0]["finishedAt"], "2023-11-14T22:13:20.000Z");
         assert!(state["tasks"][0]["error"].is_null());
-        assert_eq!(state["nodes"][0]["status"], "idle");
+        assert_eq!(state["sessions"][0]["status"], "idle");
         assert_eq!(state["conversation"].as_array().unwrap().len(), 1);
         assert_eq!(state["conversation"][0]["id"], "input:steer");
         assert_eq!(state["conversation"][0]["text"], "New direction");

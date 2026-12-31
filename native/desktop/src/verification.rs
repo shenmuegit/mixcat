@@ -192,10 +192,10 @@ pub async fn verification_panel(
             .and_then(|path| path.parent())
             .ok_or("Missing verification session")?;
         let root = session.join("workbench/项目 空间");
-        let node =
-            std::env::var("MIXCAT_VERIFY_AUDIO_NODE").map_err(|_| "Missing audio fixture node")?;
+        let session_id = std::env::var("MIXCAT_VERIFY_AUDIO_SESSION")
+            .map_err(|_| "Missing audio fixture session")?;
         let imported =
-            crate::panels::files::import_attachment(&root, &root.join("sound.wav"), &node)?;
+            crate::panels::files::import_attachment(&root, &root.join("sound.wav"), &session_id)?;
         return Ok(
             json!({"origin":format!("http://127.0.0.1:{port}"),"artifact":imported["mixcatAttachment"]["artifact_id"]}),
         );
@@ -291,10 +291,19 @@ pub fn complete_verification(
     }
     println!("workbench verification result received");
     let chromium = full_chromium_version(&app);
+    let review_ok = if state.engine_phase.as_deref() == Some("review") {
+        report["review"]["sessionScope"] == Value::Bool(true)
+            && report["review"]["issueSessionScope"] == Value::Bool(true)
+    } else {
+        true
+    };
     let ui_ok = report.get("ok") == Some(&Value::Bool(true))
-        && report.get("canvas") == Some(&Value::Bool(true))
+        && report.get("workspace") == Some(&Value::Bool(true))
+        && report.get("sidebar") == Some(&Value::Bool(true))
+        && report.get("issueWorkspace") == Some(&Value::Bool(true))
         && report.get("editor") == Some(&Value::Bool(true))
-        && report.get("text").and_then(Value::as_str) == Some(EXPECTED_TEXT);
+        && report.get("text").and_then(Value::as_str) == Some(EXPECTED_TEXT)
+        && review_ok;
     let version_error = chromium.as_ref().err().cloned();
     let receipt = json!({
         "ok": ui_ok && chromium.as_ref().is_ok_and(|version| report.get("chromiumVersion").and_then(Value::as_str) == Some(version.as_str())),

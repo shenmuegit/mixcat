@@ -33,7 +33,7 @@ pub trait Port {
 #[derive(Clone)]
 pub struct Binding {
     pub project: String,
-    pub node: String,
+    pub session: String,
     pub generation: u64,
 }
 #[derive(Default)]
@@ -50,15 +50,15 @@ pub struct Model {
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
-fn key(project: &str, node: &str) -> (String, String) {
-    (project.into(), node.into())
+fn key(project: &str, session: &str) -> (String, String) {
+    (project.into(), session.into())
 }
 impl Model {
-    pub fn scope(&self, project: &str, node: &str) -> Result<PathBuf, String> {
+    pub fn scope(&self, project: &str, session: &str) -> Result<PathBuf, String> {
         self.catalog
-            .known_node(project, node)
+            .known_session(project, session)
             .cloned()
-            .ok_or_else(|| "面板必须属于已打开项目的会话节点。".into())
+            .ok_or_else(|| "面板必须属于已打开项目的执行会话。".into())
     }
     pub fn selected(&self, project: &str) -> bool {
         self.catalog.selected.as_deref() == Some(project)
@@ -75,9 +75,9 @@ impl Model {
         self.entry(text(&request["panelId"]))
             .filter(|entry| {
                 entry.panel["projectId"] == request["projectId"]
-                    && entry.panel["nodeId"] == request["nodeId"]
+                    && entry.panel["sessionId"] == request["sessionId"]
             })
-            .ok_or_else(|| "面板不属于当前节点。".into())
+            .ok_or_else(|| "面板不属于当前会话。".into())
     }
     pub fn hide(&mut self) {
         self.layout = None;
@@ -86,11 +86,11 @@ impl Model {
         self.binding = None;
         self.hide();
     }
-    pub fn snapshot(&mut self, project: &str, node: &str) -> Value {
+    pub fn snapshot(&mut self, project: &str, session: &str) -> Value {
         self.revision += 1;
-        let mut snapshot = json!({"projectId":project,"nodeId":node,"revision":self.revision,"panels":self.entries.iter().filter(|entry|entry.panel["projectId"]==project&&entry.panel["nodeId"]==node).map(|entry|entry.panel.clone()).collect::<Vec<_>>(),"activePanelId":self.active.get(&key(project,node))});
+        let mut snapshot = json!({"projectId":project,"sessionId":session,"revision":self.revision,"panels":self.entries.iter().filter(|entry|entry.panel["projectId"]==project&&entry.panel["sessionId"]==session).map(|entry|entry.panel.clone()).collect::<Vec<_>>(),"activePanelId":self.active.get(&key(project,session))});
         if let Some(binding) = &self.binding {
-            if binding.project == project && binding.node == node {
+            if binding.project == project && binding.session == session {
                 snapshot["generation"] = json!(binding.generation);
             }
         }
@@ -103,12 +103,12 @@ impl Model {
                 let visible = self
                     .layout
                     .as_ref()
-                    .filter(|(project, node, bounds)| {
+                    .filter(|(project, session, bounds)| {
                         entry.panel["projectId"] == *project
-                            && entry.panel["nodeId"] == *node
+                            && entry.panel["sessionId"] == *session
                             && self
                                 .active
-                                .get(&key(project, node))
+                                .get(&key(project, session))
                                 .is_some_and(|id| entry.panel["id"] == *id)
                             && bounds["width"].as_u64().unwrap_or(0) > 0
                             && bounds["height"].as_u64().unwrap_or(0) > 0
@@ -134,20 +134,20 @@ impl Model {
                 .get(text(&entry.panel["projectId"]))
                 .is_some_and(|project| {
                     project.root == entry.root
-                        && project.nodes.contains(text(&entry.panel["nodeId"]))
+                        && project.sessions.contains(text(&entry.panel["sessionId"]))
                 });
             if !keep {
                 effects.push(Effect::Close(entry.label.clone()));
                 self.active.remove(&key(
                     text(&entry.panel["projectId"]),
-                    text(&entry.panel["nodeId"]),
+                    text(&entry.panel["sessionId"]),
                 ));
             }
             keep
         });
         if self.binding.as_ref().is_some_and(|binding| {
             self.catalog.selected.as_deref() != Some(&binding.project)
-                || self.scope(&binding.project, &binding.node).is_err()
+                || self.scope(&binding.project, &binding.session).is_err()
         }) {
             self.unbind();
             effects.extend(self.present());
@@ -166,9 +166,9 @@ impl Model {
             return Err("面板请求不正确。".into());
         }
         let project = text(&request["projectId"]);
-        let node = text(&request["nodeId"]);
-        let root = self.scope(project, node)?;
-        let scope = key(project, node);
+        let session = text(&request["sessionId"]);
+        let root = self.scope(project, session)?;
+        let scope = key(project, session);
         let mut effects = Vec::new();
         match text(&request["type"]) {
             "bind" => {
@@ -176,7 +176,7 @@ impl Model {
                     self.generation += 1;
                     self.binding = Some(Binding {
                         project: project.into(),
-                        node: node.into(),
+                        session: session.into(),
                         generation: self.generation,
                     });
                     self.hide();
@@ -203,7 +203,7 @@ impl Model {
                 };
                 if let Some(previous) = self.entries.iter().find(|entry| {
                     entry.panel["projectId"] == project
-                        && entry.panel["nodeId"] == node
+                        && entry.panel["sessionId"] == session
                         && if let Some(path) = &path {
                             entry.panel["path"].as_str() == path.to_str()
                         } else {
@@ -231,7 +231,7 @@ impl Model {
                             .unwrap_or_default()
                             .into()
                     };
-                    let mut panel = json!({"id":id,"projectId":project,"nodeId":node,"kind":if path.is_some(){"file"}else{"browser"},"title":title,"loading":true,"canGoBack":false,"canGoForward":false});
+                    let mut panel = json!({"id":id,"projectId":project,"sessionId":session,"kind":if path.is_some(){"file"}else{"browser"},"title":title,"loading":true,"canGoBack":false,"canGoForward":false});
                     if let Some(path) = path {
                         panel["path"] = json!(path);
                     }
@@ -261,7 +261,7 @@ impl Model {
                 if self.active.get(&scope).is_some_and(|active| active == id) {
                     self.revision += 1;
                     if let Some(next) = self.entries.iter().rev().find(|entry| {
-                        entry.panel["projectId"] == project && entry.panel["nodeId"] == node
+                        entry.panel["projectId"] == project && entry.panel["sessionId"] == session
                     }) {
                         self.active
                             .insert(scope.clone(), text(&next.panel["id"]).into());
@@ -291,17 +291,17 @@ impl Model {
                 let generation = policy::generation(&request["generation"])?;
                 if !self.binding.as_ref().is_some_and(|binding| {
                     binding.project == project
-                        && binding.node == node
+                        && binding.session == session
                         && binding.generation == generation
                 }) {
                     return Ok((effects, false));
                 }
                 if let Some(bounds) = policy::bounds(&request["bounds"], size.0, size.1)? {
-                    self.layout = Some((project.into(), node.into(), bounds));
+                    self.layout = Some((project.into(), session.into(), bounds));
                 } else if self
                     .layout
                     .as_ref()
-                    .is_some_and(|(p, n, _)| p == project && n == node)
+                    .is_some_and(|(p, s, _)| p == project && s == session)
                 {
                     self.layout = None;
                 }
@@ -324,7 +324,10 @@ impl PanelHost {
             let mut state = self.inner.lock().map_err(|_| "面板状态不可用。")?;
             let previous = state
                 .active
-                .get(&key(text(&command["projectId"]), text(&command["nodeId"])))
+                .get(&key(
+                    text(&command["projectId"]),
+                    text(&command["sessionId"]),
+                ))
                 .cloned();
             let (effects, notify) = state.prepare(command, size)?;
             (effects, notify, previous)
@@ -337,7 +340,7 @@ impl PanelHost {
                     state.entries.retain(|entry| entry.panel["id"] != id);
                     let scope = key(
                         text(&entry.panel["projectId"]),
-                        text(&entry.panel["nodeId"]),
+                        text(&entry.panel["sessionId"]),
                     );
                     if state
                         .active
@@ -361,7 +364,7 @@ impl PanelHost {
             .inner
             .lock()
             .map_err(|_| "面板状态不可用。")?
-            .snapshot(text(&command["projectId"]), text(&command["nodeId"]));
+            .snapshot(text(&command["projectId"]), text(&command["sessionId"]));
         if notify {
             port.notify(&snapshot);
         }
@@ -426,7 +429,7 @@ mod tests {
         }
     }
     fn observed(root: &std::path::Path, id: &str, revision: u64) -> Value {
-        json!({"generation":1,"revision":revision,"projects":[{"id":"a","root":root.join("a")},{"id":"b","root":root.join("b")}],"selected":{"project":{"id":id,"root":root.join(id)},"nodes":[{"id":"n"}]}})
+        json!({"generation":1,"revision":revision,"projects":[{"id":"a","root":root.join("a")},{"id":"b","root":root.join("b")}],"selected":{"project":{"id":id,"root":root.join(id)},"sessions":[{"id":"s"}]}})
     }
     #[test]
     fn failed_native_creation_restores_the_previously_active_panel() {
@@ -451,7 +454,7 @@ mod tests {
         let host = PanelHost::default();
         let port = Driver::default();
         host.observe_with(&observed(&root, "a", 1), &port).unwrap();
-        let request = |url: &str| json!({"type":"open","projectId":"a","nodeId":"n","target":{"type":"url","url":url}});
+        let request = |url: &str| json!({"type":"open","projectId":"a","sessionId":"s","target":{"type":"url","url":url}});
         let first = host
             .request(&request("https://example.test/first"), &port)
             .unwrap();
@@ -459,7 +462,10 @@ mod tests {
             .request(&request("https://example.test/failed"), &Failure(&port))
             .is_err());
         let after = host
-            .request(&json!({"type":"list","projectId":"a","nodeId":"n"}), &port)
+            .request(
+                &json!({"type":"list","projectId":"a","sessionId":"s"}),
+                &port,
+            )
             .unwrap();
         assert_eq!(after["activePanelId"], first["activePanelId"]);
         assert_eq!(after["panels"].as_array().unwrap().len(), 1);
@@ -546,14 +552,19 @@ mod tests {
         let host = PanelHost::default();
         let port = Driver::default();
         host.observe_with(&observed(&root, "a", 1), &port).unwrap();
-        let request = |kind: &str| json!({"type":kind,"projectId":"a","nodeId":"n"});
+        let request = |kind: &str| json!({"type":kind,"projectId":"a","sessionId":"s"});
+        assert!(host
+            .request(&json!({"type":"bind","projectId":"a","nodeId":"s"}), &port)
+            .is_err());
         let bound = host.request(&request("bind"), &port).unwrap();
         assert_eq!(bound["generation"], 1);
+        assert_eq!(bound["sessionId"], "s");
         let mut open = request("open");
         open["target"] = json!({"type":"url","url":"https://example.test/page"});
         let first = host.request(&open, &port).unwrap();
         assert_eq!(first["panels"].as_array().unwrap().len(), 1);
         assert_eq!(first["panels"][0]["title"], "example.test");
+        assert_eq!(first["panels"][0]["sessionId"], "s");
         assert_eq!(
             host.request(&open, &port).unwrap()["activePanelId"],
             first["activePanelId"]
@@ -578,12 +589,12 @@ mod tests {
         );
         host.observe_with(&observed(&root, "b", 2), &port).unwrap();
         assert!(port.views.lock().unwrap().values().all(Option::is_none));
-        assert!(host.request(&json!({"type":"activate","projectId":"b","nodeId":"n","panelId":first["activePanelId"]}),&port).is_err());
+        assert!(host.request(&json!({"type":"activate","projectId":"b","sessionId":"s","panelId":first["activePanelId"]}),&port).is_err());
         let old = host.request(&layout, &port).unwrap();
         assert!(old.get("generation").is_none());
         assert!(port.views.lock().unwrap().values().all(Option::is_none));
         let mut removed = observed(&root, "a", 3);
-        removed["selected"]["nodes"] = json!([]);
+        removed["selected"]["sessions"] = json!([]);
         host.observe_with(&removed, &port).unwrap();
         assert!(port.views.lock().unwrap().is_empty());
     }

@@ -9,9 +9,21 @@ test('candidate workbench opens one project with an idle conversation and a sepa
   const projectId = first.snapshot.projects[0].id;
   const opened = await api.command({ id: 'select', command: { type: 'snapshot', projectId } });
   assert.equal(opened.snapshot.selected?.project.id, projectId);
-  assert.equal(opened.snapshot.selected?.nodes.length, 1);
-  assert.equal(opened.snapshot.selected?.nodes[0].status, 'idle');
-  assert.equal(opened.snapshot.selected?.nodes[0].threadId, null);
+  assert.equal(opened.snapshot.selected?.sessions.length, 1);
+  assert.equal(opened.snapshot.selected?.sessions[0].kind, 'chat');
+  assert.equal(opened.snapshot.selected?.sessions[0].status, 'idle');
+  assert.equal(opened.snapshot.selected?.sessions[0].nativeThreadId, null);
+
+  const items = await api.command({ id: 'items', command: { type: 'search_project_items', projectId } });
+  assert.equal(items.projectItems?.items.length, 1);
+  assert.equal(items.projectItems?.items[0].id, 'issue-1');
+  assert.equal(items.projectItems?.items[0].kind, 'issue');
+  assert.equal(items.projectItems?.items[0].number, 1);
+  const archived = await api.command({ id: 'archived', command: { type: 'search_project_items', projectId, query: { archived: true } } });
+  assert.deepEqual(archived.projectItems?.items, []);
+  const detail = await api.command({ id: 'detail', command: { type: 'get_project_item', projectId, itemId: 'issue-1' } });
+  assert.equal(detail.projectItem?.item.id, 'issue-1');
+  assert.equal(detail.projectItem?.item.title, '验证 Issue 执行工作区');
 
   const feed = await api.command({ id: 'feed', command: { type: 'feed_snapshot' } });
   assert.equal(feed.snapshot.projects[0].id, projectId);
@@ -39,7 +51,7 @@ test('candidate workbench exposes an empty panel scope and command outcomes', as
     id: 'request-1', status: 'succeeded', result: first,
   });
   assert.deepEqual(await api.inspect('unknown'), { id: 'unknown', status: 'unknown' });
-  assert.deepEqual(await api.panel({ type: 'bind', projectId: 'rust-workbench', nodeId: 'conversation' }), {
-    projectId: 'rust-workbench', nodeId: 'conversation', revision: 0, generation: 1, panels: [], activePanelId: null,
+  assert.deepEqual(await api.panel({ type: 'bind', projectId: 'rust-workbench', sessionId: 'conversation' }), {
+    projectId: 'rust-workbench', sessionId: 'conversation', revision: 0, generation: 1, panels: [], activePanelId: null,
   });
 });

@@ -1,3 +1,4 @@
+use crate::paths::{check_path, check_root};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -39,24 +40,12 @@ fn material_matches(item: Option<&Value>, material: &Value) -> bool {
     if item["kind"] == "document" {
         return item["fileHash"] == material["hash"];
     }
-    let issue_type = |value: &Value| {
-        if value["kind"] == "todo" {
-            value
-                .get("legacyTodoType")
-                .cloned()
-                .unwrap_or_else(|| json!("task"))
-        } else {
-            value["issueType"].clone()
-        }
-    };
     item["body"] == material["body"]
         && item["acceptance"] == material["acceptance"]
-        && issue_type(item) == issue_type(material)
+        && item["issueType"] == material["issueType"]
 }
 
-use crate::paths::{check_path, check_root};
-
-pub fn load_projects(root: &Path) -> Result<Catalog, String> {
+pub fn load_projects_with_mode(root: &Path, default_mode: &str) -> Result<Catalog, String> {
     check_root(root)?;
     if !root.is_dir() {
         return Err("Workbench root does not exist".into());
@@ -76,7 +65,7 @@ pub fn load_projects(root: &Path) -> Result<Catalog, String> {
     let mut unavailable = Vec::new();
     for value in roots {
         let path = PathBuf::from(value.as_str().ok_or("项目索引格式损坏。")?);
-        match Project::open(&path) {
+        match Project::open_with_mode(&path, default_mode) {
             Ok(project) => {
                 if !projects
                     .iter()
@@ -93,7 +82,15 @@ pub fn load_projects(root: &Path) -> Result<Catalog, String> {
                     .map(|name| name.to_string_lossy())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| path.to_string_lossy());
-                unavailable.push(json!({"id":format!("unavailable-{}",&digest[..24]),"root":path,"name":name,"status":"blocked","mode":"codex","updatedAt":"","unavailable":error}));
+                unavailable.push(json!({
+                    "id": format!("unavailable-{}", &digest[..24]),
+                    "root": path,
+                    "name": name,
+                    "status": "blocked",
+                    "mode": default_mode,
+                    "updatedAt": "",
+                    "unavailable": error
+                }));
             }
         }
     }
@@ -104,10 +101,6 @@ pub fn load_projects(root: &Path) -> Result<Catalog, String> {
 }
 
 pub fn has_unfinished_work(state: &Value) -> bool {
-    let persisted = state["project"]["mode"].as_str().unwrap_or("codex");
-    if persisted == "demo" {
-        return false;
-    }
     let has_pending_reviews = state["humanReviews"]
         .as_array()
         .is_some_and(|reviews| reviews.iter().any(|r| r["status"] == "pending"));
@@ -124,9 +117,6 @@ pub fn has_unfinished_work(state: &Value) -> bool {
 
 pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentId) -> &str {
     let persisted = state["project"]["mode"].as_str().unwrap_or("codex");
-    if persisted == "demo" {
-        return "demo";
-    }
     if has_unfinished_work(state) {
         persisted
     } else {
@@ -135,18 +125,40 @@ pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentI
 }
 
 impl Project {
-    pub(crate) fn open(root: &Path) -> Result<Self, String> {
-        check_root(root)?;
-        let file = root.join(".mixcat/state/workflow.sqlite");
+    fn read_existing_snapshot(root: &Path, missing_error: &str) -> Result<Self, String> {
+        let file = root.join(crate::state::PROJECT_STATE_FILE);
         check_path(&file)?;
         if !file.exists() {
-            return Err("项目状态缺失，请核对目录后重试。".into());
+            return Err(missing_error.into());
         }
         crate::files::database_paths(&file, true)?;
         let (schema, body) = crate::storage::read_project(&file, root)?;
         let mut state = crate::state::decode(root, schema, &body)?;
         crate::workflow_state::recover(&mut state);
         Ok(Self::Snapshot(state))
+    }
+
+    pub(crate) fn open_readonly(root: &Path) -> Result<Self, String> {
+        check_root(root)?;
+        Self::read_existing_snapshot(
+            root,
+            "项目状态缺失（只读检查不会自动升级或改写旧版项目数据），请先在 Mixcat 中打开项目。",
+        )
+    }
+
+    pub(crate) fn open_with_mode(root: &Path, default_mode: &str) -> Result<Self, String> {
+        check_root(root)?;
+        if root.is_dir() {
+            if let Some(store) =
+                crate::registration::upgrade_legacy_if_needed(root, default_mode)?
+            {
+                let mut state = store.current().clone();
+                drop(store);
+                crate::workflow_state::recover(&mut state);
+                return Ok(Self::Snapshot(state));
+            }
+        }
+        Self::read_existing_snapshot(root, "项目状态缺失，请核对目录后重试。")
     }
 
     pub fn state(&self) -> &Value {
@@ -171,37 +183,33 @@ impl Project {
         let state = self.state();
         let mut project = state["project"].as_object().unwrap().clone();
         project.remove("goal");
-        project.insert(
-            "mode".into(),
-            json!(effective_mode(state, active_agent)),
-        );
+        project.insert("mode".into(), json!(effective_mode(state, active_agent)));
         Value::Object(project)
     }
 
     pub fn snapshot_for(&self, active_agent: crate::agent_protocol::AgentId) -> Value {
         let state = self.state();
         let mode = effective_mode(state, active_agent);
-        let nodes: Vec<Value> = state["nodes"]
+        let sessions: Vec<Value> = state["sessions"]
             .as_array()
-            .unwrap()
-            .iter()
-            .map(|node| {
-                let mut result = node.as_object().cloned().unwrap_or_default();
+            .into_iter()
+            .flatten()
+            .map(|session| {
+                let mut result = session.as_object().cloned().unwrap_or_default();
                 result.remove("threads");
-                result.insert("threadId".into(), node["threads"][mode].clone());
-                if let Self::Owned(workflow) = self {
-                    if node["threads"][mode]
-                        .as_str()
-                        .is_some_and(|id| workflow.history_pending(id))
-                    {
-                        result.insert("historyPending".into(), json!(true));
-                    }
-                }
+                result.insert("nativeThreadId".into(), session["threads"][mode].clone());
+                let history_pending = matches!(
+                    self,
+                    Self::Owned(workflow)
+                        if session["threads"][mode]
+                            .as_str()
+                            .is_some_and(|id| workflow.history_pending(id))
+                );
+                result.insert("historyPending".into(), json!(history_pending));
                 result.entry("status").or_insert_with(|| json!("idle"));
                 Value::Object(result)
             })
             .collect();
-        let archived: Vec<Value> = state["archivedNodes"].as_array().into_iter().flatten().map(|node| json!({"id":node["id"],"name":node["name"],"threadId":node["threads"][mode]})).collect();
         let tasks: Vec<Value> = state["tasks"]
             .as_array()
             .unwrap()
@@ -209,8 +217,7 @@ impl Project {
             .map(|task| {
                 let mut result = task.as_object().cloned().unwrap_or_default();
                 for key in [
-                    "nodeSnapshot",
-                    "terminal",
+                    "sessionSnapshot",
                     "runId",
                     "nativeInput",
                     "mode",
@@ -226,34 +233,11 @@ impl Project {
                     && crate::workflow_state::controls::is_user_message(state, task)
                 {
                     result.insert("userMessage".into(), json!(true));
-                    if matches!(self,Self::Owned(owner) if owner.can_steer(task)) {
+                    if matches!(self, Self::Owned(owner) if owner.can_steer(task)) {
                         result.insert("canSteer".into(), json!(true));
                     }
                 }
                 Value::Object(result)
-            })
-            .collect();
-        let messages: Vec<Value> = state["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|message| {
-                let mut item = Map::new();
-                for key in [
-                    "message_id",
-                    "target_task_id",
-                    "accepted_at",
-                    "sourceTaskId",
-                    "fromNodeId",
-                    "fromName",
-                    "toNodeId",
-                    "toName",
-                    "edgeSnapshot",
-                ] {
-                    item.insert(key.into(), message[key].clone());
-                }
-                item.insert("replyTo".into(), message["request"]["reply_to"].clone());
-                Value::Object(item)
             })
             .collect();
         let reviews: Vec<Value> = state["humanReviews"]
@@ -265,26 +249,24 @@ impl Project {
                 for key in [
                     "id",
                     "projectId",
-                    "checkpointId",
-                    "checkpointRevision",
+                    "kind",
+                    "reviewKey",
                     "version",
                     "requestId",
-                    "nodeId",
+                    "sessionId",
                     "taskId",
-                    "threadId",
+                    "nativeThreadId",
                     "turnId",
                     "callId",
                     "title",
                     "content",
                     "attachments",
                     "sourceFiles",
-                    "upstreamDependencies",
                     "bundleHash",
                     "status",
                     "createdAt",
                     "decision",
                     "supersededBy",
-                    "kind",
                     "itemMaterials",
                 ] {
                     if let Some(value) = review.get(key) {
@@ -307,46 +289,19 @@ impl Project {
             })
             .collect();
         let mut conversation = state["conversation"].as_array().unwrap().clone();
-        for entry in &mut conversation {
-            if entry["direction"] == "event" && entry["content"]["type"] == "messageSent" {
-                if let Some(message) =
-                    state["messages"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|message| {
-                            message["message_id"] == entry["messageId"]
-                                && message["fromNodeId"] == entry["nodeId"]
-                        })
-                {
-                    entry["sentMessage"] = json!({"content":message["request"]["content"]});
-                    entry["attachments"] = message["attachments"].clone();
-                }
-            }
-        }
         conversation.sort_by_key(|entry| entry["seq"].as_u64().unwrap_or(0));
-        let mut result = json!({
-            "project":self.summary_for(active_agent),"managementRevision":state["management"]["revision"].as_u64().unwrap_or(0),
-            "nodes":nodes,"archivedNodes":archived,"tasks":tasks,"handoffs":state["handoffs"],"activities":state["activities"],
-            "resumeNodeIds":state.get("pauseSnapshot").cloned().unwrap_or_else(|| json!([])),
-            "reviewPolicy":state["reviewPolicy"],"humanReviews":reviews,"messages":messages,
-            "edges":state.get("edges").cloned().unwrap_or_else(|| json!([])),
-            "groups":state.get("groups").cloned().unwrap_or_else(|| json!([])),
-            "edgeLayouts":state.get("edgeLayouts").cloned().unwrap_or_else(|| json!({})),
-            "conversation":conversation,"requests":match self {Self::Owned(owner)=>owner.pending_requests(), _=>Vec::new()}
-        });
-        if let Some(progress) = state.get("templateSetup") {
-            let mut progress = progress.clone();
-            if progress["status"] == "partial"
-                && progress["blocked"] != true
-                && progress["items"].as_array().is_some_and(|items| {
-                    !items.is_empty() && items.iter().all(|item| item["state"] == "skipped")
-                })
-            {
-                progress["status"] = json!("complete");
-            }
-            result["templateSetup"] = progress;
-        }
-        result
+        json!({
+            "project": self.summary_for(active_agent),
+            "managementRevision": state["management"]["revision"].as_u64().unwrap_or(0),
+            "sessions": sessions,
+            "tasks": tasks,
+            "activities": state["activities"],
+            "humanReviews": reviews,
+            "conversation": conversation,
+            "requests": match self {
+                Self::Owned(owner) => owner.pending_requests(),
+                _ => Vec::new(),
+            },
+        })
     }
 }

@@ -137,15 +137,15 @@ pub(crate) fn selections<'a>(
     if node[field].is_null() {
         return Ok(&[]);
     }
-    let selections = node[field].as_array().ok_or("节点能力选择不正确。")?;
+    let selections = node[field].as_array().ok_or("会话能力选择不正确。")?;
     if selections.iter().any(|selection| {
         ["name", key].iter().any(|field| {
-            !selection[*field]
-                .as_str()
-                .is_some_and(|value| !value.trim().is_empty() && !value.contains('\0'))
+            !selection[*field].as_str().is_some_and(|value| {
+                !crate::session_model::js_trim(value).is_empty() && !value.contains('\0')
+            })
         })
     }) {
-        return Err("节点能力选择不正确。".into());
+        return Err("会话能力选择不正确。".into());
     }
     Ok(selections)
 }

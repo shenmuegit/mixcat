@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Webview};
 fn turn(engine: &EngineConnection, project: &str, text: &str) -> Result<Value, String> {
     let started = command(
         engine,
-        json!({"type":"send_message","projectId":project,"nodeId":"comfy-assistant","mode":"codex","input":[{"type":"text","text_elements":[],"text":text}]}),
+        json!({"type":"send_message","projectId":project,"sessionId":"comfy-assistant","mode":"codex","input":[{"type":"text","text_elements":[],"text":text}]}),
     )?;
     let task = started["snapshot"]["selected"]["tasks"]
         .as_array()
@@ -154,7 +154,7 @@ pub(super) fn run(
         return Err("原生 widget 的人工宽度修改未回读。".into());
     }
     let second=turn(engine,project,&format!("我已经手动把缩放宽度改为24，现在应为24×24。请先回读当前图和上一次结果 {}，保留我的宽度，仅将高度改成16，再用同一已配置的本地假供应商运行一次并查询最终原生文件。本轮只授权一次 image 创建，不调用 text/video。请报告实际结果。",first_result["run"]["id"].as_str().unwrap()))?;
-    if second["threadId"] != first["threadId"] || second["turnId"] == first["turnId"] {
+    if second["nativeThreadId"] != first["nativeThreadId"] || second["turnId"] == first["turnId"] {
         return Err("第二回合没有继续同一原生会话。".into());
     }
     let previous = first_receipts["operationIds"]

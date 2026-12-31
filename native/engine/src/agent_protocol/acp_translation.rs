@@ -48,26 +48,33 @@ pub(super) fn build_feed_prompt_blocks(
 }
 
 pub(super) fn build_instructions(task: &Value, tools: Option<&crate::mcp::Connection>) -> String {
-    let node = &task["nodeSnapshot"];
+    let session = &task["sessionSnapshot"];
     let mut instructions = format!(
-        "你是 Mixcat 项目节点「{}」。\n职责：{}\n用户可自由与本节点交流，正常回复即可完成本轮。普通会话结束只完成当前执行，不表示整个项目已验收。",
-        node["name"].as_str().unwrap_or(""),
-        node["instructions"].as_str().unwrap_or("")
+        "你是 Mixcat 项目执行会话「{}」。\n职责：{}\n用户可自由与本会话交流，正常回复即可完成本轮。普通会话结束只完成当前执行，不表示整个项目或关联 Issue 已验收。",
+        session["name"].as_str().unwrap_or(""),
+        session["instructions"].as_str().unwrap_or("")
     );
-    if tools.is_some() {
-        instructions.push_str("\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。");
+    if let Some(issue) = session.get("issueContext").filter(|v| v.is_object()) {
+        instructions.push_str(&format!(
+            "\n当前会话 1:1 绑定主 Issue：@{} {}（状态：{}，类型：{}，优先级：{}）\nIssue 正文：\n{}\n验收条件：\n{}",
+            issue["identifier"].as_str().unwrap_or("I-0"),
+            issue["title"].as_str().unwrap_or(""),
+            issue["status"].as_str().unwrap_or("open"),
+            issue["issueType"].as_str().unwrap_or("task"),
+            issue["priority"].as_str().unwrap_or("normal"),
+            issue["body"].as_str().unwrap_or(""),
+            issue["acceptance"].as_str().unwrap_or("")
+        ));
     }
-    if node["tools"].as_array().is_some_and(|list| {
+    if tools.is_some() {
+        instructions.push_str("\n按需使用可用的 get_project_context 查询当前项目、会话与关联 Issue；使用 search_project_items/get_project_item/update_project_item 维护共享 Issue 与 Markdown 文档；需要用户确认或回答时调用 request_review（kind 为 question 或 review，可选稳定 review_key），提交后正常结束本轮等待用户在当前会话继续。");
+    }
+    if session["tools"].as_array().is_some_and(|list| {
         list.iter()
-            .any(|tool| tool.as_str().is_some_and(|n| crate::graph::COMFY_TOOLS.contains(&n)))
+            .any(|tool| tool.as_str().is_some_and(|n| crate::state::COMFY_TOOLS.contains(&n)))
     }) {
         instructions.push('\n');
         instructions.push_str(include_str!("../../comfy-instructions.txt").trim_end());
-    }
-    if let Some(plan) = node["planId"].as_str() {
-        instructions.push_str(&format!(
-            "\n当前节点的活动计划目录是 .planning/{plan}/，优先于旧职责文本中的默认计划。"
-        ));
     }
     instructions
 }
@@ -84,13 +91,13 @@ pub(super) fn build_prompt_blocks(
     if let Some(instructions) = prepended_instructions.filter(|text| !text.trim().is_empty()) {
         blocks.push(json!({
             "type": "text",
-            "text": format!("[Mixcat 节点指令]\n{instructions}\n[/Mixcat 节点指令]"),
+            "text": format!("[Mixcat 会话指令]\n{instructions}\n[/Mixcat 会话指令]"),
         }));
     }
     if continuing {
         blocks.push(json!({
             "type": "text",
-            "text": "用户已启用这个暂停的节点。请基于当前会话历史继续尚未完成的任务，先核对已经执行的步骤和结果；不要从头重做，不要重复已经完成的工具或外部操作。",
+            "text": "用户已继续这个暂停的会话。请基于当前会话历史继续尚未完成的任务，先核对已经执行的步骤和结果；不要从头重做，不要重复已经完成的工具或外部操作。",
         }));
     } else if let Some(input) = task["nativeInput"]
         .as_array()
@@ -102,11 +109,7 @@ pub(super) fn build_prompt_blocks(
     } else {
         blocks.push(json!({
             "type": "text",
-            "text": format!(
-                "{}\n\n输入交接内容：\n{}",
-                task["instruction"].as_str().unwrap_or(""),
-                serde_json::to_string_pretty(&task["input"]).unwrap_or_default()
-            ),
+            "text": task["instruction"].as_str().unwrap_or(""),
         }));
     }
     if !continuing && task["retryOfTaskId"].is_string() {

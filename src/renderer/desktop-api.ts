@@ -126,7 +126,7 @@ export function createDesktopApi(transport?: EngineTransport, call: typeof invok
     async command(envelope) {
       const { command } = envelope;
       const navigating = command.type === 'snapshot' && !!command.projectId && !command.background
-        || command.type === 'create_project' || command.type === 'create_demo'
+        || command.type === 'create_project'
         || command.type === 'delete_project' && command.projectId === selected?.selected?.project.id;
       let release: (() => void) | undefined;
       if (navigating) {
@@ -158,10 +158,10 @@ export function createDesktopApi(transport?: EngineTransport, call: typeof invok
     setFeedUnsaved: dirty => call('desktop_feed_unsaved', { dirty }),
     openExternal: url => call('desktop_external', { url }),
     chooseDirectory: () => call('choose_directory'),
-    chooseAttachments: (projectId, nodeId) => call('choose_attachments', { projectId, nodeId }),
-    previewAttachment: (projectId, nodeId, artifactId, thumbnail) =>
-      call('preview_attachment', { projectId, nodeId, artifactId, thumbnail }),
-    choosePanelFile: (projectId, nodeId, generation) => call('choose_panel_file', { projectId, nodeId, generation }),
+    chooseAttachments: (projectId, sessionId) => call('choose_attachments', { projectId, sessionId }),
+    previewAttachment: (projectId, sessionId, artifactId, thumbnail) =>
+      call('preview_attachment', { projectId, sessionId, artifactId, thumbnail }),
+    choosePanelFile: (projectId, sessionId, generation) => call('choose_panel_file', { projectId, sessionId, generation }),
     panel: command => call('panel_command', { command }),
     subscribePanels(listener) {
       let disposed = false;

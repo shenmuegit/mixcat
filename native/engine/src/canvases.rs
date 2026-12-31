@@ -24,7 +24,7 @@ fn integer(value: &Value, minimum: i64) -> bool {
         .is_some_and(|n| n >= minimum as f64 && n <= 9_007_199_254_740_991.0 && n.fract() == 0.0)
 }
 
-use crate::graph::js_trim as trimmed;
+use crate::session_model::js_trim as trimmed;
 
 fn elements(value: &Value) -> bool {
     value.as_array().is_some_and(|items| {

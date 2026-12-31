@@ -1,5 +1,7 @@
 # Mixcat 设计文档
 
+2026-12-31 · [取消节点连线工作流：单屏会话与 Issue 驱动项目工作区](2026-12-31-unified-project-workspace-design.md) 将普通项目收敛为复用左侧主抽屉的单屏临时会话、1:1 Issue 专属执行会话、Issue 总表与文档库（`.mixcat/state/project.sqlite` v1，`sessions` / `sessionId`），覆盖下列历史文档中的多节点连线画布、动态条件边、跨节点检查点策略与四种内置工作流模板规则（独立 ComfyUI 生图工作区保留）；Issue #539。[实施计划](../plans/2026-12-31-unified-project-workspace-implementation.md)
+
 2026-12-13 · [个人待办清单](2026-12-13-personal-todo-design.md) 说明独立于项目的清单、看板和月历交互。[实施计划](../plans/2026-12-13-personal-todo-implementation.md)
 
 2026-12-11 · [Mixcat Rust 迁移规格](2026-12-11-mixcat-rust-migration-spec.md) 记录桌面客户端和独立引擎的职责、后台运行行为，以及双平台统一使用 Chromium 的选型方向。[实施计划](../plans/2026-12-11-mixcat-rust-migration-implementation.md)
@@ -14,9 +16,9 @@
 
 2026-11-01：[独立 Excalidraw 画布](2026-11-01-independent-excalidraw-canvas.md) 定义独立画布库、与官网提交匹配的原生编辑器、本地保存和桌面文件互通；Issue #180。
 
-2026-10-29：[统一 Issue](2026-10-29-unified-issues.md) 覆盖项目管理中 Todo/Issue 分离的产品规则：统一 Issue 入口、类型、树形拆分、讨论和节点派发，旧 Todo 身份作为兼容数据继续可用。
+2026-10-29：[统一 Issue](2026-10-29-unified-issues.md) 覆盖项目管理中 Todo/Issue 分离的产品规则：统一 Issue 入口、类型、树形拆分、讨论和节点派发，旧 Todo 身份作为兼容数据继续可用（节点派发与旧 `todo` 兼容规则已于 2026-12-31 下线）。
 
-2026-10-24：[动态条件边 MCP](2026-10-24-dynamic-edge-mcp.md) 为当前节点流转规则：各节点的条件边动态生成其可见工具，调用直接投递；覆盖下列历史文档中的无连线发送规则。实现与验证见[实施记录](../plans/2026-10-24-dynamic-edge-mcp-implementation.md)。
+2026-10-24：[动态条件边 MCP](2026-10-24-dynamic-edge-mcp.md) 记录历史多节点流转规则（普通项目现已由 2026-12-31 单屏会话与 Issue 驱动项目工作区覆盖）：各节点的条件边动态生成其可见工具，调用直接投递；覆盖更早历史文档中的无连线发送规则。实现与验证见[实施记录](../plans/2026-10-24-dynamic-edge-mcp-implementation.md)。
 
 此目录统一存放架构设计、功能设计和其他专项设计，可嵌入引用已归档的原型图片作为视觉参考；可运行原型、实施计划和测试产物另行存放。后续新增设计也放在 `docs/design/`，不使用工具或技能名称作为归档目录。
 

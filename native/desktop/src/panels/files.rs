@@ -296,7 +296,7 @@ pub fn safe_download_name(name: &str) -> Result<String, String> {
         }
     ))
 }
-pub fn import_attachment(root: &Path, source: &Path, node: &str) -> Result<Value, String> {
+pub fn import_attachment(root: &Path, source: &Path, session: &str) -> Result<Value, String> {
     let source = normalized(source);
     if !syntax(&source.to_string_lossy()) || private_path(&source) {
         return Err("运行登录凭据不能作为附件导入。".into());
@@ -325,7 +325,7 @@ pub fn import_attachment(root: &Path, source: &Path, node: &str) -> Result<Value
     }
     destination.sync_all().map_err(|error| error.to_string())?;
     drop(destination);
-    if !node.is_empty() && policy::attachment_mime(name).is_some() {
+    if !session.is_empty() && policy::attachment_mime(name).is_some() {
         let registration = inside(
             root,
             &directory(root, ".mixcat/attachment-previews")?.join(format!("{artifact}.json")),
@@ -336,7 +336,7 @@ pub fn import_attachment(root: &Path, source: &Path, node: &str) -> Result<Value
             .create_new(true)
             .open(registration)
             .map_err(|error| error.to_string())?;
-        output.write_all(&serde_json::to_vec(&json!({"nodeId":node,"filename":filename,"size":imported.size,"identity":imported.identity})).unwrap()).map_err(|error|error.to_string())?;
+        output.write_all(&serde_json::to_vec(&json!({"sessionId":session,"filename":filename,"size":imported.size,"identity":imported.identity})).unwrap()).map_err(|error|error.to_string())?;
         output.sync_all().map_err(|error| error.to_string())?;
     }
     let attachment = json!({"artifact_id":artifact,"name":name,"path":target});
@@ -357,7 +357,7 @@ pub fn import_attachment(root: &Path, source: &Path, node: &str) -> Result<Value
 }
 pub fn attachment_preview(
     root: &Path,
-    node: &str,
+    session: &str,
     artifact: &Value,
     thumbnail: bool,
 ) -> Result<Value, String> {
@@ -392,7 +392,7 @@ pub fn attachment_preview(
                 && !b.is_empty()
                 && a.bytes().chain(b.bytes()).all(|byte| byte.is_ascii_digit())
         });
-        if registration["nodeId"] != node
+        if registration["sessionId"] != session
             || !filename.starts_with(&format!("{id}-"))
             || filename
                 .chars()
@@ -534,22 +534,35 @@ pub(super) mod tests {
         std::fs::write(
             root.join(".mixcat/attachment-previews")
                 .join(format!("{key}.json")),
-            json!({"nodeId":"node","size":png.len(),"filename":filename,"identity":identity})
+            json!({"sessionId":"session","size":png.len(),"filename":filename,"identity":identity})
                 .to_string(),
         )
         .unwrap();
         assert_eq!(
-            attachment_preview(&root, "node", id, true).unwrap(),
+            attachment_preview(&root, "session", id, true).unwrap(),
             expected["preview"]
         );
         assert!(attachment_preview(&root, "other", id, false).is_err());
         let imported =
-            import_attachment(&root, &folder.join("external/same-name.png"), "node").unwrap();
+            import_attachment(&root, &folder.join("external/same-name.png"), "session").unwrap();
         assert_eq!(imported["type"], "localImage");
+        let artifact_str = imported["mixcatAttachment"]["artifact_id"]
+            .as_str()
+            .unwrap();
+        let reg_body: Value = serde_json::from_slice(
+            &std::fs::read(
+                root.join(".mixcat/attachment-previews")
+                    .join(format!("{artifact_str}.json")),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reg_body["sessionId"], "session");
+        assert!(reg_body.get("nodeId").is_none());
         assert_eq!(
             attachment_preview(
                 &root,
-                "node",
+                "session",
                 &imported["mixcatAttachment"]["artifact_id"],
                 false
             )
@@ -560,7 +573,7 @@ pub(super) mod tests {
         other["mixcatAttachment"]["artifact_id"] = json!("bad");
         assert!(attachment_preview(
             &root,
-            "node",
+            "session",
             &other["mixcatAttachment"]["artifact_id"],
             false
         )

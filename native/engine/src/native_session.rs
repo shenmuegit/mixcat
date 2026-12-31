@@ -738,10 +738,10 @@ impl NativeSession {
         let node = &task[if feed {
             "capabilitiesSnapshot"
         } else {
-            "nodeSnapshot"
+            "sessionSnapshot"
         }];
         if !node.is_object() {
-            return Err("任务缺少节点配置快照。".into());
+            return Err("任务缺少执行会话配置快照。".into());
         }
         if has_selections(node) {
             crate::capabilities::inputs(self, project, node)?;
@@ -816,22 +816,35 @@ impl NativeSession {
             }
         }
         let mut params = json!({"cwd":project,"config":config,"sandbox":"workspace-write","approvalPolicy":"on-request",
-            "developerInstructions":format!("你是 Mixcat 项目节点「{}」。\n职责：{}\n用户可自由与本节点交流，正常回复即可完成本轮。普通会话结束只完成当前执行，不表示整个项目已验收。",node["name"].as_str().unwrap_or(""),node["instructions"].as_str().unwrap_or(""))});
+            "developerInstructions":format!("你是 Mixcat 项目执行会话「{}」。\n职责：{}\n用户可自由与本会话交流，正常回复即可完成本轮。普通会话结束只完成当前执行，不表示整个项目或关联 Issue 已验收。",node["name"].as_str().unwrap_or(""),node["instructions"].as_str().unwrap_or(""))});
         if let Some(model) = model {
             params["model"] = json!(model);
         }
         if feed {
             params["developerInstructions"] =
                 json!(crate::agent_protocol::FEED_DEVELOPER_INSTRUCTIONS);
-        } else if tools.is_some() {
-            let instructions = params["developerInstructions"].as_str().unwrap_or_default();
-            params["developerInstructions"]=json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前任务与来信。跨节点发送只调用当前工具目录里的 edge_ 条件边工具，目标已绑定。受理仅表示进入对方队列，当前轮次可继续。回复来信要用 reply_to 关联原消息，普通输出不会自动发送。等待对方回复时请正常结束当前轮次，回复将在原会话开始下一轮。"));
-        }
-        if !feed {
+        } else {
+            if let Some(issue) = node.get("issueContext").filter(|v| v.is_object()) {
+                let instructions = params["developerInstructions"].as_str().unwrap_or_default();
+                params["developerInstructions"] = json!(format!(
+                    "{instructions}\n当前会话 1:1 绑定主 Issue：@{} {}（状态：{}，类型：{}，优先级：{}）\nIssue 正文：\n{}\n验收条件：\n{}",
+                    issue["identifier"].as_str().unwrap_or("I-0"),
+                    issue["title"].as_str().unwrap_or(""),
+                    issue["status"].as_str().unwrap_or("open"),
+                    issue["issueType"].as_str().unwrap_or("task"),
+                    issue["priority"].as_str().unwrap_or("normal"),
+                    issue["body"].as_str().unwrap_or(""),
+                    issue["acceptance"].as_str().unwrap_or("")
+                ));
+            }
+            if tools.is_some() {
+                let instructions = params["developerInstructions"].as_str().unwrap_or_default();
+                params["developerInstructions"] = json!(format!("{instructions}\n按需使用可用的 get_project_context 查询当前项目、会话与关联 Issue；使用 search_project_items/get_project_item/update_project_item 维护共享 Issue 与 Markdown 文档；需要用户确认或回答时调用 request_review（kind 为 question 或 review，可选稳定 review_key），提交后正常结束本轮等待用户在当前会话继续。"));
+            }
             if node["tools"].as_array().is_some_and(|tools| {
                 tools.iter().any(|tool| {
                     tool.as_str()
-                        .is_some_and(|name| crate::graph::COMFY_TOOLS.contains(&name))
+                        .is_some_and(|name| crate::state::COMFY_TOOLS.contains(&name))
                 })
             }) {
                 let instructions = params["developerInstructions"].as_str().unwrap_or_default();
@@ -840,12 +853,9 @@ impl NativeSession {
                     include_str!("../comfy-instructions.txt").trim_end()
                 ));
             }
-            if let Some(plan) = node["planId"].as_str() {
-                let instructions = params["developerInstructions"].as_str().unwrap_or_default();
-                params["developerInstructions"]=json!(format!("{instructions}\n当前节点的活动计划目录是 .planning/{plan}/，优先于旧职责文本中的默认计划。自动注入以实际 hook 记录为准。"));
-            }
         }
-        let existing = task["threadId"].as_str().filter(|id| !id.is_empty());
+        let thread_field = if feed { "threadId" } else { "nativeThreadId" };
+        let existing = task[thread_field].as_str().filter(|id| !id.is_empty());
         let catalog = tools
             .map(|connection| connection.catalog.as_str())
             .unwrap_or_default();
@@ -942,7 +952,7 @@ impl NativeSession {
             .is_some_and(|ids| !ids.is_empty());
         let mut input = if continuing {
             vec![
-                json!({"type":"text","text":"用户已启用这个暂停的节点。请基于当前会话历史继续尚未完成的任务，先核对已经执行的步骤和结果；不要从头重做，不要重复已经完成的工具或外部操作。","text_elements":[]}),
+                json!({"type":"text","text":"用户已继续这个暂停的会话。请基于当前会话历史继续尚未完成的任务，先核对已经执行的步骤和结果；不要从头重做，不要重复已经完成的工具或外部操作。","text_elements":[]}),
             ]
         } else if let Some(input) = task["nativeInput"]
             .as_array()
@@ -951,15 +961,16 @@ impl NativeSession {
             input.clone()
         } else {
             vec![
-                json!({"type":"text","text":format!("{}\n\n输入交接内容：\n{}",task["instruction"].as_str().unwrap_or(""),serde_json::to_string_pretty(&task["input"]).unwrap()),"text_elements":[]}),
+                json!({"type":"text","text":task["instruction"].as_str().unwrap_or(""),"text_elements":[]}),
             ]
         };
         if !continuing && task["retryOfTaskId"].is_string() {
             input.push(json!({"type":"text","text":crate::workflow_state::RETRY_INSTRUCTION,"text_elements":[]}));
         }
-        if has_selections(&task["nodeSnapshot"]) {
-            let selected = crate::capabilities::inputs(self, &self.root, &task["nodeSnapshot"])
-                .map_err(|e| dispatch_error(&e, "not-sent"))?;
+        if has_selections(&task["sessionSnapshot"]) {
+            let selected =
+                crate::capabilities::inputs(self, &self.root, &task["sessionSnapshot"])
+                    .map_err(|e| dispatch_error(&e, "not-sent"))?;
             for item in selected {
                 if !input
                     .iter()
@@ -975,7 +986,7 @@ impl NativeSession {
             };
             part.remove("mixcatAttachment");
         }
-        self.launch(thread_id, input, &task["nodeSnapshot"]["model"])
+        self.launch(thread_id, input, &task["sessionSnapshot"]["model"])
     }
 
     pub fn launch(
@@ -1175,8 +1186,8 @@ pub(crate) mod tests {
                 .collect()
         }
         fn task(&self) -> Value {
-            json!({"id":"task-1","nodeId":"node-1","instruction":"检查文档","input":null,
-                "threadId":"existing-thread","nodeSnapshot":{"id":"node-1","name":"审阅","instructions":"Read documents","tools":[],"model":"fixture-model","reasoningEffort":"high","skills":[],"plugins":[]}})
+            json!({"id":"task-1","sessionId":"session-1","instruction":"检查文档","input":null,
+                "nativeThreadId":"existing-thread","sessionSnapshot":{"id":"session-1","name":"审阅","instructions":"Read documents","tools":[],"model":"fixture-model","reasoningEffort":"high","skills":[],"plugins":[]}})
         }
     }
 
@@ -1436,7 +1447,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let fixture = Fixture::new();
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
         let mut task = fixture.task();
-        task["threadId"] = Value::Null;
+        task["nativeThreadId"] = Value::Null;
         task["nativeInput"] = json!([{"type":"text","text":"original user input"}]);
         task["previousTurnIds"] = json!(["paused-turn"]);
         let prepared = session.prepare(&task, &fixture.project, None).unwrap();
@@ -1450,7 +1461,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         let input = turn["params"]["input"][0]["text"].as_str().unwrap();
         assert!(input.contains("不要从头重做"));
         assert!(!input.contains("original user input"));
-        task["nodeSnapshot"]["skills"] = json!([{"name":"some-skill","path":"somewhere"}]);
+        task["sessionSnapshot"]["skills"] = json!([{"name":"some-skill","path":"somewhere"}]);
         let prepared = session.prepare(&task, &fixture.project, None).unwrap();
         session.start_turn(&task, &prepared.id).unwrap();
         let calls = fixture.calls(&fixture.project);
@@ -1474,7 +1485,7 @@ createInterface({input:process.stdin}).on('line',line=>{
         fs::write(fixture.project.join("fail-model-list"), "").unwrap();
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
         let mut task = fixture.task();
-        task["nodeSnapshot"]["reasoningEffort"] = Value::Null;
+        task["sessionSnapshot"]["reasoningEffort"] = Value::Null;
         task["previousEffortOverride"] = json!(true);
         let error = session
             .prepare(&task, &fixture.project, None)
@@ -1498,8 +1509,8 @@ createInterface({input:process.stdin}).on('line',line=>{
         ]}).to_string()).unwrap();
         let session = NativeSession::connect(&fixture.workbench, &fixture.project, |_| {}).unwrap();
         let mut task = fixture.task();
-        task["nodeSnapshot"]["model"] = Value::Null;
-        task["nodeSnapshot"]["reasoningEffort"] = Value::Null;
+        task["sessionSnapshot"]["model"] = Value::Null;
+        task["sessionSnapshot"]["reasoningEffort"] = Value::Null;
         task["previousEffortOverride"] = json!(true);
         let prepared = session.prepare(&task, &fixture.project, None).unwrap();
         assert_eq!(prepared.provenance["requestedReasoningEffort"], Value::Null);

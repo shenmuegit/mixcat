@@ -1,21 +1,35 @@
-import type {
-  AppReply, AppSnapshot, CommandReceipt, DesktopApi, NodeView, ProjectSnapshot, ProjectSummary,
+import {
+  SESSION_TOOLS,
+  type AppReply, type AppSnapshot, type CommandReceipt, type DesktopApi,
+  type ProjectSnapshot, type ProjectSummary, type SessionView,
 } from '../../../src/shared/types.js';
 import type { FeedSnapshot } from '../../../src/shared/feed.js';
+import type { ItemSummary, ProjectItem } from '../../../src/shared/project-items.js';
 
 const project: ProjectSummary = {
   id: 'rust-workbench', name: 'Rust 工作台验证', root: 'verification-project',
   status: 'idle', mode: 'codex', updatedAt: '2026-12-11T00:00:00.000Z',
 };
-const node: NodeView = {
-  id: 'conversation', name: '验证会话', instructions: '', tools: [], resultSchema: {},
-  position: { x: 160, y: 150 }, revision: 1, model: null, skills: [], plugins: [],
-  threadId: null, status: 'idle',
+const session: SessionView = {
+  id: 'conversation', kind: 'chat', primaryIssueId: null, name: '验证会话',
+  instructions: '', tools: [...SESSION_TOOLS], revision: 1, model: null,
+  reasoningEffort: null, skills: [], plugins: [], nativeThreadId: null, status: 'idle',
+  createdAt: '2026-12-11T00:00:00.000Z', updatedAt: '2026-12-11T00:00:00.000Z',
 };
+const issue: ProjectItem = {
+  id: 'issue-1', kind: 'issue', number: 1, title: '验证 Issue 执行工作区',
+  body: '验证单屏进入 Issue 专属会话', acceptance: '顶栏与会话面板正常渲染',
+  status: 'open', priority: 'normal', ownerId: 'agent',
+  parentId: null, position: 0, issueType: 'task', path: null,
+  archived: false, revision: 1,
+  createdAt: '2026-12-11T00:00:00.000Z', updatedAt: '2026-12-11T00:00:00.000Z',
+  comments: [],
+};
+const { body: issueBody, acceptance: _issueAcceptance, comments: _issueComments, ...issueRest } = issue;
+const issueSummary: ItemSummary = { ...issueRest, excerpt: issueBody };
 const selected: ProjectSnapshot = {
-  project, nodes: [node], tasks: [], handoffs: [], activities: [],
-  edges: [], groups: [], conversation: [], requests: [], messages: [],
-  humanReviews: [], reviewPolicy: { revision: 0, checkpoints: [] },
+  project, sessions: [session], tasks: [], activities: [],
+  conversation: [], requests: [], humanReviews: [], managementRevision: 1,
 };
 const feed: FeedSnapshot = {
   generation: 1, revision: 0, unreadCount: 0, collections: [], runsNeedingAttention: [], storageError: null,
@@ -42,6 +56,25 @@ export function createWorkbenchFixtureApi(): DesktopApi {
           projectOpened = true;
         }
         reply = { snapshot: snapshot() };
+      } else if (envelope.command.type === 'search_project_items') {
+        if (envelope.command.projectId !== project.id) throw Error('验证项目不存在。');
+        const query = envelope.command.query;
+        const matched = !query?.archived && (!query?.kind || query.kind === 'issue') ? [structuredClone(issueSummary)] : [];
+        reply = {
+          snapshot: snapshot(),
+          projectItems: { items: matched, nextCursor: null, revision: 1, total: matched.length, documentWarnings: [] },
+        };
+      } else if (envelope.command.type === 'get_project_item') {
+        if (envelope.command.projectId !== project.id || envelope.command.itemId !== issue.id) {
+          throw Error('验证工作项不存在。');
+        }
+        reply = {
+          snapshot: snapshot(),
+          projectItem: {
+            item: structuredClone(issue), hash: null, error: null,
+            references: [], backlinks: [], events: [], taskIds: [],
+          },
+        };
       } else if (envelope.command.type === 'delete_project') {
         if (envelope.command.projectId !== project.id || envelope.command.confirmedRoot !== project.root)
           throw Error('删除目标与验证项目不匹配。');
@@ -71,7 +104,7 @@ export function createWorkbenchFixtureApi(): DesktopApi {
     async panel(command) {
       if (!['bind', 'list', 'layout'].includes(command.type)) throw Error('验证工作台尚未接入该操作。');
       return {
-        projectId: command.projectId, nodeId: command.nodeId,
+        projectId: command.projectId, sessionId: command.sessionId,
         revision: 0, generation: 1, panels: [], activePanelId: null,
       };
     },

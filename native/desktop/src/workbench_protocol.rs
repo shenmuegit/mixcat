@@ -32,7 +32,7 @@ pub fn application(envelope: &Value) -> Result<&str, String> {
         || command
             .get("projectId")
             .is_some_and(|value| !value.is_string())
-        || ["nodeId", "mode", "instruction", "agent"]
+        || ["sessionId", "issueId", "mode", "instruction", "agent"]
             .iter()
             .any(|key| command.get(*key).is_some_and(|value| !value.is_string()))
         || command
@@ -148,5 +148,66 @@ mod tests {
         assert!(
             application(&json!({"id":"x","command":{"type":"snapshot"},"comfyGuest":{}})).is_err()
         );
+    }
+    #[test]
+    fn workbench_protocol_accepts_session_commands_and_rejects_retired_workflow_commands() {
+        assert!(application(&json!({"id":"cmd-1","command":{"type":"stop_session","projectId":"p1","sessionId":"s1"}})).is_ok());
+        assert!(application(&json!({"id":"cmd-2","command":{"type":"send_message","projectId":"p1","issueId":"i1","mode":"codex","input":[]}})).is_ok());
+        assert!(application(&json!({"id":"cmd-3","command":{"type":"send_message","projectId":"p1","sessionId":"s1","mode":"codex","input":[]}})).is_ok());
+        assert!(application(&json!({"id":"cmd-4","command":{"type":"start","projectId":"p1","issueId":"i1","mode":"codex","instruction":"Go"}})).is_ok());
+        assert!(application(&json!({"id":"cmd-5","command":{"type":"save_session","projectId":"p1","session":{"name":"Chat"}}})).is_ok());
+        assert!(application(&json!({"id":"cmd-6","command":{"type":"delete_session","projectId":"p1","sessionId":"s1"}})).is_ok());
+        assert!(application(&json!({"id":"cmd-7","command":{"type":"pause_session","projectId":"p1","sessionId":"s1"}})).is_ok());
+        assert!(application(&json!({"id":"cmd-8","command":{"type":"resume_session","projectId":"p1","sessionId":"s1"}})).is_ok());
+        assert!(application(&json!({"id":"cmd-9","command":{"type":"steer_session_message","projectId":"p1","sessionId":"s1","taskId":"t2","activeTaskId":"t1","expectedTurnId":"turn-1"}})).is_ok());
+        assert!(application(&json!({"id":"cmd-10","command":{"type":"reset_sessions","projectId":"p1","confirmed":true}})).is_ok());
+        assert!(application(
+            &json!({"id":"cmd-11","command":{"type":"catalog","projectId":"p1","sessionId":"s1"}})
+        )
+        .is_ok());
+        assert!(application(&json!({"id":"cmd-12","command":{"type":"read_history","projectId":"p1","sessionId":"s1"}})).is_ok());
+
+        for invalid in [
+            json!({"id":"bad-1","command":{"type":"stop_session","projectId":"p1","sessionId":123}}),
+            json!({"id":"bad-2","command":{"type":"send_message","projectId":"p1","issueId":456,"mode":"codex","input":[]}}),
+            json!({"id":"bad-3","command":{"type":"send_message","projectId":"p1","nodeId":"n1","mode":"codex","input":[]}}),
+            json!({"id":"bad-4","command":{"type":"catalog","projectId":"p1","nodeId":"n1"}}),
+            json!({"id":"bad-5","command":{"type":"read_history","projectId":"p1","nodeId":"n1"}}),
+            json!({"id":"bad-6","command":{"type":"create_project","name":"Demo","root":"G:\\demo","goal":"retired"}}),
+        ] {
+            assert!(
+                application(&invalid).is_err(),
+                "expected error for {invalid}"
+            );
+        }
+
+        for retired in [
+            "save_edge",
+            "save_edge_layout",
+            "delete_edge",
+            "save_node",
+            "delete_node",
+            "move_node",
+            "move_nodes",
+            "save_group",
+            "delete_group",
+            "save_review_policy",
+            "template_setup",
+            "configure_template",
+            "reset_workflow",
+            "pause",
+            "resume",
+            "stop",
+            "pause_node",
+            "resume_node",
+            "steer_node_message",
+            "create_demo",
+        ] {
+            assert!(
+                application(&json!({"id":"cmd-x","command":{"type":retired,"projectId":"p1"}}))
+                    .is_err(),
+                "retired command {retired} must be rejected"
+            );
+        }
     }
 }

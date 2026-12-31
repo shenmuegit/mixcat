@@ -74,7 +74,7 @@ impl AgentId {
     }
 
     pub fn is_valid_mode(mode: &str) -> bool {
-        mode == "demo" || Self::parse(mode).is_some()
+        Self::parse(mode).is_some()
     }
 
     pub fn is_native_mode(mode: &str) -> bool {
@@ -207,7 +207,7 @@ pub trait AgentSession: Send + Sync {
     fn respond(&self, token: &AgentRequestToken, result: Value) -> Result<(), AgentError>;
     fn reject_request(&self, token: &AgentRequestToken, message: &str);
     fn catalog(&self, root: &Path, reload: bool) -> Result<Value, String>;
-    fn read_history(&self, state: &mut Value, node_id: &str) -> Result<bool, String>;
+    fn read_history(&self, state: &mut Value, session_id: &str) -> Result<bool, String>;
     fn check_thread_idle(&self, thread_id: &str) -> Result<(), String>;
     fn close(&self) -> Result<(), String>;
 

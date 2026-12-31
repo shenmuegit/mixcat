@@ -84,14 +84,14 @@ impl PanelHost {
         }
         result
     }
-    fn binding(&self, project: &str, node: &str, generation: u64) -> Result<bool, String> {
+    fn binding(&self, project: &str, session: &str, generation: u64) -> Result<bool, String> {
         let state = self.inner.lock().map_err(|_| "面板状态不可用。")?;
         Ok(!state.closed
             && state.selected(project)
-            && state.scope(project, node).is_ok()
+            && state.scope(project, session).is_ok()
             && state.binding.as_ref().is_some_and(|binding| {
                 binding.project == project
-                    && binding.node == node
+                    && binding.session == session
                     && binding.generation == generation
             }))
     }
@@ -114,34 +114,34 @@ impl PanelHost {
         let server = server.as_ref().unwrap();
         Ok((server.url(&entry, uri)?, server.origin.clone()))
     }
-    fn known_root(&self, project: &str, node: &str) -> Result<std::path::PathBuf, String> {
+    fn known_root(&self, project: &str, session: &str) -> Result<std::path::PathBuf, String> {
         let state = self.inner.lock().map_err(|_| "面板状态不可用。")?;
         if state.closed {
             return Err("面板已关闭。".into());
         }
-        state.scope(project, node)
+        state.scope(project, session)
     }
 }
 fn known_root(
     workbench: &Mutex<Workbench>,
     project: &str,
-    node: &str,
+    session: &str,
 ) -> Result<std::path::PathBuf, String> {
     workbench
         .lock()
         .map_err(|_| "工作台状态不可用。")?
         .scope
-        .known_node(project, node)
+        .known_session(project, session)
         .cloned()
-        .ok_or("面板必须属于已打开项目的会话节点。".into())
+        .ok_or("面板必须属于已打开项目的执行会话。".into())
 }
 fn same_root(
     workbench: &Mutex<Workbench>,
     project: &str,
-    node: &str,
+    session: &str,
     root: &std::path::Path,
 ) -> Result<(), String> {
-    if known_root(workbench, project, node)? != root {
+    if known_root(workbench, project, session)? != root {
         return Err("项目已切换。".into());
     }
     Ok(())
@@ -149,7 +149,7 @@ fn same_root(
 fn current_root(
     workbench: &Mutex<Workbench>,
     project: &str,
-    node: &str,
+    session: &str,
 ) -> Result<std::path::PathBuf, String> {
     let state = workbench.lock().map_err(|_| "工作台状态不可用。")?;
     if state.scope.selected.as_deref() != Some(project) {
@@ -157,9 +157,9 @@ fn current_root(
     }
     state
         .scope
-        .known_node(project, node)
+        .known_session(project, session)
         .cloned()
-        .ok_or("面板必须属于已打开项目的会话节点。".into())
+        .ok_or("面板必须属于已打开项目的执行会话。".into())
 }
 pub fn preview_protocol<R: tauri::Runtime>(
     context: tauri::UriSchemeContext<'_, R>,
@@ -191,9 +191,9 @@ pub async fn panel_command(
         return Err("面板请求不正确。".into());
     }
     let project = command["projectId"].as_str().unwrap_or_default();
-    let node = command["nodeId"].as_str().unwrap_or_default();
-    let root = known_root(&workbench, project, node)?;
-    if state.known_root(project, node)? != root {
+    let session = command["sessionId"].as_str().unwrap_or_default();
+    let root = known_root(&workbench, project, session)?;
+    if state.known_root(project, session)? != root {
         return Err("项目已切换。".into());
     }
     let host = state.inner().clone();
@@ -216,13 +216,13 @@ pub async fn choose_panel_file(
     state: State<'_, PanelHost>,
     workbench: State<'_, Mutex<Workbench>>,
     project_id: String,
-    node_id: String,
+    session_id: String,
     generation: Value,
 ) -> Result<Option<String>, String> {
     allow_workbench(&webview)?;
-    let root = known_root(&workbench, &project_id, &node_id)?;
+    let root = known_root(&workbench, &project_id, &session_id)?;
     let generation = policy::generation(&generation)?;
-    if !state.binding(&project_id, &node_id, generation)? {
+    if !state.binding(&project_id, &session_id, generation)? {
         return Ok(None);
     }
     state.hide(&app)?;
@@ -233,8 +233,11 @@ pub async fn choose_panel_file(
         .set_parent(&window)
         .pick_file()
         .await;
-    if !state.binding(&project_id, &node_id, generation)?
-        || known_root(&workbench, &project_id, &node_id).ok().as_ref() != Some(&root)
+    if !state.binding(&project_id, &session_id, generation)?
+        || known_root(&workbench, &project_id, &session_id)
+            .ok()
+            .as_ref()
+            != Some(&root)
     {
         return Ok(None);
     }
@@ -252,14 +255,14 @@ pub async fn choose_attachments(
     state: State<'_, PanelHost>,
     workbench: State<'_, Mutex<Workbench>>,
     project_id: String,
-    node_id: String,
+    session_id: String,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
-    let root = known_root(&workbench, &project_id, &node_id)?;
+    let root = known_root(&workbench, &project_id, &session_id)?;
     state.hide(&app)?;
     let window = app.get_window("main").ok_or("主工作台已关闭。")?;
     let selection = rfd::AsyncFileDialog::new()
-        .set_title("添加节点会话附件")
+        .set_title("添加会话附件")
         .set_directory(&root)
         .set_parent(&window)
         .pick_files()
@@ -267,17 +270,21 @@ pub async fn choose_attachments(
     let Some(selection) = selection else {
         return Ok(json!([]));
     };
-    same_root(&workbench, &project_id, &node_id, &root)?;
+    same_root(&workbench, &project_id, &session_id, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut inputs = Vec::new();
         for selected in selection {
             same_root(
                 &app.state::<Mutex<Workbench>>(),
                 &project_id,
-                &node_id,
+                &session_id,
                 &root,
             )?;
-            inputs.push(files::import_attachment(&root, selected.path(), &node_id)?);
+            inputs.push(files::import_attachment(
+                &root,
+                selected.path(),
+                &session_id,
+            )?);
         }
         Ok::<_, String>(json!(inputs))
     })
@@ -291,20 +298,20 @@ pub async fn preview_attachment(
     _state: State<'_, PanelHost>,
     workbench: State<'_, Mutex<Workbench>>,
     project_id: String,
-    node_id: String,
+    session_id: String,
     artifact_id: Value,
     thumbnail: Value,
 ) -> Result<Value, String> {
     allow_workbench(&webview)?;
-    let root = current_root(&workbench, &project_id, &node_id)?;
+    let root = current_root(&workbench, &project_id, &session_id)?;
     let checked = root.clone();
-    let node = node_id.clone();
+    let session = session_id.clone();
     let preview = tauri::async_runtime::spawn_blocking(move || {
-        files::attachment_preview(&checked, &node, &artifact_id, thumbnail == true)
+        files::attachment_preview(&checked, &session, &artifact_id, thumbnail == true)
     })
     .await
     .map_err(|error| error.to_string())??;
-    if current_root(&workbench, &project_id, &node_id)? != root {
+    if current_root(&workbench, &project_id, &session_id)? != root {
         return Err("附件预览必须属于当前项目。".into());
     }
     Ok(preview)

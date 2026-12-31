@@ -3,14 +3,56 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import App from '../src/renderer/App.js';
-import { Workbench } from '../src/renderer/Workbench.js';
 import { ConversationFeed } from '../src/renderer/Conversation.js';
-import type { NodeView, ProjectSnapshot, TaskView } from '../src/shared/types.js';
+import { SessionPane } from '../src/renderer/SessionPane.js';
+import type { ProjectSnapshot, SessionView, TaskView } from '../src/shared/types.js';
 
-const node: NodeView = { id: 'one', name: 'First', instructions: '', tools: [], resultSchema: {}, position: { x: 0, y: 0 }, revision: 1, threadId: null, status: 'idle' };
-const project: ProjectSnapshot = { project: { id: 'p', name: 'Project', root: 'G:/fixture', goal: 'Goal', status: 'idle', mode: 'codex', updatedAt: '' }, nodes: [node], tasks: [], handoffs: [], activities: [] };
-function workbench(snapshot: ProjectSnapshot) {
-  return renderToStaticMarkup(createElement(Workbench, { snapshot, runtime: null, execute: async () => null, busy: false, error: null, onError() {} }));
+const session: SessionView = {
+  id: 'one',
+  kind: 'chat',
+  primaryIssueId: null,
+  name: 'First',
+  instructions: '',
+  tools: [],
+  revision: 1,
+  nativeThreadId: null,
+  status: 'idle',
+  createdAt: '2026-12-31T00:00:00Z',
+  updatedAt: '2026-12-31T00:00:00Z',
+};
+const project: ProjectSnapshot = {
+  project: { id: 'p', name: 'Project', root: 'G:/fixture', status: 'idle', mode: 'codex', updatedAt: '' },
+  sessions: [session],
+  tasks: [],
+  activities: [],
+};
+function renderSession(snapshot: ProjectSnapshot) {
+  return renderToStaticMarkup(createElement(SessionPane, {
+    snapshot,
+    sessionId: snapshot.sessions[0]?.id ?? null,
+    runtime: null,
+    execute: async () => null,
+    busy: false,
+    error: null,
+    onError() {},
+  }));
+}
+
+function makeTask(id: string, status: TaskView['status']): TaskView {
+  return {
+    id,
+    sessionId: session.id,
+    instruction: 'check',
+    status,
+    turnId: null,
+    nativeThreadId: null,
+    attempt: 1,
+    input: null,
+    result: null,
+    error: null,
+    createdAt: '2026-12-31T00:00:00Z',
+    finishedAt: null,
+  };
 }
 
 test('settings navigation is available before any project is opened', () => {
@@ -46,33 +88,63 @@ test('workspace modules use distinct font-independent SVG icons at the same size
   }
   assert.equal(paths.size, 7, 'each module has a distinct shape');
 });
-test('selected idle node exposes run controls without a delete or login button in the drawer', () => {
-  const html = workbench(project);
-  assert.match(html, /<button[^>]*>暂停节点<\/button>/);
-  assert.match(html, /<button[^>]*>启用节点<\/button>/);
-  assert.doesNotMatch(html, /<button[^>]*>(?:删除节点|登录)<\/button>/);
+
+test('selected idle session exposes run controls and idle management controls without a login button', () => {
+  const html = renderSession(project);
+  assert.match(html, /<button[^>]*>暂停<\/button>/);
+  assert.match(html, /<button[^>]*>启用<\/button>/);
+  assert.match(html, /<button[^>]*>重命名<\/button>/);
+  assert.match(html, /<button[^>]*>删除会话<\/button>/);
+  assert.doesNotMatch(html, /<button[^>]*>登录<\/button>/);
 });
-test('task and approval states keep deletion actions and their explanations out of the drawer', () => {
-  for (const status of ['running', 'paused', 'queued', 'waiting_source', 'needs_reconciliation'] as const) {
-    const html = workbench({ ...project, tasks: [{ id: status, nodeId: node.id, status } as TaskView] });
-    assert.doesNotMatch(html, /删除节点|节点仍有未完成任务/, status);
+
+test('active task and approval states disable session deletion and rename while keeping completed sessions deletable', () => {
+  for (const status of ['running', 'paused', 'queued', 'waiting_review', 'needs_reconciliation'] as const) {
+    const html = renderSession({ ...project, tasks: [makeTask(status, status)] });
+    assert.match(html, /<button[^>]*disabled=""[^>]*>删除会话<\/button>/, status);
+    assert.match(html, /<button[^>]*disabled=""[^>]*>重命名<\/button>/, status);
   }
-  const awaitingApproval = workbench({ ...project, requests: [{ key: 'approval', nodeId: node.id } as any] });
-  assert.doesNotMatch(awaitingApproval, /删除节点|节点仍有原生请求待回应/);
-  assert.match(awaitingApproval, /<header class="project-header">.*?1 个请求待回应.*?<\/header>/);
-  assert.doesNotMatch(workbench({ ...project, tasks: [{ nodeId: node.id, status: 'completed' } as TaskView] }), /删除节点/);
+  const awaitingApproval = renderSession({
+    ...project,
+    requests: [{
+      key: 'approval',
+      id: 'approval',
+      projectId: 'p',
+      sessionId: session.id,
+      method: 'item/commandExecution/requestApproval',
+      params: { command: 'git status' },
+    }],
+  });
+  assert.match(awaitingApproval, /<button[^>]*disabled=""[^>]*>删除会话<\/button>/);
+  assert.doesNotMatch(renderSession({ ...project, tasks: [makeTask('done', 'completed')] }), /<button[^>]*disabled=""[^>]*>删除会话<\/button>/);
 });
-test('empty workflow keeps canvas operations available without adding toolbar buttons', () => {
-  const html = workbench({ ...project, nodes: [] });
-  const header = html.match(/<header class="project-header">.*?<\/header>/)?.[0] ?? '';
-  assert.doesNotMatch(header, /添加节点|项目会话历史/);
-  assert.match(header, /停止本轮<\/button>(?:<\/div>)?<button[^>]*>重置工作流<\/button>/);
-  assert.match(html, /工作流画布，Shift\+F10 打开画布菜单/);
-  assert.match(html, /添加一个会话节点/);
-  assert.doesNotMatch(html, /删除节点/);
+
+test('empty session selection shows guidance instead of deleted canvas controls', () => {
+  const html = renderSession({ ...project, sessions: [] });
+  assert.match(html, /选择或新建一个会话/);
+  assert.doesNotMatch(html, /工作流画布|添加一个会话节点|重置工作流/);
 });
-test('project history identifies archived nodes even when native output includes an author name', () => {
-  const html = renderToStaticMarkup(createElement(ConversationFeed, { entries: [{ id: 'entry', seq: 1, nodeId: node.id, taskId: null, threadId: 'thread', turnId: null, itemId: null, direction: 'output', source: { kind: 'node', name: 'Native author' }, text: 'Saved original', content: null, createdAt: '' }], nodes: [{ ...node, name: 'First（已移除）' }], projectTimeline: true, onOpen() {} }));
+
+test('project history identifies archived sessions even when native output includes an author name', () => {
+  const html = renderToStaticMarkup(createElement(ConversationFeed, {
+    entries: [{
+      id: 'entry',
+      seq: 1,
+      sessionId: session.id,
+      taskId: null,
+      nativeThreadId: 'thread',
+      turnId: null,
+      itemId: null,
+      direction: 'output',
+      source: { kind: 'session', sessionId: session.id, name: 'Native author' },
+      text: 'Saved original',
+      content: null,
+      createdAt: '',
+    }],
+    sessions: [{ ...session, name: 'First（已移除）' }],
+    projectTimeline: true,
+    onOpen() {},
+  }));
   assert.match(html, /First（已移除）/);
   assert.match(html, /Native author/);
 });

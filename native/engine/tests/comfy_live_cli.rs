@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[path = "../../desktop/src/maintenance/proof.rs"]
 mod proof;
 #[path = "../../desktop/src/maintenance/vendor.rs"]
@@ -62,19 +63,19 @@ fn model_proof_rechecks_committed_receipts_turn_identity_and_native_png_bytes() 
     .unwrap();
     let run =
         json!({"status":"committed","result":{"id":"run","requestId":"queue","promptId":"prompt"}});
-    let intent = json!({"runId":"run","payload":{"prompt_id":"prompt"},"actor":{"kind":"codex","nodeId":"comfy-assistant","threadId":"thread","turnId":"turn","callId":"call"}});
+    let intent = json!({"runId":"run","payload":{"prompt_id":"prompt"},"actor":{"kind":"codex","sessionId":"comfy-assistant","nativeThreadId":"thread","turnId":"turn","callId":"call"}});
     db.execute(
         "INSERT INTO operations VALUES('queue','run',?,?)",
         [run.to_string(), intent.to_string()],
     )
     .unwrap();
-    let task = json!({"threadId":"thread","turnId":"turn"});
+    let task = json!({"nativeThreadId":"thread","turnId":"turn"});
     let captured = proof::receipts(&root, "p", &task, &[]).unwrap();
     assert_eq!(captured["run"]["submission"]["actor"]["callId"], "call");
     assert!(proof::receipts(
         &root,
         "p",
-        &json!({"threadId":"thread","turnId":"other"}),
+        &json!({"nativeThreadId":"thread","turnId":"other"}),
         &[]
     )
     .is_err());

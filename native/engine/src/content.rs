@@ -60,7 +60,7 @@ impl Workflow {
             return Ok(());
         }
         let owner = Self::own(engine, workbench, project)?;
-        if owner.preparing || owner.execution_error.is_some() {
+        if owner.execution_error.is_some() {
             return Ok(());
         }
         if pending {
@@ -70,8 +70,16 @@ impl Workflow {
             if documents::has_pending(root(owner.state())?)? {
                 break;
             }
-            let input = json!({"request_id":crate::registration::id()?,"operation":"edit","id":item["id"],"expected_revision":item["revision"],
-                "expected_hash":item["fileHash"],"nameFromTitle":true,"title":item["title"],"reason":"同步旧版自动生成的文件名"});
+            let input = json!({
+                "request_id": crate::registration::id()?,
+                "operation": "edit",
+                "id": item["id"],
+                "expected_revision": item["revision"],
+                "expected_hash": item["fileHash"],
+                "nameFromTitle": true,
+                "title": item["title"],
+                "reason": "同步旧版自动生成的文件名"
+            });
             if let Err(error) = owner.update_item(&input, &json!({"kind":"user"}), true, None) {
                 eprintln!(
                     "旧版文档 {} 的文件名未同步，{}",
@@ -98,15 +106,12 @@ impl Workflow {
         align: bool,
         source: Option<usize>,
     ) -> Result<Value, Value> {
-        if self.preparing {
-            return Err(invalid("模板能力正在准备，请等待完成后修改或启动项目。"));
-        }
         let current = self.store.candidate();
         let directory = root(&current).map_err(|error| invalid(&error))?;
         let key = format!(
             "{}:{}:{}",
             actor["kind"].as_str().unwrap(),
-            actor["nodeId"].as_str().unwrap_or_default(),
+            actor["sessionId"].as_str().unwrap_or_default(),
             input["request_id"].as_str().unwrap_or_default()
         );
         documents::require_settled(directory, &current, &key).map_err(|error| invalid(&error))?;
@@ -121,7 +126,7 @@ impl Workflow {
                 delivery::require_active(
                     &current,
                     index,
-                    actor["nodeId"].as_str().unwrap(),
+                    actor["sessionId"].as_str().unwrap(),
                     actor["turnId"].as_str().unwrap(),
                 )?;
             }
@@ -174,7 +179,7 @@ impl Workflow {
         &mut self,
         name: &str,
         args: &Value,
-        node: &str,
+        session_id: &str,
         thread: &str,
         turn: &str,
         call: &str,
@@ -182,11 +187,20 @@ impl Workflow {
         let index = if thread.is_empty() && turn.is_empty() {
             None
         } else {
-            Some(delivery::source_index(self.state(), node, thread, turn)?)
+            Some(delivery::source_index(self.state(), session_id, thread, turn)?)
         };
         if name == "update_project_item" {
-            let source=index.filter(|_|!call.is_empty()).ok_or_else(||json!({"code":"PERMISSION_DENIED","message":"写入需要原生会话、轮次和调用标识。"}))?;
-            let actor = json!({"kind":"node","nodeId":node,"taskId":self.state()["tasks"][source]["id"],"threadId":thread,"turnId":turn,"callId":call});
+            let source = index
+                .filter(|_| !call.is_empty())
+                .ok_or_else(|| json!({"code":"PERMISSION_DENIED","message":"写入需要原生会话、轮次和调用标识。"}))?;
+            let actor = json!({
+                "kind": "session",
+                "sessionId": session_id,
+                "taskId": self.state()["tasks"][source]["id"],
+                "nativeThreadId": thread,
+                "turnId": turn,
+                "callId": call
+            });
             return self.update_item(args, &actor, false, Some(source));
         }
         self.observe_documents().map_err(|e| invalid(&e))?;

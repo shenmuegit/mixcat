@@ -1,7 +1,7 @@
 import { createContext } from 'react';
-import type { CommandReceipt, NativeInput } from '../shared/types';
+import type { AppCommand, CommandReceipt, NativeInput } from '../shared/types';
 
-type AttachmentRequest = { projectId: string; nodeId: string; replacementId?: string };
+type AttachmentRequest = { projectId: string; sessionId: string; replacementId?: string };
 export type AttachmentSelection = AttachmentRequest & { sequence: number };
 type AttachmentResult = { type: 'imported'; input: NativeInput[] } | { type: 'failed'; reason: string } | { type: 'cancelled' };
 type AttachmentReceipt = { selection: AttachmentSelection; result: AttachmentResult };
@@ -47,6 +47,16 @@ export class SessionAttachmentImports {
     else this.syncUnsaved(projectId);
   }
 
+  beforeCommand(command: AppCommand, id: string, confirmedReceipt = false) {
+    if (command.type === 'reset_sessions' && !confirmedReceipt) this.beginReset(command.projectId, id);
+  }
+
+  afterCommand(command: AppCommand, id: string) {
+    if (command.type === 'reset_sessions') this.finishReset(command.projectId, id, true);
+    if (command.type === 'delete_project') this.discardProject(command.projectId);
+    if (command.type === 'delete_session') this.discard(command.projectId, command.sessionId);
+  }
+
   beginReset(projectId: string, id: string) {
     if (this.resets.get(projectId)?.id === id) return;
     this.resets.set(projectId, { id, throughSelection: this.sequence });
@@ -77,15 +87,15 @@ export class SessionAttachmentImports {
     this.discard(projectId);
   }
 
-  discard(projectId: string, nodeId?: string, throughSelection = this.sequence) {
-    this.discardMatching(projectId, selection => (nodeId === undefined || selection.nodeId === nodeId)
+  discard(projectId: string, sessionId?: string, throughSelection = this.sequence) {
+    this.discardMatching(projectId, selection => (sessionId === undefined || selection.sessionId === sessionId)
       && selection.sequence <= throughSelection);
   }
 
-  cancelReplacements(projectId: string, nodeId: string, attachments: readonly NativeInput[]) {
+  cancelReplacements(projectId: string, sessionId: string, attachments: readonly NativeInput[]) {
     const artifactIds = new Set(attachments.flatMap(item => item.mixcatAttachment ? [item.mixcatAttachment.artifact_id] : []));
     if (!artifactIds.size) return [];
-    return this.discardMatching(projectId, selection => selection.nodeId === nodeId
+    return this.discardMatching(projectId, selection => selection.sessionId === sessionId
       && selection.replacementId !== undefined && artifactIds.has(selection.replacementId));
   }
 

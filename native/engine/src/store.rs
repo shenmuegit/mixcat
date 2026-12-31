@@ -1,3 +1,4 @@
+pub use crate::state::{PROJECT_SCHEMA_VERSION, PROJECT_STATE_FILE};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use std::{
@@ -169,7 +170,7 @@ impl ProjectStore {
         create: Option<Box<dyn FnOnce() -> Result<Value, String> + '_>>,
     ) -> Result<(Self, bool), StoreError> {
         require_writable(root)?;
-        let file = root.join(".mixcat/state/workflow.sqlite");
+        let file = root.join(PROJECT_STATE_FILE);
         if create.is_some() {
             let parent = root.join(".mixcat/state");
             crate::paths::check_path(&parent).map_err(StoreError::Invalid)?;
@@ -224,24 +225,21 @@ impl ProjectStore {
                 )
             })?;
             let body = initialize().map_err(StoreError::Invalid)?.to_string();
-            crate::state::decode(root, 4, &body).map_err(StoreError::Invalid)?;
+            crate::state::decode(root, PROJECT_SCHEMA_VERSION, &body)
+                .map_err(StoreError::Invalid)?;
             let transaction = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
             transaction.execute(
-                "INSERT INTO project_state(id,schema_version,body) VALUES(1,4,?)",
-                [&body],
+                "INSERT INTO project_state(id,schema_version,body) VALUES(1,?,?)",
+                rusqlite::params![PROJECT_SCHEMA_VERSION, &body],
             )?;
             require_writable(root)?;
             crate::files::database_paths(&file, true).map_err(StoreError::Invalid)?;
             transaction.commit()?;
-            (4, body)
+            (PROJECT_SCHEMA_VERSION, body)
         };
-        let current = if created {
-            crate::state::decode_project(root, schema, &body, false)
-        } else {
-            crate::state::decode(root, schema, &body)
-        }
-        .map_err(StoreError::Invalid)?;
-        let mut store = Self {
+        let current = crate::state::decode_project(root, schema, &body)
+            .map_err(StoreError::Invalid)?;
+        let store = Self {
             root: root.to_path_buf(),
             database,
             _ownership: ownership,
@@ -249,9 +247,6 @@ impl ProjectStore {
             observed_schema: schema,
             current,
         };
-        if schema < 4 {
-            store.commit(store.current.clone())?;
-        }
         Ok((store, created))
     }
     pub fn current(&self) -> &Value {
@@ -337,20 +332,29 @@ impl ProjectStore {
     /// Publishes a candidate to the owner only after its conditional transaction commits.
     pub fn commit(&mut self, candidate: Value) -> Result<(), StoreError> {
         require_writable(&self.root)?;
-        let current = crate::state::decode_project(&self.root, 4, &candidate.to_string(), false)
-            .map_err(StoreError::Invalid)?;
+        let current = crate::state::decode_project(
+            &self.root,
+            PROJECT_SCHEMA_VERSION,
+            &candidate.to_string(),
+        )
+        .map_err(StoreError::Invalid)?;
         let body = current.to_string();
-        if body == self.observed_body && self.observed_schema == 4 {
+        if body == self.observed_body && self.observed_schema == PROJECT_SCHEMA_VERSION {
             return Ok(());
         }
-        crate::files::database_paths(&self.root.join(".mixcat/state/workflow.sqlite"), true)
+        crate::files::database_paths(&self.root.join(PROJECT_STATE_FILE), true)
             .map_err(StoreError::Invalid)?;
         let transaction = self
             .database
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changes = transaction.execute(
-            "UPDATE project_state SET schema_version=4,body=? WHERE id=1 AND body=?",
-            [&body, &self.observed_body],
+            "UPDATE project_state SET schema_version=?,body=? WHERE id=1 AND schema_version=? AND body=?",
+            rusqlite::params![
+                PROJECT_SCHEMA_VERSION,
+                &body,
+                self.observed_schema,
+                &self.observed_body
+            ],
         )?;
         if changes != 1 {
             return Err(StoreError::Stale);
@@ -358,7 +362,7 @@ impl ProjectStore {
         require_writable(&self.root)?;
         transaction.commit()?;
         self.observed_body = body;
-        self.observed_schema = 4;
+        self.observed_schema = PROJECT_SCHEMA_VERSION;
         self.current = current;
         Ok(())
     }

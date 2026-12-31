@@ -15,7 +15,7 @@ if (relative(allowed, dirname(fixture)) !== '' || !/^case-[a-f0-9]{32}$/.test(ba
 const workbench = ensureProjectDirectory(join(fixture, 'workbench'));
 const root = ensureProjectDirectory(join(fixture, 'project'));
 const identity = lstatSync(root, { bigint: true });
-const db = new DatabaseSync(join(root, '.mixcat/state/workflow.sqlite'), { readOnly: true });
+const db = new DatabaseSync(join(root, '.mixcat/state/project.sqlite'), { readOnly: true });
 const row = db.prepare('SELECT schema_version,body FROM project_state WHERE id=1').get()!;
 db.close();
 const key = randomUUID();

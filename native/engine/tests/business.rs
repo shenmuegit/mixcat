@@ -1,5 +1,6 @@
 #[allow(dead_code)]
 mod support;
+use mixcat_engine::state::{COMFY_TOOLS, SESSION_TOOLS};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -37,50 +38,80 @@ fn ok(engine: &Engine, key: &str, command: Value) -> Value {
     assert!(response["error"].is_null(), "{key}: {}", response["error"]);
     response["result"].take()
 }
-fn comparable(mut selected: Value) -> Value {
-    for key in ["id", "updatedAt", "root"] {
-        selected["project"].as_object_mut().unwrap().remove(key);
-    }
-    selected
-}
 
 #[test]
-fn original_project_templates_match_including_layout_and_existing_files() {
-    let examples =
-        serde_json::from_str::<Value>(include_str!("records/business-templates.json")).unwrap();
+fn create_project_initializes_default_or_comfy_session_and_discovers_existing_documents() {
     let root = directory();
     let engine = Engine::start(&root);
-    for (template, original) in examples.as_object().unwrap() {
-        let project = root.join(template);
-        fs::create_dir(&project).unwrap();
-        let existing = project.join("docs/design/requirements.md");
-        if template == "web-product" {
-            fs::create_dir_all(existing.parent().unwrap()).unwrap();
-            fs::write(&existing, "existing text").unwrap();
-        }
-        let mut command =
-            json!({"type":"create_project","name":"__MIXCAT_PROJECT_NAME__","root":project});
-        match template.as_str() {
-            "demo" => command = json!({"type":"create_demo"}),
-            "default" => {}
-            _ => command["template"] = json!(template),
-        }
-        let reply = ok(&engine, template, command);
-        let actual = comparable(reply["snapshot"]["selected"].clone());
-        let reference = comparable(original.clone());
-        for key in reference.as_object().unwrap().keys() {
-            assert_eq!(actual[key], reference[key], "{template} {key}");
-        }
-        assert_eq!(actual, reference);
-        if template == "web-product" {
-            assert_eq!(fs::read_to_string(&existing).unwrap(), "existing text");
-            assert!(
-                fs::read_to_string(project.join(".planning/mvp-001/task_plan.md"))
-                    .unwrap()
-                    .contains("__MIXCAT_PROJECT_NAME__")
-            );
-        }
-    }
+
+    // 1. Default project with pre-existing Markdown document on disk.
+    let default_dir = root.join("default-project");
+    let existing_doc = default_dir.join("docs/design/requirements.md");
+    fs::create_dir_all(existing_doc.parent().unwrap()).unwrap();
+    fs::write(&existing_doc, "existing text").unwrap();
+
+    let created = ok(
+        &engine,
+        "create-default",
+        json!({"type":"create_project","name":"统一工作台项目","root":default_dir}),
+    );
+    assert_eq!(created["projectCreated"], true);
+    let selected = &created["snapshot"]["selected"];
+    let default_id = selected["project"]["id"].as_str().unwrap();
+    assert_eq!(selected["project"]["name"], "统一工作台项目");
+    assert_eq!(selected["project"]["mode"], "codex");
+    assert!(selected["project"].get("template").is_none());
+    assert!(selected.get("nodes").is_none());
+    assert!(selected.get("edges").is_none());
+    assert!(selected.get("groups").is_none());
+    assert!(selected.get("reviewPolicy").is_none());
+
+    let sessions = selected["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0]["id"], "default-session");
+    assert_eq!(sessions[0]["kind"], "chat");
+    assert_eq!(sessions[0]["primaryIssueId"], Value::Null);
+    assert_eq!(sessions[0]["tools"], json!(SESSION_TOOLS));
+    assert_eq!(sessions[0]["nativeThreadId"], Value::Null);
+    assert_eq!(sessions[0]["historyPending"], false);
+    assert_eq!(fs::read_to_string(&existing_doc).unwrap(), "existing text");
+    assert_eq!(selected["managementRevision"], 1);
+
+    let docs = ok(
+        &engine,
+        "discover-docs",
+        json!({"type":"search_project_items","projectId":default_id,"query":{"kind":"document"}}),
+    );
+    assert_eq!(docs["projectItems"]["total"], 1);
+    assert_eq!(
+        docs["projectItems"]["items"][0]["path"],
+        "docs/design/requirements.md"
+    );
+
+    // 2. ComfyUI project initializes comfy-assistant with SESSION_TOOLS + COMFY_TOOLS.
+    let comfy_dir = root.join("comfy-project");
+    fs::create_dir(&comfy_dir).unwrap();
+    let comfy_created = ok(
+        &engine,
+        "create-comfy",
+        json!({"type":"create_project","name":"Comfy 工作台","root":comfy_dir,"template":"comfyui"}),
+    );
+    let comfy_selected = &comfy_created["snapshot"]["selected"];
+    assert_eq!(comfy_selected["project"]["template"], "comfyui");
+    let comfy_sessions = comfy_selected["sessions"].as_array().unwrap();
+    assert_eq!(comfy_sessions.len(), 1);
+    assert_eq!(comfy_sessions[0]["id"], "comfy-assistant");
+    assert_eq!(comfy_sessions[0]["kind"], "comfy");
+    let expected_comfy_tools: Vec<&str> = SESSION_TOOLS
+        .iter()
+        .chain(COMFY_TOOLS.iter())
+        .copied()
+        .collect();
+    assert_eq!(comfy_sessions[0]["tools"], json!(expected_comfy_tools));
+
+    // 3. Retired create_demo command is rejected.
+    let demo_rejected = send(&engine, "demo", json!({"type":"create_demo"}));
+    assert!(demo_rejected["error"].is_string(), "{demo_rejected}");
 }
 
 #[test]
@@ -116,12 +147,7 @@ fn damaged_project_cannot_be_recreated_and_is_not_discarded_when_registering_ano
 }
 
 #[test]
-fn create_rename_and_reopen_match_the_original_public_commands() {
-    let original =
-        serde_json::from_str::<Value>(include_str!("records/business-cases.json")).unwrap();
-    assert_eq!(original["first"]["projectCreated"], true);
-    assert_eq!(original["renamed"]["selected"]["project"]["name"], "新名称");
-    assert!(original["invalid"]["error"].is_string());
+fn create_rename_and_reopen_match_the_public_session_commands() {
     let root = directory();
     let project = root.join("项目 空间");
     fs::create_dir(&project).unwrap();
@@ -131,25 +157,27 @@ fn create_rename_and_reopen_match_the_original_public_commands() {
     assert_eq!(first["projectCreated"], true);
     let selected = &first["snapshot"]["selected"];
     let id = selected["project"]["id"].as_str().unwrap();
-    assert_eq!(
-        comparable(selected.clone()),
-        comparable(original["first"]["selected"].clone())
-    );
+    assert_eq!(selected["project"]["name"], "业务项目");
+    assert_eq!(selected["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(selected["sessions"][0]["id"], "default-session");
     assert_eq!(ok(&engine, "first", create.clone()), first);
     let invalid = send(
         &engine,
         "invalid",
         json!({"type":"rename_project","projectId":id,"name":" "}),
     );
-    assert_eq!(invalid["error"], original["invalid"]["error"]);
+    assert_eq!(
+        invalid["error"],
+        "项目名称不能为空，且不能超过 100 个字符。"
+    );
     let renamed = ok(
         &engine,
         "rename",
         json!({"type":"rename_project","projectId":id,"name":"  新名称  "}),
     );
     assert_eq!(
-        comparable(renamed["snapshot"]["selected"].clone()),
-        comparable(original["renamed"]["selected"].clone())
+        renamed["snapshot"]["selected"]["project"]["name"],
+        "新名称"
     );
     let again = ok(&engine, "again", create);
     assert_eq!(again["projectCreated"], false);
@@ -159,17 +187,17 @@ fn create_rename_and_reopen_match_the_original_public_commands() {
         send(
             &engine,
             "reset",
-            json!({"type":"reset_workflow","projectId":id,"confirmed":false})
+            json!({"type":"reset_sessions","projectId":id,"confirmed":false})
         )["error"],
-        original["reset"]["error"]
+        "重置前请明确确认清空全部执行会话，此操作不可撤销。"
     );
     assert_eq!(
         send(
             &engine,
             "unknown",
-            json!({"type":"read_history","projectId":id,"nodeId":"missing"})
+            json!({"type":"read_history","projectId":id,"sessionId":"missing"})
         )["error"],
-        original["emptyHistory"]["error"]
+        "会话不存在。"
     );
     drop(engine);
     let next = Engine::start(&root);
@@ -214,7 +242,7 @@ fn wait_for(
             "timed out: {}",
             snapshot["selected"]["tasks"]
         );
-        let result=engine.request(json!({"id":"update","projectId":project,"subscribe":true,"generation":snapshot["generation"],"revision":snapshot["revision"]}));
+        let result = engine.request(json!({"id":"update","projectId":project,"subscribe":true,"generation":snapshot["generation"],"revision":snapshot["revision"]}));
         if result["result"].is_object() {
             snapshot = result["result"]["snapshot"].clone();
         }
@@ -231,12 +259,12 @@ fn original_thread_dispatch_history_and_confirmed_reset_use_the_same_project() {
     let id = "project-fixture";
     let connected = ok(&engine, "connect", json!({"type":"connect","projectId":id}));
     assert_eq!(connected["snapshot"]["runtime"]["connected"], true);
-    let message = json!({"type":"send_message","projectId":id,"nodeId":"node-review","mode":"codex","input":[{"type":"text","text":"继续核对"}]});
+    let message = json!({"type":"send_message","projectId":id,"sessionId":"default-session","mode":"codex","input":[{"type":"text","text":"继续核对"}]});
     let started = ok(&engine, "send", message.clone());
     wait_for(&engine, id, started["snapshot"].clone(), |s| {
         s["tasks"][1]["turnId"] == "turn-1"
     });
-    let reset = json!({"type":"reset_workflow","projectId":id,"confirmed":true});
+    let reset = json!({"type":"reset_sessions","projectId":id,"confirmed":true});
     let denied = send(&engine, "early", reset.clone());
     assert!(denied["error"].as_str().unwrap().contains("未完成任务"));
     fs::write(project.join("release-turn"), "").unwrap();
@@ -244,10 +272,10 @@ fn original_thread_dispatch_history_and_confirmed_reset_use_the_same_project() {
         s["tasks"][1]["status"] == "completed"
     });
     assert_eq!(
-        finished["selected"]["tasks"][1]["threadId"],
+        finished["selected"]["tasks"][1]["nativeThreadId"],
         "thread-existing"
     );
-    let read = json!({"type":"read_history","projectId":id,"nodeId":"node-review"});
+    let read = json!({"type":"read_history","projectId":id,"sessionId":"default-session"});
     for key in ["history", "again"] {
         let reply = ok(&engine, key, read.clone());
         assert_eq!(reply["historyPending"], false);
@@ -268,18 +296,24 @@ fn original_thread_dispatch_history_and_confirmed_reset_use_the_same_project() {
     let state = &cleared["snapshot"]["selected"];
     assert_eq!(state["tasks"], json!([]));
     assert_eq!(state["conversation"], json!([]));
-    assert_eq!(state["nodes"][0]["threadId"], Value::Null);
-    assert_eq!(state["nodes"][0]["id"], "node-review");
+    assert_eq!(state["sessions"][0]["nativeThreadId"], Value::Null);
+    assert_eq!(state["sessions"][0]["id"], "default-session");
     assert_eq!(ok(&engine, "empty", read)["historyPending"], false);
     let next = ok(&engine, "after", message);
     let later = wait_for(&engine, id, next["snapshot"].clone(), |s| {
         s["tasks"][0]["status"] == "completed"
     });
-    assert_eq!(later["selected"]["tasks"][0]["threadId"], "thread-new");
+    assert_eq!(
+        later["selected"]["tasks"][0]["nativeThreadId"],
+        "thread-new"
+    );
     drop(engine);
     let previous = reopen(&root, id);
     assert_eq!(previous["selected"]["tasks"].as_array().unwrap().len(), 1);
-    assert_eq!(previous["selected"]["tasks"][0]["threadId"], "thread-new");
+    assert_eq!(
+        previous["selected"]["tasks"][0]["nativeThreadId"],
+        "thread-new"
+    );
 }
 
 #[test]
@@ -305,13 +339,13 @@ fn a_new_project_can_ask_for_a_decision_then_resume_on_its_own_thread() {
     let catalog = ok(
         &engine,
         "catalog",
-        json!({"type":"catalog","projectId":id,"nodeId":"plan"}),
+        json!({"type":"catalog","projectId":id,"sessionId":"default-session"}),
     );
     assert_eq!(catalog["catalog"]["models"][0]["id"], "fixture");
     let first = ok(
         &engine,
         "send",
-        json!({"type":"send_message","mode":"codex","projectId":id,"nodeId":"plan","input":[{"type":"text","text":"请确认格式"}]}),
+        json!({"type":"send_message","mode":"codex","projectId":id,"sessionId":"default-session","input":[{"type":"text","text":"请确认格式"}]}),
     );
     let asked = wait_for(&engine, id, first["snapshot"].clone(), |s| {
         s["tasks"][0]["status"] != "queued" && s["tasks"][0]["status"] != "running"
@@ -324,9 +358,9 @@ fn a_new_project_can_ask_for_a_decision_then_resume_on_its_own_thread() {
         fs::read_to_string(project.join("edge-failure"))
     );
     assert_eq!(state["humanReviews"].as_array().unwrap().len(), 1);
-    assert_eq!(state["edges"].as_array().unwrap().len(), 1);
-    assert_eq!(state["nodes"][0]["status"], "blocked");
+    assert_eq!(state["sessions"][0]["status"], "blocked");
     let review = &state["humanReviews"][0];
+    assert_eq!(review["kind"], "question");
     assert_eq!(
         review["id"],
         fs::read_to_string(project.join("submitted")).unwrap()
@@ -348,8 +382,8 @@ fn a_new_project_can_ask_for_a_decision_then_resume_on_its_own_thread() {
         fs::read_to_string(project.join("edge-failure"))
     );
     assert_eq!(
-        result["selected"]["tasks"][1]["threadId"],
-        review["threadId"]
+        result["selected"]["tasks"][1]["nativeThreadId"],
+        review["nativeThreadId"]
     );
     assert_eq!(result["selected"]["tasks"][1]["turnId"], "turn-2");
     assert_eq!(ok(&engine, "answer", decision), admitted);
@@ -360,133 +394,122 @@ fn a_new_project_can_ask_for_a_decision_then_resume_on_its_own_thread() {
         "选 B"
     );
     assert_eq!(reopened["selected"]["tasks"].as_array().unwrap().len(), 2);
-    assert_eq!(reopened["selected"]["edges"][0]["id"], "plan-write");
 }
 
 #[test]
-fn demonstration_finishes_the_revision_cycle_without_an_account() {
+fn session_crud_preserves_revisions_and_survives_engine_reopen() {
     let root = directory();
-    let engine = Engine::start(&root);
-    let project = ok(&engine, "demo", json!({"type":"create_demo"}));
-    let id = project["snapshot"]["selected"]["project"]["id"]
-        .as_str()
-        .unwrap();
-    let started = ok(
-        &engine,
-        "run",
-        json!({"type":"start","mode":"demo","projectId":id,"nodeId":"plan","instruction":"整理上线清单"}),
-    );
-    let finished = wait_for(&engine, id, started["snapshot"].clone(), |s| {
-        s["project"]["status"] == "completed" || s["project"]["status"] == "blocked"
-    });
-    let selected = &finished["selected"];
-    assert_eq!(selected["project"]["mode"], "demo");
-    assert_eq!(
-        selected["messages"].as_array().unwrap().len(),
-        4,
-        "{}",
-        selected["tasks"]
-    );
-    let tasks = selected["tasks"].as_array().unwrap();
-    assert_eq!(tasks.len(), 5);
-    assert!(tasks.iter().all(|t| t["status"] == "completed"));
-    assert_eq!(tasks[2]["threadId"], tasks[4]["threadId"]);
-    assert_eq!(tasks[4]["result"]["verdict"], "approved");
-    let history = ok(
-        &engine,
-        "demo-history",
-        json!({"type":"read_history","projectId":id,"nodeId":"plan"}),
-    );
-    assert_eq!(history["historyPending"], false);
-    drop(engine);
-    let old = reopen(&root, id);
-    assert_eq!(old["selected"]["messages"].as_array().unwrap().len(), 4);
-    assert_eq!(old["selected"]["tasks"][4]["result"]["verdict"], "approved");
-}
-
-#[test]
-fn grouped_workflow_survives_restart_with_its_coordinator_and_edges() {
-    let root = support::fixture("edges");
-    let engine = Engine::start(&root);
-    let project = "project-fixture";
-    let saved = ok(
-        &engine,
-        "group",
-        json!({"type":"save_group","projectId":project,
-        "group":{"id":"team","name":"Review","nodeIds":["node-review","node-write"],
-        "coordinatorNodeId":"node-review","revision":0}}),
-    );
-    let graph = &saved["snapshot"]["selected"];
-    assert_eq!(graph["groups"][0]["coordinatorNodeId"], "node-review");
-    assert_eq!(graph["edges"].as_array().unwrap().len(), 2);
-    drop(engine);
-    let reopened = Engine::start(&root);
-    let reply = ok(
-        &reopened,
-        "snapshot",
-        json!({"type":"snapshot","projectId":project}),
-    );
-    for key in ["nodes", "edges", "groups"] {
-        assert_eq!(reply["snapshot"]["selected"][key], graph[key], "{key}");
-    }
-}
-
-#[test]
-fn workflow_edits_keep_revisions_and_a_fresh_engine_sees_the_committed_graph() {
-    let root = directory();
-    let project = root.join("graph");
+    let project = root.join("sessions");
     fs::create_dir(&project).unwrap();
     let engine = Engine::start(&root);
     let created = ok(
         &engine,
         "create",
-        json!({"type":"create_project","name":"编辑","root":project}),
+        json!({"type":"create_project","name":"会话编辑","root":project}),
     );
     let id = created["snapshot"]["selected"]["project"]["id"]
         .as_str()
         .unwrap();
-    let edit = |key: &str, mut command: Value| {
-        command["projectId"] = json!(id);
-        ok(&engine, key, command)["snapshot"]["selected"].clone()
-    };
-    let added = edit(
-        "new",
-        json!({"type":"save_node","node":{"id":"audit","name":"复核","instructions":"独立核实","revision":0,"position":{"x":10,"y":20},"tools":[],"resultSchema":{}}}),
-    );
-    assert_eq!(added["nodes"][3]["revision"], 1);
-    let edge = json!({"id":"link","revision":0,"sourceNodeId":"review","targetNodeId":"audit","condition":"请复核"});
-    edit("edge", json!({"type":"save_edge","edge":edge}));
-    let rejected = send(
+
+    // Create a second chat session.
+    let added = ok(
         &engine,
-        "stale",
-        json!({"type":"save_edge","projectId":id,"edge":edge}),
+        "add-session",
+        json!({
+            "type": "save_session",
+            "projectId": id,
+            "session": {
+                "id": "audit",
+                "kind": "chat",
+                "primaryIssueId": null,
+                "name": "独立复核",
+                "instructions": "独立核实成果",
+                "revision": 0,
+                "tools": SESSION_TOOLS,
+                "skills": [],
+                "plugins": []
+            }
+        }),
+    )["snapshot"]["selected"]
+        .clone();
+    assert_eq!(added["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(added["sessions"][1]["id"], "audit");
+    assert_eq!(added["sessions"][1]["revision"], 1);
+
+    // Stale revision is rejected cleanly.
+    let stale = send(
+        &engine,
+        "stale-session",
+        json!({
+            "type": "save_session",
+            "projectId": id,
+            "session": {
+                "id": "audit",
+                "kind": "chat",
+                "primaryIssueId": null,
+                "name": "过期编辑",
+                "instructions": "不应覆盖",
+                "revision": 0,
+                "tools": SESSION_TOOLS
+            }
+        }),
     );
-    assert!(rejected["error"].is_string());
-    let group = json!({"id":"group","name":"复核小组","nodeIds":["review","audit"],"coordinatorNodeId":"audit","revision":0});
-    edit("group", json!({"type":"save_group","group":group}));
-    edit(
-        "pos",
-        json!({"type":"move_node","nodeId":"audit","position":{"x":70,"y":80}}),
-    );
-    let moved = edit(
-        "move",
-        json!({"type":"move_nodes","positions":[{"nodeId":"review","position":{"x":11,"y":12}},{"nodeId":"audit","position":{"x":99,"y":100}}]}),
-    );
-    assert_eq!(moved["nodes"][3]["position"], json!({"x":99,"y":100}));
-    assert_eq!(moved["nodes"][3]["revision"], 1);
-    assert_eq!(moved["groups"][0]["coordinatorNodeId"], "audit");
-    edit(
-        "ungroup",
-        json!({"type":"delete_group","groupId":"group","revision":1}),
-    );
-    edit("delete-edge", json!({"type":"delete_edge","edgeId":"link"}));
-    let last = edit("delete", json!({"type":"delete_node","nodeId":"audit"}));
-    assert_eq!(last["archivedNodes"][0]["id"], "audit");
+    assert!(stale["error"].is_string(), "{stale}");
+
+    // Valid revision update increments revision to 2.
+    let updated = ok(
+        &engine,
+        "edit-session",
+        json!({
+            "type": "save_session",
+            "projectId": id,
+            "session": {
+                "id": "audit",
+                "kind": "chat",
+                "primaryIssueId": null,
+                "name": "独立复核 v2",
+                "instructions": "深度核实成果",
+                "revision": 1,
+                "tools": SESSION_TOOLS
+            }
+        }),
+    )["snapshot"]["selected"]
+        .clone();
+    assert_eq!(updated["sessions"][1]["name"], "独立复核 v2");
+    assert_eq!(updated["sessions"][1]["revision"], 2);
+
+    // Reopen fresh engine and verify updated session persisted, then delete it.
     drop(engine);
-    let old = reopen(&root, id);
-    for key in ["archivedNodes", "edges", "groups", "activities"] {
-        assert_eq!(old["selected"][key], last[key]);
-    }
+    let reopened = Engine::start(&root);
+    let snap = ok(
+        &reopened,
+        "snap-after-reopen",
+        json!({"type":"snapshot","projectId":id}),
+    )["snapshot"]["selected"]
+        .clone();
+    assert_eq!(snap["sessions"].as_array().unwrap().len(), 2);
+    assert_eq!(snap["sessions"][1]["name"], "独立复核 v2");
+    assert_eq!(snap["sessions"][1]["revision"], 2);
+
+    let after_delete = ok(
+        &reopened,
+        "delete-audit",
+        json!({"type":"delete_session","projectId":id,"sessionId":"audit"}),
+    )["snapshot"]["selected"]
+        .clone();
+    assert_eq!(after_delete["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(after_delete["sessions"][0]["id"], "default-session");
+    drop(reopened);
+
+    let final_snap = reopen(&root, id);
+    assert_eq!(
+        final_snap["selected"]["sessions"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        final_snap["selected"]["activities"],
+        after_delete["activities"]
+    );
 }
 
 #[test]
@@ -494,8 +517,8 @@ fn reset_can_be_retried_after_a_rejected_write_without_reopening_the_engine() {
     let root = support::fixture("current");
     let engine = Engine::start(&root);
     let db =
-        rusqlite::Connection::open(root.join("项目 空间/.mixcat/state/workflow.sqlite")).unwrap();
-    let cmd = json!({"type":"reset_workflow","projectId":"project-fixture","confirmed":true});
+        rusqlite::Connection::open(root.join("项目 空间/.mixcat/state/project.sqlite")).unwrap();
+    let cmd = json!({"type":"reset_sessions","projectId":"project-fixture","confirmed":true});
     db.execute_batch("CREATE TRIGGER reject_reset BEFORE UPDATE ON project_state BEGIN SELECT RAISE(ABORT, 'injected reset failure'); END;").unwrap();
     let failed = send(&engine, "first", cmd.clone());
     assert!(failed["error"]
@@ -547,7 +570,7 @@ fn active_turn_can_be_interrupted_while_history_is_blocked() {
     let sent = ok(
         &engine,
         "sent",
-        json!({"type":"send_message","mode":"codex","nodeId":"node-review","projectId":"project-fixture","input":[{"type":"text","text":"继续"}]}),
+        json!({"type":"send_message","mode":"codex","sessionId":"default-session","projectId":"project-fixture","input":[{"type":"text","text":"继续"}]}),
     );
     wait_for(
         &engine,
@@ -560,7 +583,7 @@ fn active_turn_can_be_interrupted_while_history_is_blocked() {
     let reader = std::thread::spawn(move || {
         support::request(
             &ready["address"],
-            json!({"id":"wait","token":ready["token"],"envelope":{"id":"slow","command":{"type":"read_history","projectId":"project-fixture","nodeId":"node-review"}}}),
+            json!({"id":"wait","token":ready["token"],"envelope":{"id":"slow","command":{"type":"read_history","projectId":"project-fixture","sessionId":"default-session"}}}),
         )
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -571,7 +594,7 @@ fn active_turn_can_be_interrupted_while_history_is_blocked() {
     ok(
         &engine,
         "pause",
-        json!({"type":"pause","projectId":"project-fixture"}),
+        json!({"type":"pause_session","projectId":"project-fixture","sessionId":"default-session"}),
     );
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !project.join("interrupt-seen").exists() && std::time::Instant::now() < until {
@@ -594,7 +617,7 @@ fn first_dispatch_failure_releases_the_fresh_thread_for_reconciliation() {
     let started = ok(
         &engine,
         "start",
-        json!({"type":"start","projectId":"project-fixture","mode":"codex","nodeId":"node-review","instruction":"失败后核对"}),
+        json!({"type":"start","projectId":"project-fixture","mode":"codex","sessionId":"default-session","instruction":"失败后核对"}),
     );
     let snapshot = wait_for(
         &engine,
@@ -607,11 +630,14 @@ fn first_dispatch_failure_releases_the_fresh_thread_for_reconciliation() {
             )
         },
     );
-    assert_eq!(snapshot["selected"]["tasks"][0]["threadId"], "thread-new");
+    assert_eq!(
+        snapshot["selected"]["tasks"][0]["nativeThreadId"],
+        "thread-new"
+    );
     let history = ok(
         &engine,
         "read",
-        json!({"type":"read_history","projectId":"project-fixture","nodeId":"node-review"}),
+        json!({"type":"read_history","projectId":"project-fixture","sessionId":"default-session"}),
     );
     assert_eq!(history["historyPending"], false);
     assert!(history["snapshot"]["selected"]["conversation"]
@@ -625,7 +651,7 @@ fn first_dispatch_failure_releases_the_fresh_thread_for_reconciliation() {
 fn reset_receipt_survives_other_commands_without_resetting_new_history() {
     let root = support::fixture("current");
     let engine = Engine::start(&root);
-    let reset = json!({"type":"reset_workflow","confirmed":true,"projectId":"project-fixture"});
+    let reset = json!({"type":"reset_sessions","confirmed":true,"projectId":"project-fixture"});
     let first = ok(&engine, "reset-once", reset.clone());
     for n in 0..40 {
         ok(
@@ -650,7 +676,7 @@ fn delayed_history_does_not_hold_the_dispatcher_or_overwrite_concurrent_edits() 
     let handle = std::thread::spawn(move || {
         support::request(
             &ready["address"],
-            json!({"id":"wait","token":ready["token"],"envelope":{"id":"slow","command":{"type":"read_history","projectId":"project-fixture","nodeId":"node-review"}}}),
+            json!({"id":"wait","token":ready["token"],"envelope":{"id":"slow","command":{"type":"read_history","projectId":"project-fixture","sessionId":"default-session"}}}),
         )
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -665,7 +691,7 @@ fn delayed_history_does_not_hold_the_dispatcher_or_overwrite_concurrent_edits() 
     let reset = send(
         &engine,
         "reset",
-        json!({"type":"reset_workflow","confirmed":true,"projectId":"project-fixture"}),
+        json!({"type":"reset_sessions","confirmed":true,"projectId":"project-fixture"}),
     );
     assert!(reset["error"].as_str().unwrap().contains("未完成"));
     ok(
@@ -683,7 +709,7 @@ fn delayed_history_does_not_hold_the_dispatcher_or_overwrite_concurrent_edits() 
     let again = ok(
         &engine,
         "reload",
-        json!({"type":"read_history","projectId":"project-fixture","nodeId":"node-review"}),
+        json!({"type":"read_history","projectId":"project-fixture","sessionId":"default-session"}),
     );
     assert_eq!(again["historyPending"], false);
     assert!(again["snapshot"]["selected"]["conversation"]

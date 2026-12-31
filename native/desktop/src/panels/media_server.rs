@@ -488,7 +488,7 @@ mod tests {
             root: root.clone(),
             label: label.clone(),
             media_token: String::new(),
-            panel: json!({"id":id,"kind":"file","path":path,"projectId":"p","nodeId":"n"}),
+            panel: json!({"id":id,"kind":"file","path":path,"projectId":"p","sessionId":"s"}),
         });
         let uri = format!("{}/{id}/video.mp4", preview::ORIGIN);
         let response = preview::response(

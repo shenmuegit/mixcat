@@ -69,7 +69,7 @@ pub fn parse_args(args: &[OsString]) -> Result<Option<Request>, String> {
     }
     let root = canonical(Path::new(strings[1]))?;
     if (first == "--comfy-maintenance" || strings.contains(&"--native-only"))
-        && !root.join(".mixcat/state/workflow.sqlite").is_file()
+        && !root.join(".mixcat/state/project.sqlite").is_file()
     {
         return Err("维护和原生验证只接受已存在的 Mixcat 项目。".into());
     }
@@ -152,4 +152,47 @@ pub fn project(snapshot: &Value, root: &Path) -> Result<Value, String> {
         found = Some(item.clone());
     }
     found.ok_or_else(|| "该路径不是当前工作区中已登记的 ComfyUI 项目。".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_args_requires_project_sqlite_and_rejects_legacy_workflow_sqlite() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.runtime/verification/desktop-maintenance-protocol")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(root.join(".mixcat/state")).unwrap();
+        let root = canonical(&root).unwrap();
+
+        let legacy_file = root.join(".mixcat/state/workflow.sqlite");
+        fs::write(&legacy_file, []).unwrap();
+        assert!(parse_args(&[
+            "--comfy-maintenance".into(),
+            root.as_os_str().into(),
+            "rollback".into(),
+            "a".repeat(64).into(),
+        ])
+        .is_err());
+        fs::remove_file(&legacy_file).unwrap();
+
+        fs::write(root.join(".mixcat/state/project.sqlite"), []).unwrap();
+        let parsed = parse_args(&[
+            "--comfy-maintenance".into(),
+            root.as_os_str().into(),
+            "rollback".into(),
+            "a".repeat(64).into(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.root(), root);
+    }
 }
