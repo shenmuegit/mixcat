@@ -1015,6 +1015,120 @@ mod tests {
     }
 
     #[test]
+    fn withdraw_review_and_cancel_review_task_transition_session_and_project_out_of_blocked() {
+        // Case 1: Standalone withdraw_review with no waiting_review tasks recovers session & project to "completed".
+        let mut state = project();
+        tool(
+            &mut state,
+            "owner",
+            "request_review",
+            &json!({"request_id":"solo-rev","kind":"review","title":"Design check","content":{"ok":true}}),
+            "thread",
+            "turn",
+            "call-solo",
+        )
+        .unwrap();
+        state["tasks"][0]["status"] = json!("completed");
+        crate::workflow_state::update_status(&mut state);
+        assert_eq!(state["sessions"][0]["status"], "blocked");
+        assert_eq!(state["project"]["status"], "blocked");
+
+        let solo = state["humanReviews"][0].clone();
+        edit(
+            &mut state,
+            &json!({
+                "type": "withdraw_review",
+                "reviewId": solo["id"],
+                "version": solo["version"],
+                "bundleHash": solo["bundleHash"]
+            }),
+            "withdraw-solo",
+        )
+        .unwrap();
+        crate::workflow_state::update_status(&mut state);
+        assert_eq!(state["sessions"][0]["status"], "completed");
+        assert_eq!(state["project"]["status"], "completed");
+
+        // Case 2: With a gated waiting_review task, withdraw_review stays blocked until cancel_review_task,
+        // and cancel_review_task transitions both session and project out of "blocked".
+        let mut gated = project();
+        gated["tasks"].as_array_mut().unwrap().push(json!({
+            "id": "following",
+            "sessionId": "owner",
+            "status": "queued",
+            "turnId": null,
+            "blockedByReviewIds": []
+        }));
+        tool(
+            &mut gated,
+            "owner",
+            "request_review",
+            &json!({"request_id":"gated-rev","kind":"question","title":"Proceed?","content":"yes/no"}),
+            "thread",
+            "turn",
+            "call-gated",
+        )
+        .unwrap();
+        gated["tasks"][0]["status"] = json!("completed");
+        crate::workflow_state::update_status(&mut gated);
+        assert_eq!(gated["sessions"][0]["status"], "blocked");
+        assert_eq!(gated["project"]["status"], "blocked");
+
+        let rev = gated["humanReviews"][0].clone();
+        edit(
+            &mut gated,
+            &json!({
+                "type": "withdraw_review",
+                "reviewId": rev["id"],
+                "version": rev["version"],
+                "bundleHash": rev["bundleHash"]
+            }),
+            "withdraw-gated",
+        )
+        .unwrap();
+        crate::workflow_state::update_status(&mut gated);
+        assert_eq!(
+            gated["sessions"][0]["status"], "blocked",
+            "session must stay blocked while waiting_review task remains"
+        );
+        assert_eq!(gated["project"]["status"], "blocked");
+
+        edit(
+            &mut gated,
+            &json!({"type":"cancel_review_task","taskId":"following"}),
+            "cancel-gated",
+        )
+        .unwrap();
+        crate::workflow_state::update_status(&mut gated);
+        assert_eq!(gated["sessions"][0]["status"], "idle");
+        assert_eq!(gated["project"]["status"], "completed");
+
+        // Case 3: Enqueueing a new message onto a failed/blocked session transitions session status to "queued".
+        gated["project"]["id"] = json!("proj-1");
+        gated["project"]["mode"] = json!("codex");
+        gated["sessions"][0]["tools"] = json!(crate::state::SESSION_TOOLS);
+        gated["sessions"][0]["skills"] = json!([]);
+        gated["sessions"][0]["plugins"] = json!([]);
+        gated["tasks"][1]["status"] = json!("failed");
+        crate::workflow_state::update_status(&mut gated);
+        assert_eq!(gated["sessions"][0]["status"], "blocked");
+
+        crate::workflow_state::enqueue(
+            &mut gated,
+            &json!({
+                "type": "send_message",
+                "projectId": "proj-1",
+                "sessionId": "owner",
+                "mode": "codex",
+                "input": [{"type": "text", "text": "修复后继续"}]
+            }),
+        )
+        .unwrap();
+        assert_eq!(gated["sessions"][0]["status"], "queued");
+        assert_eq!(gated["project"]["status"], "running");
+    }
+
+    #[test]
     fn review_materials_freeze_issue_and_file_and_detect_a_later_source_edit() {
         let mut state = project();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

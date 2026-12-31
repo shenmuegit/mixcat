@@ -229,4 +229,38 @@ fn mcp_tools_list_exposes_only_session_tools_without_edge_or_handoff() {
     assert_eq!(reviews[0]["reviewKey"], "architecture-plan");
     assert_eq!(reviews[1]["status"], "pending");
     assert_eq!(reviews[1]["version"], 2);
+    let pending_review = reviews[1].clone();
+    let issue_session_id = pending_review["sessionId"].as_str().unwrap();
+    let find_session = |snap: &serde_json::Value, sid: &str| {
+        snap["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == sid)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(find_session(&snapshot["selected"], "default-session")["status"], "idle");
+    assert_eq!(find_session(&snapshot["selected"], issue_session_id)["status"], "blocked");
+    assert_eq!(snapshot["selected"]["project"]["status"], "blocked");
+
+    // Withdrawing the pending review clears the blocked status on both the issue session and project.
+    let withdrawn = engine.request(json!({
+        "id": "withdraw-v2",
+        "envelope": {
+            "id": "withdraw-v2",
+            "command": {
+                "type": "withdraw_review",
+                "projectId": "project-fixture",
+                "reviewId": pending_review["id"],
+                "version": pending_review["version"],
+                "bundleHash": pending_review["bundleHash"]
+            }
+        }
+    }));
+    assert!(withdrawn["error"].is_null(), "{withdrawn}");
+    let after_withdraw = &withdrawn["result"]["snapshot"]["selected"];
+    assert_eq!(after_withdraw["humanReviews"][1]["status"], "withdrawn");
+    assert_eq!(find_session(after_withdraw, issue_session_id)["status"], "completed");
+    assert_eq!(after_withdraw["project"]["status"], "completed");
 }

@@ -347,7 +347,7 @@ pub(crate) fn update_status(state: &mut Value) {
             session["status"] = json!("blocked");
             continue;
         }
-        if ["paused", "pausing", "resuming", "blocked"]
+        if ["paused", "pausing", "resuming"]
             .contains(&session["status"].as_str().unwrap_or(""))
         {
             continue;
@@ -361,7 +361,9 @@ pub(crate) fn update_status(state: &mut Value) {
             }
         } else if owned.iter().any(|task| task["status"] == "paused") {
             "paused"
-        } else if pending.contains(session["id"].as_str().unwrap_or_default()) {
+        } else if pending.contains(session["id"].as_str().unwrap_or_default())
+            || owned.iter().any(|task| task["status"] == "waiting_review")
+        {
             "blocked"
         } else if owned.iter().any(|task| task["status"] == "queued") {
             "queued"

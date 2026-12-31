@@ -62,9 +62,9 @@ pub fn is_comfy_project(state: &Value) -> bool {
     state["project"]["template"] == "comfyui"
 }
 
-pub fn default_tools_for_kind(kind: &str) -> Vec<Value> {
+pub fn default_tools_for_session(kind: &str, comfy_project: bool) -> Vec<Value> {
     let mut tools: Vec<Value> = SESSION_TOOLS.iter().map(|t| json!(t)).collect();
-    if kind == "comfy" {
+    if kind == "comfy" || comfy_project {
         tools.extend(COMFY_TOOLS.iter().map(|t| json!(t)));
     }
     tools
@@ -204,7 +204,7 @@ pub fn ensure_issue_session(
         "primaryIssueId": issue_id,
         "name": name,
         "instructions": "",
-        "tools": default_tools_for_kind("issue"),
+        "tools": default_tools_for_session("issue", is_comfy_project(state)),
         "revision": 1,
         "model": null,
         "reasoningEffort": null,
@@ -343,7 +343,7 @@ pub fn save_session(state: &mut Value, command: &Value, now: &str) -> Result<Str
         }
         (Some(_), _) => return Err("会话工具配置不正确。".into()),
         (None, Some(old)) => old["tools"].as_array().cloned().unwrap_or_default(),
-        (None, None) => default_tools_for_kind(&kind),
+        (None, None) => default_tools_for_session(&kind, comfy_project),
     };
 
     let optional_field = |field: &str, label: &str| -> Result<Value, String> {
@@ -605,5 +605,55 @@ mod tests {
             .all(|s| s["id"] != sid));
         assert!(state["tasks"].as_array().unwrap().is_empty());
         assert_eq!(state["management"]["items"][0]["id"], "issue-1");
+    }
+
+    #[test]
+    fn comfy_project_issue_and_saved_sessions_include_comfy_tools_by_default() {
+        let mut comfy_state = crate::state::initial_project_state(
+            Path::new("G:\\code\\mixcat"),
+            "proj-comfy".into(),
+            "生图工作台".into(),
+            "codex",
+            true,
+            "2026-12-31T00:00:00.000Z",
+        );
+        comfy_state["management"] = sample_state()["management"].clone();
+        assert!(is_comfy_project(&comfy_state));
+
+        let expected_comfy_tools: Vec<Value> = SESSION_TOOLS
+            .iter()
+            .chain(COMFY_TOOLS.iter())
+            .map(|t| json!(t))
+            .collect();
+
+        let issue_sid =
+            ensure_issue_session(&mut comfy_state, "issue-1", "2026-12-31T01:00:00.000Z").unwrap();
+        let issue_session = comfy_state["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == issue_sid)
+            .unwrap();
+        assert_eq!(issue_session["tools"], Value::Array(expected_comfy_tools.clone()));
+
+        let chat_sid = save_session(
+            &mut comfy_state,
+            &json!({
+                "session": {
+                    "id": "comfy-extra-chat",
+                    "kind": "chat",
+                    "name": "辅助生图讨论"
+                }
+            }),
+            "2026-12-31T01:05:00.000Z",
+        )
+        .unwrap();
+        let chat_session = comfy_state["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == chat_sid)
+            .unwrap();
+        assert_eq!(chat_session["tools"], Value::Array(expected_comfy_tools));
     }
 }
