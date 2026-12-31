@@ -234,6 +234,129 @@ test('unstarted Issue draft mode allows pre-configuring capabilities and dispatc
   }
 });
 
+test('pre-configured Issue draft preserves unsent prompt and clears onDirty when save_session succeeds but send_message fails, and blank draft names fall back to Issue title', async t => {
+  const hadWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const hadDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+  });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { hasFocus: () => false, hidden: false, addEventListener() {}, removeEventListener() {} },
+  });
+  t.after(() => {
+    if (hadWindow) Object.defineProperty(globalThis, 'window', hadWindow); else delete (globalThis as any).window;
+    if (hadDocument) Object.defineProperty(globalThis, 'document', hadDocument); else delete (globalThis as any).document;
+  });
+
+  const issueForDraft = {
+    id: 'issue-99',
+    number: 99,
+    title: '保障草稿态半途失败恢复',
+    acceptance: '保留未发送输入且不卡死未保存标记',
+  };
+  let liveSnapshot = createSnapshot({ sessions: [] });
+  let selectedSessionId: string | null = null;
+  let failSend = true;
+  let dirtyState = false;
+  const dispatched: AppCommand[] = [];
+
+  const mounted = mountInteractive(() => createElement(SessionPane, {
+    snapshot: liveSnapshot,
+    sessionId: selectedSessionId,
+    issueForDraft,
+    runtime: null,
+    onSelect: id => { selectedSessionId = id; },
+    onDirty: dirty => { dirtyState = dirty; },
+    execute: async command => {
+      dispatched.push(command);
+      if (command.type === 'save_session') {
+        const created: SessionView = {
+          ...baseSession,
+          id: 'issue-session-99',
+          kind: 'issue',
+          primaryIssueId: issueForDraft.id,
+          name: command.session.name || 'I-99 保障草稿态半途失败恢复',
+          model: command.session.model ?? null,
+        };
+        liveSnapshot = { ...liveSnapshot, sessions: [created] };
+        return { snapshot: { projects: [projectSummary], selected: liveSnapshot, runtime: null } };
+      }
+      if (command.type === 'send_message' && failSend) {
+        return null;
+      }
+      return {
+        snapshot: { projects: [projectSummary], selected: liveSnapshot, runtime: null },
+        catalog: { models: [{ id: 'gpt-5', name: 'GPT-5' }], skills: [], plugins: [], errors: [] },
+      };
+    },
+    busy: false,
+    error: null,
+    onError() {},
+  }), { runEffects: true });
+
+  assert.equal(dirtyState, false);
+
+  // Switch to config, clear name to whitespace/empty, and verify heading + composer target fall back cleanly
+  mounted.findButton('配置').props.onClick();
+  mounted.render();
+  const nameInput = mounted.findAll(n => n.type === 'input' && (n.props['aria-label'] === '会话名称' || n.props.maxLength === 80))[0];
+  assert.ok(nameInput);
+  nameInput.props.onChange({ target: { value: '   ' } });
+  const modelSelect = mounted.findAll(n => n.type === 'select' && n.props['aria-label'] === '模型')[0];
+  assert.ok(modelSelect);
+  modelSelect.props.onChange({ target: { value: 'gpt-5' } });
+  mounted.render();
+
+  const heading = mounted.findAll(n => n.type === 'h2')[0];
+  assert.equal(mounted.textOf(heading), 'I-99 保障草稿态半途失败恢复');
+  const composerTarget = mounted.findAll(n => n.type === 'strong' && n.props.title === 'I-99 保障草稿态半途失败恢复')[0];
+  assert.ok(composerTarget, 'Blank config draft name must fall back to default Issue session name in composer target');
+  assert.equal(dirtyState, true);
+
+  // Switch back to conversation, type prompt, and submit while send_message fails after save_session succeeds
+  mounted.findButton('会话').props.onClick();
+  mounted.render();
+  mounted.findAll(n => n.type === ReferenceEditor)[0].props.onChange('这是不能丢失的首条指令');
+  mounted.render();
+
+  const form = mounted.findAll(n => n.type === 'form' && String(n.props.className ?? '').includes('task-composer'))[0];
+  await form.props.onSubmit({ preventDefault() {} });
+  mounted.render();
+
+  // Session has materialized, selectedSessionId updated, and typed prompt is preserved on the materialized session!
+  assert.equal(selectedSessionId, 'issue-session-99');
+  const materializedEditor = mounted.findAll(n => n.type === ReferenceEditor)[0];
+  assert.equal(materializedEditor.props.value, '这是不能丢失的首条指令');
+  assert.equal(dirtyState, true);
+
+  // Clearing the editor clears dirtyState to false (no orphaned issue-draft key wedging onDirty(true))
+  materializedEditor.props.onChange('');
+  mounted.render();
+  assert.equal(dirtyState, false);
+
+  // Re-typing and retrying send when send_message succeeds also clears the draft and resets onDirty(false)
+  mounted.findAll(n => n.type === ReferenceEditor)[0].props.onChange('重试发送成功');
+  mounted.render();
+  assert.equal(dirtyState, true);
+  failSend = false;
+  dispatched.length = 0;
+  await mounted.findAll(n => n.type === 'form' && String(n.props.className ?? '').includes('task-composer'))[0].props.onSubmit({ preventDefault() {} });
+  mounted.render();
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0].type, 'send_message');
+  if (dispatched[0].type === 'send_message') {
+    assert.equal(dispatched[0].sessionId, 'issue-session-99');
+  }
+  assert.equal(mounted.findAll(n => n.type === ReferenceEditor)[0].props.value, '');
+  assert.equal(dirtyState, false);
+});
+
 test('session configuration retains selected native parameters, omits retired workflow tools, and shows catalog failures', () => {
   const html = renderToStaticMarkup(createElement(CapabilityFields, {
     session: baseSession,

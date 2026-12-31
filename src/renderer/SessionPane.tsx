@@ -80,6 +80,7 @@ export function SessionPane({
   const [windowFocused, setWindowFocused] = useState(false);
 
   useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
     const updateFocus = () => setWindowFocused(document.hasFocus() && !document.hidden);
     updateFocus();
     window.addEventListener('focus', updateFocus);
@@ -141,7 +142,28 @@ export function SessionPane({
     || (snapshot.humanReviews ?? []).some(review => review.status === 'pending' && !!reviewAnswers[review.id]);
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
 
-  const draft = drafts[draftKey] ?? { text: '', attachments: [] };
+  const legacyIssueDraftKey = selected?.kind === 'issue' && selected.primaryIssueId ? `issue-draft:${selected.primaryIssueId}` : '';
+  useEffect(() => {
+    if (!selected || !legacyIssueDraftKey) return;
+    const hasPendingDraft = Object.hasOwn(drafts, legacyIssueDraftKey);
+    const hasPendingConfig = Object.hasOwn(configDrafts, legacyIssueDraftKey);
+    if (!hasPendingDraft && !hasPendingConfig) return;
+    if (hasPendingConfig) updateConfigDraft(legacyIssueDraftKey, null);
+    if (hasPendingDraft) {
+      setDrafts(current => {
+        const legacy = current[legacyIssueDraftKey];
+        if (!legacy) return current;
+        const next = { ...current };
+        delete next[legacyIssueDraftKey];
+        if (!next[selected.id]?.text && !next[selected.id]?.attachments.length && (legacy.text || legacy.attachments.length || legacy.context)) {
+          next[selected.id] = legacy;
+        }
+        return next;
+      });
+    }
+  }, [selected?.id, legacyIssueDraftKey, drafts, configDrafts]);
+
+  const draft = drafts[draftKey] ?? (legacyIssueDraftKey ? drafts[legacyIssueDraftKey] : undefined) ?? { text: '', attachments: [] };
   const references = useMemo(() => [...new Map([
     ...(draft.context?.references ?? []), ...referencesIn(draft.text, project.id),
   ].map(reference => [`${reference.kind}:${reference.id}`, reference])).values()], [draft.context, draft.text, project.id]);
@@ -364,7 +386,13 @@ export function SessionPane({
   }
 
   function updateDraft(patch: Partial<typeof draft>, targetKey = draftKey) {
-    if (targetKey) setDrafts(current => ({ ...current, [targetKey]: { ...(current[targetKey] ?? { text: '', attachments: [] }), ...patch } }));
+    if (!targetKey) return;
+    setDrafts(current => {
+      const base = current[targetKey] ?? (targetKey === selected?.id && legacyIssueDraftKey ? current[legacyIssueDraftKey] : undefined) ?? { text: '', attachments: [] };
+      const next = { ...current, [targetKey]: { ...base, ...patch } };
+      if (targetKey === selected?.id && legacyIssueDraftKey) delete next[legacyIssueDraftKey];
+      return next;
+    });
   }
 
   function updateConfigDraft(key: string, nextDraft: DraftSession | null) {
@@ -413,6 +441,7 @@ export function SessionPane({
     try {
       if (!selected && issueForDraft) {
         const preconfig = configDrafts[draftKey];
+        let createdSession: SessionView | undefined;
         if (preconfig) {
           const saved = await execute({
             type: 'save_session', projectId: project.id,
@@ -425,14 +454,34 @@ export function SessionPane({
             },
           });
           if (!saved) return;
+          createdSession = saved.snapshot.selected?.sessions.find(s => s.kind === 'issue' && s.primaryIssueId === issueForDraft.id);
           updateConfigDraft(draftKey, null);
+          if (createdSession) {
+            const createdId = createdSession.id;
+            setDrafts(current => {
+              const pendingDraft = current[draftKey];
+              const next = { ...current };
+              delete next[draftKey];
+              if (pendingDraft && (pendingDraft.text || pendingDraft.attachments.length || pendingDraft.context)) {
+                next[createdId] = pendingDraft;
+              }
+              return next;
+            });
+            onSelect?.(createdId);
+          }
         }
+        const activeDraftKey = createdSession?.id ?? draftKey;
         const work_context: WorkContext = { primaryIssueId: issueForDraft.id, references };
         const reply = await execute({ type: 'send_message', projectId: project.id, issueId: issueForDraft.id, input, mode, work_context });
         if (reply) {
-          setDrafts(current => { const next = { ...current }; delete next[draftKey]; return next; });
+          setDrafts(current => {
+            const next = { ...current };
+            delete next[draftKey];
+            delete next[activeDraftKey];
+            return next;
+          });
           const created = reply.snapshot.selected?.sessions.find(s => s.kind === 'issue' && s.primaryIssueId === issueForDraft.id);
-          if (created) onSelect?.(created.id);
+          if (created && created.id !== createdSession?.id) onSelect?.(created.id);
         }
         return;
       }
@@ -528,12 +577,18 @@ export function SessionPane({
   }, [selected?.id]);
 
   function discardSessionDrafts(id: string) {
-    const issueKey = `issue-draft:${id}`;
+    const targetSession = snapshot.sessions.find(item => item.id === id);
+    const issueKeys = [`issue-draft:${id}`, ...(targetSession?.primaryIssueId ? [`issue-draft:${targetSession.primaryIssueId}`] : [])];
     discardSessionCopyNotices(copyNotices, project.id, id);
     attachmentImports.discard(project.id, id);
     updateConfigDraft(id, null);
-    updateConfigDraft(issueKey, null);
-    setDrafts(current => { const next = { ...current }; delete next[id]; delete next[issueKey]; return next; });
+    for (const key of issueKeys) updateConfigDraft(key, null);
+    setDrafts(current => {
+      const next = { ...current };
+      delete next[id];
+      for (const key of issueKeys) delete next[key];
+      return next;
+    });
     setAttachmentErrors(current => current[id] ? { ...current, [id]: undefined } : current);
   }
 
@@ -588,7 +643,8 @@ export function SessionPane({
     {selected?.status === 'resuming' && <p className="field-note">已请求启用，等待原生轮次停止后续接。</p>}
   </>;
   const issueDraftCode = issueForDraft ? itemNumber({ kind: 'issue', number: issueForDraft.number }) : '';
-  const targetDisplayName = selected?.name ?? (draftKey && configDrafts[draftKey]?.name.trim()) ?? draftIssueSession?.name ?? '当前会话';
+  const configuredDraftName = (draftKey ? configDrafts[draftKey]?.name.trim() : '') || undefined;
+  const targetDisplayName = selected?.name ?? configuredDraftName ?? draftIssueSession?.name ?? '当前会话';
 
   return <div className="session-pane" onKeyDown={event => {
     if (!event.defaultPrevented && event.key === 'Escape' && !event.nativeEvent.isComposing && onClose) {
@@ -598,7 +654,7 @@ export function SessionPane({
   }}>
     {runtime?.error && <p className="runtime-error" role="alert">{runtime.error}</p>}
     <SessionHeader project={project} session={selected} issueForDraft={isIssueDraft ? issueForDraft : undefined}
-      draftName={isIssueDraft ? configDrafts[draftKey]?.name : undefined} tasks={snapshot.tasks}
+      draftName={isIssueDraft ? configuredDraftName : undefined} tasks={snapshot.tasks}
       humanReviews={snapshot.humanReviews ?? []} requests={snapshot.requests ?? []}
       reconciliationReason={reconciliationReason} pendingReviewCount={sessionPendingReviewCount}
       busy={busy} showControlFeedback={tab !== 'conversation'} controlFeedback={sessionControlFeedback}

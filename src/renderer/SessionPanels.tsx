@@ -42,6 +42,7 @@ export function SessionPanels({ projectId, sessionId, visible }: { projectId: st
     }
   }
   useEffect(() => {
+    if (typeof window === 'undefined' || !window.mixcat?.panel) return;
     alive.current = true;
     let current = true;
     void window.mixcat.panel({ ...scope, type: 'bind' }).then(state => {

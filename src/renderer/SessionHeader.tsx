@@ -83,7 +83,8 @@ export function SessionHeader({
   }, [project.id, session?.id, issueForDraft?.id]);
   useEffect(() => { onModalChange?.(confirmDelete && !!session); }, [confirmDelete, !!session, onModalChange]);
 
-  const displayName = session?.name ?? draftName ?? (issueForDraft ? defaultIssueSessionName(issueForDraft) : '会话详情');
+  const normalizedDraftName = draftName?.trim() || undefined;
+  const displayName = (session?.name.trim() || undefined) ?? normalizedDraftName ?? (issueForDraft ? defaultIssueSessionName(issueForDraft) : '会话详情');
   const activeWork = session ? sessionHasActiveWork(session, tasks, humanReviews, requests) : false;
   const activeReason = activeWork ? '会话正在运行或仍有待处理任务、核对事项，请先停止或处理后再操作。' : undefined;
   const stoppable = session ? canStopSession(session, tasks) : false;

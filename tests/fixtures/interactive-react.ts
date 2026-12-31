@@ -7,9 +7,10 @@ export interface VNode {
   children: (VNode | string)[];
 }
 
-export function mountInteractive(buildElement: () => ReactElement) {
+export function mountInteractive(buildElement: () => ReactElement, options: { runEffects?: boolean } = {}) {
   const internals = (React as any).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
   const hooksByComponent = new Map<string, any[]>();
+  const pendingEffects: (() => void)[] = [];
 
   function evaluate(node: ReactNode, path: string, contexts: Map<any, any>): (VNode | string)[] {
     if (node == null || typeof node === 'boolean') return [];
@@ -89,7 +90,18 @@ export function mountInteractive(buildElement: () => ReactElement) {
       useSyncExternalStore(_sub: any, getSnapshot: () => any) {
         return getSnapshot();
       },
-      useEffect() {},
+      useEffect(create: () => void | (() => void), deps?: readonly any[]) {
+        const idx = cursor++;
+        if (!options.runEffects) return;
+        const prevEntry = slots[idx];
+        if (!prevEntry || !deps || !prevEntry.deps || deps.some((d, i) => !Object.is(d, prevEntry.deps[i]))) {
+          pendingEffects.push(() => {
+            if (typeof prevEntry?.cleanup === 'function') prevEntry.cleanup();
+            const cleanup = create();
+            slots[idx] = { deps, cleanup };
+          });
+        }
+      },
       useLayoutEffect() {},
       useInsertionEffect() {},
       useImperativeHandle() {},
@@ -110,6 +122,10 @@ export function mountInteractive(buildElement: () => ReactElement) {
   let roots: (VNode | string)[] = [];
   function render() {
     roots = evaluate(buildElement(), 'root', new Map());
+    while (pendingEffects.length) {
+      const batch = pendingEffects.splice(0);
+      for (const run of batch) run();
+    }
     return roots;
   }
   render();
