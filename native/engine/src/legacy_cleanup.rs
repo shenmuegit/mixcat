@@ -229,14 +229,15 @@ pub fn cleanup_legacy_if_needed(root: &Path) -> Result<Option<LegacyProjectSeed>
 
     let state_dir = mixcat_dir.join("state");
     let items_dir = mixcat_dir.join("items");
-    let has_legacy = has_legacy_workflow_files(&state_dir)? || exists_no_follow(&items_dir)?;
+    let comfy_db = mixcat_dir.join("comfy/state.sqlite");
+    let has_comfy_db = exists_no_follow(&comfy_db)?;
+    let has_legacy =
+        has_legacy_workflow_files(&state_dir)? || exists_no_follow(&items_dir)? || has_comfy_db;
     if !has_legacy {
         return Ok(None);
     }
 
     let workflow_db = state_dir.join("workflow.sqlite");
-    let comfy_db = mixcat_dir.join("comfy/state.sqlite");
-    let has_comfy_db = exists_no_follow(&comfy_db)?;
 
     let (extracted_id, extracted_name, extracted_template) =
         extract_legacy_workflow_metadata(&workflow_db, root)?;

@@ -103,15 +103,10 @@ pub fn initial_project_state(
 }
 
 pub fn decode(root: &Path, schema: i64, body: &str) -> Result<Value, String> {
-    decode_project(root, schema, body, true)
+    decode_project(root, schema, body)
 }
 
-pub fn decode_project(
-    root: &Path,
-    schema: i64,
-    body: &str,
-    _reopening: bool,
-) -> Result<Value, String> {
+pub fn decode_project(root: &Path, schema: i64, body: &str) -> Result<Value, String> {
     if schema != PROJECT_SCHEMA_VERSION {
         return Err("项目数据版本不受当前应用支持。".into());
     }
@@ -335,6 +330,22 @@ pub fn decode_project(
                 .is_some_and(|s| !s.is_empty())
         {
             return Err("Invalid project task".into());
+        }
+    }
+    for activity in state["activities"].as_array().unwrap() {
+        let obj = activity.as_object().unwrap();
+        let valid_session_id = match obj.get("sessionId") {
+            None | Some(Value::Null) => true,
+            Some(Value::String(s)) => !s.is_empty(),
+            _ => false,
+        };
+        if obj.contains_key("nodeId")
+            || !obj
+                .get("id")
+                .is_some_and(|v| v.as_u64().is_some() || v.as_i64().is_some())
+            || !valid_session_id
+        {
+            return Err("Invalid project activity".into());
         }
     }
     for entry in state["conversation"].as_array().unwrap() {

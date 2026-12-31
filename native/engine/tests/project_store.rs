@@ -347,7 +347,7 @@ fn schema_v1_validates_sessions_primary_issue_uniqueness_and_rejects_legacy_fiel
     // Schema != 1 is rejected.
     for bad_schema in [0, 2, 3, 4, -1] {
         assert!(
-            decode_project(&dir, bad_schema, &valid_str, true).is_err(),
+            decode_project(&dir, bad_schema, &valid_str).is_err(),
             "schema {bad_schema} must be rejected"
         );
     }
@@ -425,6 +425,30 @@ fn schema_v1_validates_sessions_primary_issue_uniqueness_and_rejects_legacy_fiel
             "retired tool {retired_tool} must be rejected"
         );
     }
+
+    // Activities accept valid v1 sessionId/null entries and reject non-objects or legacy nodeId.
+    let mut valid_with_activities = valid.clone();
+    valid_with_activities["activities"] = json!([
+        {"id": 1, "sessionId": "default-session", "taskId": "t-1", "kind": "turn", "text": "ok", "createdAt": "2026-12-31T00:00:00.000Z"},
+        {"id": 2, "sessionId": null, "taskId": null, "kind": "recovery", "text": "recovered", "createdAt": "2026-12-31T00:00:01.000Z"}
+    ]);
+    assert!(decode_project(&dir, 1, &valid_with_activities.to_string()).is_ok());
+
+    let mut activity_with_node_id = valid.clone();
+    activity_with_node_id["activities"] = json!([
+        {"id": 1, "nodeId": "plan", "taskId": "t-1", "kind": "turn", "text": "legacy", "createdAt": "2026-12-31T00:00:00.000Z"}
+    ]);
+    assert!(
+        decode_project(&dir, 1, &activity_with_node_id.to_string()).is_err(),
+        "activities entry with legacy nodeId must be rejected"
+    );
+
+    let mut non_object_activity = valid.clone();
+    non_object_activity["activities"] = json!(["not-an-object"]);
+    assert!(
+        decode_project(&dir, 1, &non_object_activity.to_string()).is_err(),
+        "non-object activities entry must be rejected"
+    );
 
     // Root directory mismatch is rejected.
     let other_dir = temp_project_dir("other-root");
@@ -538,6 +562,32 @@ fn legacy_comfy_state_sqlite_preserves_comfy_project_id_even_if_workflow_sqlite_
     assert_eq!(seed.name, "项目 空间");
     assert!(!dir.join(".mixcat/state/workflow.sqlite").exists());
     assert!(dir.join(".mixcat/comfy/state.sqlite").is_file());
+
+    // Crash-idempotent retry: if cleanup succeeded before caller created project.sqlite,
+    // a subsequent call still recovers project_id and template == "comfyui" from comfy/state.sqlite.
+    let retry_seed = cleanup_legacy_if_needed(&dir)
+        .unwrap()
+        .expect("crash retry still recovers comfy seed before project.sqlite is written");
+    assert_eq!(retry_seed.id.as_deref(), Some("proj-comfy-metadata-id"));
+    assert_eq!(retry_seed.template.as_deref(), Some("comfyui"));
+    assert_eq!(retry_seed.name, "项目 空间");
+    assert!(!dir.join(".mixcat/read-snapshots").exists());
+
+    // Once project.sqlite v1 is initialized, cleanup_legacy_if_needed returns Ok(None).
+    let (comfy_store, created) = ProjectStore::register(&dir, || {
+        Ok(initial_project_state(
+            &dir,
+            retry_seed.id.clone().unwrap(),
+            retry_seed.name.clone(),
+            "codex",
+            true,
+            "2026-12-31T00:00:00.000Z",
+        ))
+    })
+    .unwrap();
+    assert!(created);
+    drop(comfy_store);
+    assert!(cleanup_legacy_if_needed(&dir).unwrap().is_none());
 }
 
 #[test]

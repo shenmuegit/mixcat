@@ -237,12 +237,8 @@ impl ProjectStore {
             transaction.commit()?;
             (PROJECT_SCHEMA_VERSION, body)
         };
-        let current = if created {
-            crate::state::decode_project(root, schema, &body, false)
-        } else {
-            crate::state::decode(root, schema, &body)
-        }
-        .map_err(StoreError::Invalid)?;
+        let current = crate::state::decode_project(root, schema, &body)
+            .map_err(StoreError::Invalid)?;
         let store = Self {
             root: root.to_path_buf(),
             database,
@@ -340,7 +336,6 @@ impl ProjectStore {
             &self.root,
             PROJECT_SCHEMA_VERSION,
             &candidate.to_string(),
-            false,
         )
         .map_err(StoreError::Invalid)?;
         let body = current.to_string();
