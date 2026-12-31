@@ -125,8 +125,25 @@ pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentI
 }
 
 impl Project {
-    pub(crate) fn open(root: &Path) -> Result<Self, String> {
-        Self::open_with_mode(root, "codex")
+    fn read_existing_snapshot(root: &Path, missing_error: &str) -> Result<Self, String> {
+        let file = root.join(crate::state::PROJECT_STATE_FILE);
+        check_path(&file)?;
+        if !file.exists() {
+            return Err(missing_error.into());
+        }
+        crate::files::database_paths(&file, true)?;
+        let (schema, body) = crate::storage::read_project(&file, root)?;
+        let mut state = crate::state::decode(root, schema, &body)?;
+        crate::workflow_state::recover(&mut state);
+        Ok(Self::Snapshot(state))
+    }
+
+    pub(crate) fn open_readonly(root: &Path) -> Result<Self, String> {
+        check_root(root)?;
+        Self::read_existing_snapshot(
+            root,
+            "项目状态缺失（只读检查不会自动升级或改写旧版项目数据），请先在 Mixcat 中打开项目。",
+        )
     }
 
     pub(crate) fn open_with_mode(root: &Path, default_mode: &str) -> Result<Self, String> {
@@ -141,16 +158,7 @@ impl Project {
                 return Ok(Self::Snapshot(state));
             }
         }
-        let file = root.join(crate::state::PROJECT_STATE_FILE);
-        check_path(&file)?;
-        if !file.exists() {
-            return Err("项目状态缺失，请核对目录后重试。".into());
-        }
-        crate::files::database_paths(&file, true)?;
-        let (schema, body) = crate::storage::read_project(&file, root)?;
-        let mut state = crate::state::decode(root, schema, &body)?;
-        crate::workflow_state::recover(&mut state);
-        Ok(Self::Snapshot(state))
+        Self::read_existing_snapshot(root, "项目状态缺失，请核对目录后重试。")
     }
 
     pub fn state(&self) -> &Value {

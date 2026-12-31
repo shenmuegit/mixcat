@@ -115,7 +115,7 @@ export function SessionHeader({
   }
 
   async function confirmDeleteSession() {
-    if (!session || deleting) return;
+    if (!session || deleting || activeWork) return;
     const targetId = session.id;
     setDeleting(true);
     try {
@@ -236,7 +236,7 @@ export function SessionHeader({
           </p>
           <div className="modal-actions">
             <button type="button" className="button secondary" disabled={deleting} onClick={() => setConfirmDelete(false)}>取消</button>
-            <button type="button" className="button secondary danger-button" disabled={deleting || busy} onClick={() => void confirmDeleteSession()}>
+            <button type="button" className="button secondary danger-button" disabled={deleting || busy || activeWork} title={activeReason} onClick={() => void confirmDeleteSession()}>
               {deleting ? '删除中…' : '确认删除'}
             </button>
           </div>

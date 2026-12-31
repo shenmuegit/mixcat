@@ -228,6 +228,7 @@ export default function App() {
   const [canvasVisited, setCanvasVisited] = useState(false);
   const [projectMenu, setProjectMenu] = useState<(MenuLocation & { projectId: string }) | null>(null);
   const [projectAction, setProjectAction] = useState<{ projectId: string; type: 'rename' | 'reset' | 'delete' } | null>(null);
+  const [sidebarSessionOverlay, setSidebarSessionOverlay] = useState(false);
   const projectMenuRef = useRef<HTMLDivElement>(null);
   const projectMenuTrigger = useRef<HTMLButtonElement | null>(null);
   useActionMenuPosition(projectMenuRef, projectMenu);
@@ -655,12 +656,15 @@ export default function App() {
                 route={activeProjectRoute!}
                 busy={busy}
                 menuOpen={projectMenu?.projectId === selectedProject!.project.id}
+                execute={execute}
                 onBackToProjects={goProjects}
                 onSwitchProject={id => void openProjectById(id)}
                 onOpenProjectMenu={event => openProjectMenu(event, selectedProject!.project.id)}
                 onNavigate={navigateWithinProject}
                 onCreateChatSession={() => void handleCreateChatSession()}
                 onCreateRootIssue={() => setCreatingRootIssue(true)}
+                onChatSessionDeleted={deletedId => { projectWorkspaceRef.current?.discardSession(deletedId); }}
+                onOverlayChange={setSidebarSessionOverlay}
               />
             ) : (
               <>
@@ -709,7 +713,7 @@ export default function App() {
                   fitInitialLayout={createdProjectId === snapshot.selected.project.id}
                   reviewActions={reviewActions.current}
                   settingsOverlayOpen={settingsOverProject}
-                  obscured={projectObscured || createOpen || creatingRootIssue || !!projectMenu || !!projectAction}
+                  obscured={projectObscured || createOpen || creatingRootIssue || !!projectMenu || !!projectAction || sidebarSessionOverlay}
                   key={snapshot.selected.project.id}
                   snapshot={snapshot.selected}
                   snapshotReplayEpoch={snapshotReplayEpoch}

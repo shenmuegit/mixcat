@@ -621,3 +621,52 @@ test('mixed timestamp ordering and equivalent time tie breakers remain determini
   ] as ConversationEntry[];
   assert.deepEqual(orderedConversation(ties).map(e => e.id), ['known-a', 'known-z', 'unknown-first', 'unknown-a', 'unknown-z']);
 });
+
+test('removed session copy accurately states session records were removed while preserving files and Issues, and delete modal re-checks activeWork', async () => {
+  const removedHtml = renderToStaticMarkup(createElement(SessionPane, {
+    snapshot: createSnapshot(),
+    sessionId: 'purged-session-id',
+    runtime: null,
+    execute: async () => null,
+    busy: false,
+    error: null,
+    onError() {},
+  }));
+  assert.match(removedHtml, /会话已移除/);
+  assert.match(removedHtml, /该会话的消息与任务记录已移除，项目文件与 Issue 仍保留/);
+  assert.doesNotMatch(removedHtml, /可从项目会话历史查看已有记录/);
+
+  let currentSnapshot = createSnapshot();
+  const dispatched: AppCommand[] = [];
+  const mounted = mountInteractive(() => createElement(SessionPane, {
+    snapshot: currentSnapshot,
+    sessionId: 'chat-1',
+    runtime: null,
+    execute: async command => {
+      dispatched.push(command);
+      return { snapshot: { projects: [projectSummary], selected: currentSnapshot, runtime: null } };
+    },
+    busy: false,
+    error: null,
+    onError() {},
+  }));
+
+  mounted.findButton('删除会话').props.onClick();
+  mounted.render();
+  assert.equal(Boolean(mounted.findButton('确认删除').props.disabled), false);
+
+  currentSnapshot = createSnapshot({
+    sessions: [{ ...baseSession, status: 'running' }],
+    tasks: [{
+      id: 'task-late', sessionId: 'chat-1', instruction: 'Late turn', status: 'running',
+      turnId: 'turn-late', nativeThreadId: 'thread-late', attempt: 1, input: null, result: null, error: null,
+      createdAt: '2026-12-31T00:00:00.000Z', finishedAt: null,
+    }],
+  });
+  mounted.render();
+
+  const confirmBtn = mounted.findButton('确认删除');
+  assert.equal(confirmBtn.props.disabled, true, '确认删除 button must disable when activeWork becomes true while modal is open');
+  await confirmBtn.props.onClick();
+  assert.equal(dispatched.length, 0, 'confirmDeleteSession handler must not dispatch delete_session when activeWork is true');
+});

@@ -631,7 +631,12 @@ export function IssueSessionWorkspace({
             workRequest={workRequest}
             reviewActions={reviewActions}
             onDirty={setSessionDirty}
-            onSelect={id => { if (!resolvedIssue) onSelectSession?.(id); }}
+            onSelect={id => {
+              const target = snapshot.sessions.find(s => s.id === id);
+              if (id !== boundIssueSession?.id && !(resolvedIssue && (!target || target.primaryIssueId === resolvedIssue.id))) {
+                onSelectSession?.(id);
+              }
+            }}
             onDeleted={id => { if (!resolvedIssue) onSessionDeleted?.(id); }}
           />
         </div>

@@ -427,16 +427,18 @@ fn input_entry_id(task: &Value) -> String {
     }
 }
 
-fn sync_input(state: &mut Value, task_index: usize) {
+pub(crate) fn sync_input(state: &mut Value, task_index: usize) {
     let task = state["tasks"][task_index].clone();
     let id = input_entry_id(&task);
-    for entry in state["conversation"].as_array_mut().unwrap() {
-        if entry["id"] == id {
-            entry["nativeThreadId"] = task["nativeThreadId"].clone();
-            entry["turnId"] = task["turnId"].clone();
-            entry["status"] = task["status"].clone();
-            if !task["finishedAt"].is_null() {
-                entry["completedAt"] = task["finishedAt"].clone();
+    if let Some(entries) = state["conversation"].as_array_mut() {
+        for entry in entries {
+            if entry["id"] == id {
+                entry["nativeThreadId"] = task["nativeThreadId"].clone();
+                entry["turnId"] = task["turnId"].clone();
+                entry["status"] = task["status"].clone();
+                if !task["finishedAt"].is_null() {
+                    entry["completedAt"] = task["finishedAt"].clone();
+                }
             }
         }
     }

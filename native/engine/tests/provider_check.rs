@@ -87,3 +87,78 @@ fn provider_check_uses_the_native_format_without_decrypting_or_exposing_keys() {
     assert_eq!(fs::read_to_string(file).unwrap(), data);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn provider_check_does_not_mutate_legacy_workflow_sqlite_or_create_project_sqlite() {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join(".runtime/verification")
+        .join(format!(
+            "provider-check-legacy-{:032x}",
+            u128::from_ne_bytes(random)
+        ));
+    fs::create_dir_all(root.join(".mixcat/state")).unwrap();
+    fs::create_dir_all(root.join(".mixcat/items")).unwrap();
+    fs::create_dir_all(root.join(".mixcat/comfy")).unwrap();
+    let root = fs::canonicalize(&root).unwrap();
+    #[cfg(windows)]
+    let root = std::path::PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+
+    let legacy_workflow_db = root.join(".mixcat/state/workflow.sqlite");
+    let legacy_item_file = root.join(".mixcat/items/legacy-item.json");
+    let providers_file = root.join(".mixcat/comfy/providers.json");
+    let legacy_db_bytes = b"legacy-workflow-sqlite-fixture-bytes";
+    fs::write(&legacy_workflow_db, legacy_db_bytes).unwrap();
+    fs::write(&legacy_item_file, r#"{"id":"legacy-1"}"#).unwrap();
+    fs::write(
+        &providers_file,
+        json!({
+            "version": 1,
+            "entries": [{
+                "profile": {
+                    "id": "current",
+                    "name": "Fixture",
+                    "protocol": "ark",
+                    "revision": 1,
+                    "credentialRevision": 1,
+                    "baseUrl": "https://private.invalid/",
+                    "models": {"image": "model"},
+                    "configured": true
+                },
+                "ciphertext": STANDARD.encode(b"Mixcat-provider-v1\0synthetic")
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mixcat-engine"))
+        .arg("--check-comfy-provider")
+        .arg(&root)
+        .arg("current")
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "Read-only provider check must fail cleanly when project.sqlite is absent"
+    );
+    assert!(
+        legacy_workflow_db.is_file(),
+        "Read-only provider check must leave legacy workflow.sqlite untouched"
+    );
+    assert_eq!(fs::read(&legacy_workflow_db).unwrap(), legacy_db_bytes);
+    assert!(
+        legacy_item_file.is_file(),
+        "Read-only provider check must leave legacy .mixcat/items untouched"
+    );
+    assert!(
+        !root.join(".mixcat/state/project.sqlite").exists(),
+        "Read-only provider check must not create project.sqlite"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}

@@ -29,6 +29,7 @@ export interface ComfyWorkspaceProps {
   fitInitialLayout?: boolean;
   workRequest?: SessionWorkRequest;
   onDirty?: (dirty: boolean) => void;
+  onSelectSession?: (sessionId: string) => void;
   ref?: Ref<ComfyWorkspaceHandle>;
 }
 
@@ -205,6 +206,7 @@ export function ComfyWorkspace(props: ComfyWorkspaceProps) {
           visible={assistantOpen}
           onClose={() => { setAssistantOpen(false); assistantToggle.current?.focus({ preventScroll: true }); }}
           onOpen={() => setAssistantOpen(true)}
+          onSelect={id => { if (id !== sessionId) props.onSelectSession?.(id); }}
           obscured={obscured || providersOpen || runsOpen || versionsOpen}
           onObscured={setSessionOverlay}
           copyNoticeTarget={copyNoticeTarget}

@@ -1,4 +1,4 @@
-use crate::state::{COMFY_TOOLS, SESSION_TOOLS};
+use crate::state::{is_allowed_session_tool, COMFY_TOOLS, SESSION_TOOLS};
 use serde_json::{json, Value};
 
 const ACTIVE_SESSION_STATUSES: &[&str] = &["starting", "running", "pausing", "resuming"];
@@ -70,22 +70,32 @@ pub fn default_tools_for_session(kind: &str, comfy_project: bool) -> Vec<Value> 
     tools
 }
 
+fn collect_validated_tools(
+    raw_tools: &Value,
+    comfy_project: bool,
+    deduplicate: bool,
+    disallowed_error: impl Fn(&str) -> String,
+) -> Result<Vec<Value>, String> {
+    let items = raw_tools.as_array().ok_or("会话工具配置不正确。")?;
+    let mut collected = Vec::with_capacity(items.len());
+    for item in items {
+        let tool_name = item.as_str().ok_or("会话工具配置不正确。")?;
+        if !is_allowed_session_tool(tool_name, comfy_project) {
+            return Err(disallowed_error(tool_name));
+        }
+        if !deduplicate || !collected.iter().any(|existing| existing == item) {
+            collected.push(item.clone());
+        }
+    }
+    Ok(collected)
+}
+
 pub fn validate_session_definition(state: &Value, session: &Value) -> Result<(), String> {
     let comfy = is_comfy_project(state);
     if !session["tools"].is_null() {
-        let tools = session["tools"]
-            .as_array()
-            .ok_or("会话工具配置不正确。")?;
-        for tool in tools {
-            let Some(name) = tool.as_str() else {
-                return Err("会话工具配置不正确。".into());
-            };
-            let allowed =
-                SESSION_TOOLS.contains(&name) || (comfy && COMFY_TOOLS.contains(&name));
-            if !allowed {
-                return Err("会话包含不适用于当前项目的工具，请核对配置。".into());
-            }
-        }
+        collect_validated_tools(&session["tools"], comfy, false, |_| {
+            "会话包含不适用于当前项目的工具，请核对配置。".into()
+        })?;
     }
     crate::capabilities::selections(session, "skills", "path")?;
     crate::capabilities::selections(session, "plugins", "id")?;
@@ -229,31 +239,37 @@ pub fn ensure_issue_session(
     Ok(session_id)
 }
 
-pub fn save_session(state: &mut Value, command: &Value, now: &str) -> Result<String, String> {
-    let input = command
-        .get("session")
-        .filter(|v| v.is_object())
-        .ok_or("会话配置格式不正确。")?;
-    let comfy_project = is_comfy_project(state);
+struct ResolvedSessionSpec {
+    id: String,
+    kind: String,
+    primary_issue_id: Value,
+    name: String,
+    instructions: String,
+    tools: Vec<Value>,
+    model: Value,
+    reasoning_effort: Value,
+    skills: Value,
+    plugins: Value,
+}
 
-    let id = match input.get("id").filter(|v| !v.is_null() && *v != "") {
+fn resolve_session_id(input: &Value) -> Result<String, String> {
+    match input.get("id").filter(|v| !v.is_null() && *v != "") {
         Some(raw) => {
             if !is_valid_id(raw, 100) {
                 return Err("会话标识不正确。".into());
             }
-            raw.as_str().unwrap().to_owned()
+            Ok(raw.as_str().unwrap().to_owned())
         }
-        None => crate::registration::id()?,
-    };
-
-    let existing_index = list(state, "sessions").iter().position(|s| s["id"] == id);
-    let existing = existing_index.map(|idx| state["sessions"][idx].clone());
-
-    if existing.is_some() && has_active_work_for_session(state, &id) {
-        return Err("会话仍有活动或待处理任务，请处理完后修改配置。".into());
+        None => crate::registration::id(),
     }
+}
 
-    let kind = match (existing.as_ref(), input.get("kind").filter(|v| !v.is_null())) {
+fn resolve_session_kind(
+    input: &Value,
+    existing: Option<&Value>,
+    comfy_project: bool,
+) -> Result<String, String> {
+    let kind = match (existing, input.get("kind").filter(|v| !v.is_null())) {
         (Some(old), None) => old["kind"].as_str().unwrap_or("chat").to_owned(),
         (Some(old), Some(requested)) => {
             if *requested != old["kind"] {
@@ -267,205 +283,252 @@ pub fn save_session(state: &mut Value, command: &Value, now: &str) -> Result<Str
         }
         _ => return Err("不受支持的会话类型。".into()),
     };
-
     if kind == "comfy" && !comfy_project {
         return Err("非 ComfyUI 项目不能包含 comfy 会话。".into());
     }
+    Ok(kind)
+}
 
-    let primary_issue_id = match kind.as_str() {
-        "chat" | "comfy" => {
-            if input
-                .get("primaryIssueId")
-                .is_some_and(|v| !v.is_null())
-            {
-                return Err("非 Issue 会话不能绑定 primaryIssueId。".into());
-            }
-            Value::Null
+fn resolve_primary_issue_id(
+    state: &Value,
+    input: &Value,
+    existing: Option<&Value>,
+    kind: &str,
+) -> Result<Value, String> {
+    if matches!(kind, "chat" | "comfy") {
+        if input.get("primaryIssueId").is_some_and(|v| !v.is_null()) {
+            return Err("非 Issue 会话不能绑定 primaryIssueId。".into());
         }
-        "issue" => {
-            let requested = input
-                .get("primaryIssueId")
-                .or_else(|| existing.as_ref().map(|old| &old["primaryIssueId"]))
-                .filter(|v| !v.is_null())
-                .ok_or("Issue 专属会话必须绑定有效的 primaryIssueId。")?;
-            if !is_valid_id(requested, 128) {
-                return Err("Issue 编号格式不正确。".into());
-            }
-            let issue_str = requested.as_str().unwrap();
-            if let Some(old) = &existing {
-                if old["primaryIssueId"] != *requested {
-                    return Err("已有 Issue 会话不能更换绑定的 Issue。".into());
-                }
-            } else {
-                find_active_issue(state, issue_str)?;
-                if list(state, "sessions")
-                    .iter()
-                    .any(|s| s["kind"] == "issue" && s["primaryIssueId"] == issue_str)
-                {
-                    return Err("同一 Issue 只能绑定唯一一个专属执行会话。".into());
-                }
-            }
-            json!(issue_str)
+        return Ok(Value::Null);
+    }
+    let requested = input
+        .get("primaryIssueId")
+        .or_else(|| existing.map(|old| &old["primaryIssueId"]))
+        .filter(|v| !v.is_null())
+        .ok_or("Issue 专属会话必须绑定有效的 primaryIssueId。")?;
+    if !is_valid_id(requested, 128) {
+        return Err("Issue 编号格式不正确。".into());
+    }
+    let issue_str = requested.as_str().unwrap();
+    if let Some(old) = existing {
+        if old["primaryIssueId"] != *requested {
+            return Err("已有 Issue 会话不能更换绑定的 Issue。".into());
         }
-        _ => unreachable!(),
-    };
+    } else {
+        find_active_issue(state, issue_str)?;
+        if list(state, "sessions")
+            .iter()
+            .any(|s| s["kind"] == "issue" && s["primaryIssueId"] == issue_str)
+        {
+            return Err("同一 Issue 只能绑定唯一一个专属执行会话。".into());
+        }
+    }
+    Ok(json!(issue_str))
+}
 
-    let name = match (input.get("name"), existing.as_ref()) {
+fn resolve_session_tools(
+    input: &Value,
+    existing: Option<&Value>,
+    kind: &str,
+    comfy_project: bool,
+) -> Result<Vec<Value>, String> {
+    match (input.get("tools"), existing) {
+        (Some(raw), _) => collect_validated_tools(raw, comfy_project, true, |tool_name| {
+            format!("会话包含不受支持或已废弃的工具：{tool_name}")
+        }),
+        (None, Some(old)) => Ok(old["tools"].as_array().cloned().unwrap_or_default()),
+        (None, None) => Ok(default_tools_for_session(kind, comfy_project)),
+    }
+}
+
+fn resolve_optional_bounded_field(
+    input: &Value,
+    existing: Option<&Value>,
+    field: &str,
+    label: &str,
+) -> Result<Value, String> {
+    match (input.get(field), existing) {
+        (Some(v), _) if v.is_null() || v == "" => Ok(Value::Null),
+        (Some(v), _) => bounded_text(v, label, 200).map(Value::String),
+        (None, Some(old)) => Ok(old.get(field).cloned().unwrap_or(Value::Null)),
+        (None, None) => Ok(Value::Null),
+    }
+}
+
+fn resolve_capability_selections(
+    input: &Value,
+    existing: Option<&Value>,
+    field: &str,
+    key: &str,
+) -> Result<Value, String> {
+    if input.get(field).is_none() {
+        return Ok(existing
+            .and_then(|old| old.get(field))
+            .cloned()
+            .unwrap_or_else(|| json!([])));
+    }
+    let items = crate::capabilities::selections(input, field, key)?;
+    let normalized = items
+        .iter()
+        .map(|item| {
+            let mut sel = json!({ "name": item["name"] });
+            sel[key] = item[key].clone();
+            sel
+        })
+        .collect();
+    Ok(Value::Array(normalized))
+}
+
+fn resolve_session_spec(
+    state: &Value,
+    input: &Value,
+    existing: Option<&Value>,
+    id: String,
+) -> Result<ResolvedSessionSpec, String> {
+    let comfy_project = is_comfy_project(state);
+    let kind = resolve_session_kind(input, existing, comfy_project)?;
+    let primary_issue_id = resolve_primary_issue_id(state, input, existing, &kind)?;
+    let name = match (input.get("name"), existing) {
         (Some(raw), _) => bounded_text(raw, "会话名称", 80)?,
         (None, Some(old)) => old["name"].as_str().unwrap_or("会话").to_owned(),
         (None, None) => return Err("会话名称不能为空。".into()),
     };
-
-    let instructions = match (input.get("instructions"), existing.as_ref()) {
+    let instructions = match (input.get("instructions"), existing) {
         (Some(Value::String(s)), _) if !s.contains('\0') => s.clone(),
         (Some(_), _) => return Err("会话指令格式不正确。".into()),
         (None, Some(old)) => old["instructions"].as_str().unwrap_or("").to_owned(),
         (None, None) => String::new(),
     };
+    let tools = resolve_session_tools(input, existing, &kind, comfy_project)?;
+    let model = resolve_optional_bounded_field(input, existing, "model", "模型")?;
+    let reasoning_effort =
+        resolve_optional_bounded_field(input, existing, "reasoningEffort", "思考强度")?;
+    let skills = resolve_capability_selections(input, existing, "skills", "path")?;
+    let plugins = resolve_capability_selections(input, existing, "plugins", "id")?;
+    Ok(ResolvedSessionSpec {
+        id,
+        kind,
+        primary_issue_id,
+        name,
+        instructions,
+        tools,
+        model,
+        reasoning_effort,
+        skills,
+        plugins,
+    })
+}
 
-    let tools = match (input.get("tools"), existing.as_ref()) {
-        (Some(Value::Array(items)), _) => {
-            let mut deduped = Vec::new();
-            for item in items {
-                let Some(tool_name) = item.as_str() else {
-                    return Err("会话工具配置不正确。".into());
-                };
-                let allowed = SESSION_TOOLS.contains(&tool_name)
-                    || (comfy_project && COMFY_TOOLS.contains(&tool_name));
-                if !allowed {
-                    return Err(format!("会话包含不受支持或已废弃的工具：{tool_name}"));
-                }
-                if !deduped.iter().any(|existing_tool| existing_tool == item) {
-                    deduped.push(item.clone());
-                }
-            }
-            deduped
-        }
-        (Some(_), _) => return Err("会话工具配置不正确。".into()),
-        (None, Some(old)) => old["tools"].as_array().cloned().unwrap_or_default(),
-        (None, None) => default_tools_for_session(&kind, comfy_project),
-    };
+fn build_session_record(
+    spec: ResolvedSessionSpec,
+    revision: u64,
+    threads: Value,
+    status: Value,
+    created_at: Value,
+    updated_at: &str,
+) -> Value {
+    json!({
+        "id": spec.id,
+        "kind": spec.kind,
+        "primaryIssueId": spec.primary_issue_id,
+        "name": spec.name,
+        "instructions": spec.instructions,
+        "tools": spec.tools,
+        "revision": revision,
+        "model": spec.model,
+        "reasoningEffort": spec.reasoning_effort,
+        "skills": spec.skills,
+        "plugins": spec.plugins,
+        "threads": threads,
+        "status": status,
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    })
+}
 
-    let optional_field = |field: &str, label: &str| -> Result<Value, String> {
-        match (input.get(field), existing.as_ref()) {
-            (Some(v), _) if v.is_null() || v == "" => Ok(Value::Null),
-            (Some(v), _) => bounded_text(v, label, 200).map(Value::String),
-            (None, Some(old)) => Ok(old.get(field).cloned().unwrap_or(Value::Null)),
-            (None, None) => Ok(Value::Null),
+fn update_existing_session(
+    state: &mut Value,
+    idx: usize,
+    old: &Value,
+    input: &Value,
+    spec: ResolvedSessionSpec,
+    now: &str,
+) -> Result<(), String> {
+    let old_rev = old["revision"].as_u64().unwrap_or(1);
+    if let Some(provided_rev) = input.get("revision").filter(|v| !v.is_null()) {
+        let rev_num = provided_rev.as_u64().ok_or("会话版本号格式不正确。")?;
+        if rev_num != old_rev {
+            return Err("REVISION_CONFLICT: 会话配置已经变更，请刷新后再保存。".into());
         }
-    };
-    let model = optional_field("model", "模型")?;
-    let reasoning_effort = optional_field("reasoningEffort", "思考强度")?;
-
-    let capability_list = |field: &str, key: &str| -> Result<Value, String> {
-        let source = match (input.get(field), existing.as_ref()) {
-            (Some(Value::Null), _) => return Ok(json!([])),
-            (Some(v), _) => v,
-            (None, Some(old)) => return Ok(old.get(field).cloned().unwrap_or_else(|| json!([]))),
-            (None, None) => return Ok(json!([])),
-        };
-        let items = source.as_array().ok_or("会话能力选择不正确。")?;
-        let mut selections = Vec::new();
-        for item in items {
-            let valid_name = item["name"]
-                .as_str()
-                .is_some_and(|s| !js_trim(s).is_empty() && !s.contains('\0'));
-            let valid_key = item[key]
-                .as_str()
-                .is_some_and(|s| !js_trim(s).is_empty() && !s.contains('\0'));
-            if !valid_name || !valid_key {
-                return Err("会话能力选择不正确。".into());
-            }
-            let mut sel = json!({"name": item["name"]});
-            sel[key] = item[key].clone();
-            selections.push(sel);
-        }
-        Ok(Value::Array(selections))
-    };
-    let skills = capability_list("skills", "path")?;
-    let plugins = capability_list("plugins", "id")?;
-
-    if let Some((idx, old)) = existing_index.zip(existing) {
-        let old_rev = old["revision"].as_u64().unwrap_or(1);
-        if let Some(provided_rev) = input.get("revision").filter(|v| !v.is_null()) {
-            let Some(rev_num) = provided_rev.as_u64() else {
-                return Err("会话版本号格式不正确。".into());
-            };
-            if rev_num != old_rev {
-                return Err("REVISION_CONFLICT: 会话配置已经变更，请刷新后再保存。".into());
-            }
-        }
-        let changed = old["name"] != name
-            || old["instructions"] != instructions
-            || old["tools"] != Value::Array(tools.clone())
-            || old["model"] != model
-            || old["reasoningEffort"] != reasoning_effort
-            || old["skills"] != skills
-            || old["plugins"] != plugins;
-        if changed {
-            let next = json!({
-                "id": id,
-                "kind": kind,
-                "primaryIssueId": primary_issue_id,
-                "name": name,
-                "instructions": instructions,
-                "tools": tools,
-                "revision": old_rev + 1,
-                "model": model,
-                "reasoningEffort": reasoning_effort,
-                "skills": skills,
-                "plugins": plugins,
-                "threads": old.get("threads").cloned().unwrap_or_else(|| json!({})),
-                "status": old.get("status").cloned().unwrap_or_else(|| json!("idle")),
-                "createdAt": old["createdAt"],
-                "updatedAt": now,
-            });
-            state["sessions"][idx] = next;
-            crate::workflow_state::activity(
-                state,
-                json!(id),
-                Value::Null,
-                "definition",
-                &format!("已更新会话「{name}」配置。"),
-            );
-        }
-    } else {
-        if let Some(provided_rev) = input.get("revision").filter(|v| !v.is_null()) {
-            let Some(rev_num) = provided_rev.as_u64() else {
-                return Err("会话版本号格式不正确。".into());
-            };
-            if rev_num > 1 {
-                return Err("REVISION_CONFLICT: 会话不存在或已被删除，请刷新后重试。".into());
-            }
-        }
-        let created = json!({
-            "id": id,
-            "kind": kind,
-            "primaryIssueId": primary_issue_id,
-            "name": name,
-            "instructions": instructions,
-            "tools": tools,
-            "revision": 1,
-            "model": model,
-            "reasoningEffort": reasoning_effort,
-            "skills": skills,
-            "plugins": plugins,
-            "threads": {},
-            "status": "idle",
-            "createdAt": now,
-            "updatedAt": now,
-        });
-        if !state["sessions"].is_array() {
-            state["sessions"] = json!([]);
-        }
-        state["sessions"].as_array_mut().unwrap().push(created);
+    }
+    let changed = old["name"] != spec.name
+        || old["instructions"] != spec.instructions
+        || old["tools"] != Value::Array(spec.tools.clone())
+        || old["model"] != spec.model
+        || old["reasoningEffort"] != spec.reasoning_effort
+        || old["skills"] != spec.skills
+        || old["plugins"] != spec.plugins;
+    if changed {
+        let (id, name) = (spec.id.clone(), spec.name.clone());
+        let threads = old.get("threads").cloned().unwrap_or_else(|| json!({}));
+        let status = old.get("status").cloned().unwrap_or_else(|| json!("idle"));
+        state["sessions"][idx] =
+            build_session_record(spec, old_rev + 1, threads, status, old["createdAt"].clone(), now);
         crate::workflow_state::activity(
             state,
             json!(id),
             Value::Null,
             "definition",
-            &format!("已新建会话「{name}」。"),
+            &format!("已更新会话「{name}」配置。"),
         );
+    }
+    Ok(())
+}
+
+fn insert_new_session(
+    state: &mut Value,
+    input: &Value,
+    spec: ResolvedSessionSpec,
+    now: &str,
+) -> Result<(), String> {
+    if let Some(provided_rev) = input.get("revision").filter(|v| !v.is_null()) {
+        let rev_num = provided_rev.as_u64().ok_or("会话版本号格式不正确。")?;
+        if rev_num > 1 {
+            return Err("REVISION_CONFLICT: 会话不存在或已被删除，请刷新后重试。".into());
+        }
+    }
+    let (id, name) = (spec.id.clone(), spec.name.clone());
+    let created = build_session_record(spec, 1, json!({}), json!("idle"), json!(now), now);
+    if !state["sessions"].is_array() {
+        state["sessions"] = json!([]);
+    }
+    state["sessions"].as_array_mut().unwrap().push(created);
+    crate::workflow_state::activity(
+        state,
+        json!(id),
+        Value::Null,
+        "definition",
+        &format!("已新建会话「{name}」。"),
+    );
+    Ok(())
+}
+
+pub fn save_session(state: &mut Value, command: &Value, now: &str) -> Result<String, String> {
+    let input = command
+        .get("session")
+        .filter(|v| v.is_object())
+        .ok_or("会话配置格式不正确。")?;
+    let id = resolve_session_id(input)?;
+    let existing_index = list(state, "sessions").iter().position(|s| s["id"] == id);
+    let existing = existing_index.map(|idx| state["sessions"][idx].clone());
+    if existing.is_some() && has_active_work_for_session(state, &id) {
+        return Err("会话仍有活动或待处理任务，请处理完后修改配置。".into());
+    }
+    let spec = resolve_session_spec(state, input, existing.as_ref(), id.clone())?;
+    if let Some((idx, old)) = existing_index.zip(existing) {
+        update_existing_session(state, idx, &old, input, spec, now)?;
+    } else {
+        insert_new_session(state, input, spec, now)?;
     }
     Ok(id)
 }

@@ -18,6 +18,7 @@ export interface ProjectWorkspaceHandle {
   canLeaveCurrentView(): boolean;
   prepareReset(): (dismissed: boolean) => void;
   focusSessionComposer(): void;
+  discardSession(sessionId: string): void;
 }
 
 export function confirmProjectNavigation() {
@@ -201,6 +202,7 @@ export function ProjectWorkspace({
       };
     },
     focusSessionComposer: () => { sessionPaneRef.current?.focusComposer(); },
+    discardSession: sessionId => { sessionPaneRef.current?.discard(sessionId); },
   }));
 
   async function open(reference: ItemReference, { commentId, trigger }: { commentId?: string; trigger?: HTMLElement } = {}): Promise<string | undefined> {
@@ -269,6 +271,17 @@ export function ProjectWorkspace({
     }
   }
 
+  function selectSession(sessionId: string) {
+    const session = snapshot.sessions.find(candidate => candidate.id === sessionId);
+    const next: ProjectRoute = session?.kind === 'comfy'
+      ? { kind: 'comfy' }
+      : session?.kind === 'issue' && session.primaryIssueId
+        ? { kind: 'issue-session', issueId: session.primaryIssueId }
+        : { kind: 'chat', sessionId };
+    if (JSON.stringify(activeRoute) !== JSON.stringify(next) && !canLeaveCurrentView()) return;
+    commitRoute(next);
+  }
+
   const managementKind: 'issue' | 'document' = activeRoute.kind === 'documents' ? 'document' : 'issue';
   const inManagement = activeRoute.kind === 'issues' || activeRoute.kind === 'documents';
   const inSession = activeRoute.kind === 'chat' || activeRoute.kind === 'issue-session';
@@ -287,6 +300,7 @@ export function ProjectWorkspace({
               obscured={props.obscured || activeRoute.kind !== 'comfy'}
               workRequest={comfyRequest}
               onDirty={setComfyDirty}
+              onSelectSession={selectSession}
             />
           </div>
         )}
@@ -307,11 +321,7 @@ export function ProjectWorkspace({
             visible={inSession}
             workRequest={sessionRequest}
             reviewActions={props.reviewActions}
-            onSelectSession={sessionId => {
-              const next: ProjectRoute = { kind: 'chat', sessionId };
-              if (JSON.stringify(activeRoute) !== JSON.stringify(next) && !canLeaveCurrentView()) return;
-              commitRoute(next);
-            }}
+            onSelectSession={selectSession}
             onSessionDeleted={() => commitRoute(defaultProjectRoute(snapshot))}
             onReloadItems={reload}
             onOpenReference={open}

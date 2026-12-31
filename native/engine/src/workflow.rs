@@ -221,19 +221,14 @@ impl Workflow {
         Ok(())
     }
 
-    pub fn query(
-        engine: &Arc<Engine>,
-        workbench: &Path,
-        project: &mut Project,
+    fn preflight_query(
+        engine: &Engine,
+        project: &Project,
         command: &Value,
-        action_id: &str,
-    ) -> Result<mpsc::Receiver<Result<Value, String>>, String> {
-        let delete = command["type"] == "delete_project";
-        let reset = command["type"] == "reset_sessions";
-        if reset && command["confirmed"] != true {
+    ) -> Result<Option<Value>, String> {
+        if command["type"] == "reset_sessions" && command["confirmed"] != true {
             return Err("重置前请明确确认清空全部执行会话，此操作不可撤销。".into());
         }
-        let (tx, rx) = mpsc::channel();
         if command["type"] == "respond_native"
             && !matches!(
                 project,
@@ -257,30 +252,46 @@ impl Workflow {
                 .ok_or("会话不存在。")?;
             let mode = crate::project::effective_mode(state, engine.active_agent());
             if session["threads"][mode].as_str().is_none_or(str::is_empty) {
-                let _ = tx.send(Ok(json!({"historyPending":false})));
-                return Ok(rx);
+                return Ok(Some(json!({"historyPending": false})));
             }
         }
-        if let Project::Snapshot(snapshot) = project {
-            *project = Project::Owned(Box::new(Self::claim(engine, workbench, snapshot)?));
+        Ok(None)
+    }
+
+    fn validate_catalog_query(state: &Value, command: &Value) -> Result<(), String> {
+        if command.get("nodeId").is_some_and(|v| !v.is_null()) {
+            return Err("请使用 sessionId 查询会话能力目录。".into());
         }
-        let Project::Owned(owner) = project else {
-            unreachable!()
-        };
-        if owner.resetting {
+        if !command["sessionId"].is_null() && !command["sessionId"].is_string() {
+            return Err("会话标识格式不正确。".into());
+        }
+        if command["sessionId"].is_string()
+            && !state["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == command["sessionId"])
+        {
+            return Err("会话不存在。".into());
+        }
+        Ok(())
+    }
+
+    fn validate_owned_query(&self, command: &Value) -> Result<(), String> {
+        if self.resetting {
             return Err("项目正在删除或重置，请稍后操作。".into());
         }
-        if command["type"] == "steer_session_message" && !owner.connected {
+        if command["type"] == "steer_session_message" && !self.connected {
             return Err("当前轮次已变化或此消息暂不能引导。".into());
         }
-        if reset {
-            owner.idle_for_reset()?;
+        if command["type"] == "reset_sessions" {
+            self.idle_for_reset()?;
         }
-        if delete && owner.idle_for_reset().is_err() {
+        if command["type"] == "delete_project" && self.idle_for_reset().is_err() {
             return Err("项目仍有未完成任务、启动操作或待回应请求，请先处理后再删除。".into());
         }
         if command["type"] == "connect"
-            && owner.state()["tasks"]
+            && self.state()["tasks"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -289,36 +300,53 @@ impl Workflow {
             return Err("请先停止或等待当前任务结束，再连接原生环境。".into());
         }
         if command["type"] == "catalog" {
-            if command.get("nodeId").is_some_and(|v| !v.is_null()) {
-                return Err("请使用 sessionId 查询会话能力目录。".into());
-            }
-            if command["sessionId"].is_string()
-                && !owner.state()["sessions"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|s| s["id"] == command["sessionId"])
-            {
-                return Err("会话不存在。".into());
-            }
+            Self::validate_catalog_query(self.state(), command)?;
         }
-        let mut target_session_id = command["sessionId"].as_str().map(str::to_owned);
-        if command["type"] == "retry_task" {
-            let source = state::controls::retry_source(owner.state(), command)?;
-            target_session_id = source["sessionId"].as_str().map(str::to_owned);
-            let active = engine.active_agent();
-            let effective = crate::project::effective_mode(owner.state(), active);
-            if let Some(agent) = AgentId::parse(effective) {
-                if agent != active {
-                    return Err(format!(
-                        "当前全局 Agent 运行时为 {}，不能重试 {} 任务；请先切回 {}。",
-                        active.display_name(),
-                        agent.display_name(),
-                        agent.display_name()
-                    ));
-                }
-            }
+        Ok(())
+    }
+
+    fn resolve_query_target_session(
+        &self,
+        engine: &Engine,
+        command: &Value,
+    ) -> Result<Option<String>, String> {
+        if command["type"] != "retry_task" {
+            return Ok(command["sessionId"].as_str().map(str::to_owned));
         }
+        let source = state::controls::retry_source(self.state(), command)?;
+        let active = engine.active_agent();
+        let effective = crate::project::effective_mode(self.state(), active);
+        if let Some(agent) = AgentId::parse(effective).filter(|agent| *agent != active) {
+            return Err(format!(
+                "当前全局 Agent 运行时为 {}，不能重试 {} 任务；请先切回 {}。",
+                active.display_name(),
+                agent.display_name(),
+                agent.display_name()
+            ));
+        }
+        Ok(source["sessionId"].as_str().map(str::to_owned))
+    }
+
+    pub fn query(
+        engine: &Arc<Engine>,
+        workbench: &Path,
+        project: &mut Project,
+        command: &Value,
+        action_id: &str,
+    ) -> Result<mpsc::Receiver<Result<Value, String>>, String> {
+        let (tx, rx) = mpsc::channel();
+        if let Some(immediate) = Self::preflight_query(engine, project, command)? {
+            let _ = tx.send(Ok(immediate));
+            return Ok(rx);
+        }
+        if let Project::Snapshot(snapshot) = project {
+            *project = Project::Owned(Box::new(Self::claim(engine, workbench, snapshot)?));
+        }
+        let Project::Owned(owner) = project else {
+            unreachable!()
+        };
+        owner.validate_owned_query(command)?;
+        let target_session_id = owner.resolve_query_target_session(engine, command)?;
         let session_stop_epoch = target_session_id
             .as_deref()
             .map_or(0, |sid| owner.session_stop_epoch(sid));
@@ -336,7 +364,10 @@ impl Workflow {
             ))
             .map_err(|_| "项目执行器已停止，请重新打开工作台。")?;
         owner.pending_queries += 1;
-        owner.resetting = reset || delete;
+        owner.resetting = matches!(
+            command["type"].as_str(),
+            Some("reset_sessions" | "delete_project")
+        );
         Ok(rx)
     }
 
@@ -1240,5 +1271,40 @@ impl Worker {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_query_rejects_non_string_session_id_and_unknown_sessions() {
+        let state = json!({
+            "sessions": [{"id": "default-session"}]
+        });
+        assert!(Workflow::validate_catalog_query(&state, &json!({"type": "catalog"})).is_ok());
+        assert!(Workflow::validate_catalog_query(
+            &state,
+            &json!({"type": "catalog", "sessionId": null})
+        )
+        .is_ok());
+        assert!(Workflow::validate_catalog_query(
+            &state,
+            &json!({"type": "catalog", "sessionId": "default-session"})
+        )
+        .is_ok());
+        assert!(Workflow::validate_catalog_query(
+            &state,
+            &json!({"type": "catalog", "sessionId": "missing-session"})
+        )
+        .is_err());
+        for bad in [json!(123), json!(true), json!({}), json!([])] {
+            assert!(Workflow::validate_catalog_query(
+                &state,
+                &json!({"type": "catalog", "sessionId": bad})
+            )
+            .is_err());
+        }
     }
 }

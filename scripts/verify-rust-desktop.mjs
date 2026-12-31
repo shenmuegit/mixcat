@@ -44,8 +44,13 @@ async function verifyFrontend() {
       writeFileSync(summary, JSON.stringify(record, null, 2) + '\n');
       if (processError) throw processError;
       if (receiptError) throw Error(receiptError);
-      if (phase === 'open' ? !result.frontend?.startup?.deleteConfirmed : !result.frontend?.review)
-        throw Error('Missing UI receipt ' + (result.frontend?.error ?? phase));
+      const fe = result.frontend;
+      if (fe?.workspace !== true || fe?.sidebar !== true || fe?.issueWorkspace !== true)
+        throw Error('Missing workspace/sidebar/issueWorkspace UI receipt ' + (fe?.error ?? phase));
+      if (phase === 'open'
+        ? !fe.startup?.deleteConfirmed
+        : (fe.review?.sessionScope !== true || fe.review?.issueSessionScope !== true))
+        throw Error('Missing UI receipt ' + (fe?.error ?? phase));
       if (result.ok !== true || !/^\d+\.\d+\.\d+\.\d+$/.test(result.chromiumVersion))
         throw Error('Candidate did not confirm frontend checks and the full Chromium version.');
     }

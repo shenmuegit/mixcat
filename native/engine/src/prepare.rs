@@ -36,7 +36,7 @@ pub fn handle(args: &[OsString]) -> Option<Result<Value, String>> {
 }
 // Use the same profile decoder as the workbench. No host, key access or model requests.
 fn check_provider(root: &Path, id: &str) -> Result<Value, String> {
-    let project = crate::project::Project::open(root)?;
+    let project = crate::project::Project::open_readonly(root)?;
     if project.state()["project"]["template"] != "comfyui" {
         return Err("Comfy 项目身份不匹配。".into());
     }

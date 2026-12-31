@@ -16,7 +16,11 @@ export function mountInteractive(buildElement: () => ReactElement, options: { ru
     if (node == null || typeof node === 'boolean') return [];
     if (typeof node === 'string' || typeof node === 'number') return [String(node)];
     if (Array.isArray(node)) return node.flatMap((child, index) => evaluate(child, `${path}.${index}`, contexts));
-    if (typeof node !== 'object' || !('type' in node)) return [];
+    if (typeof node !== 'object') return [];
+    if ((node as any).$$typeof === Symbol.for('react.portal')) {
+      return evaluate((node as any).children, `${path}/portal`, contexts);
+    }
+    if (!('type' in node)) return [];
     const element = node as ReactElement<any>;
     const keyPart = element.key != null ? String(element.key) : '';
     const nextPath = `${path}/${typeof element.type === 'function' ? (element.type.name || 'fn') : String(element.type)}[${keyPart}]`;

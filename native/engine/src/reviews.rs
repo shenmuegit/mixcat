@@ -461,6 +461,7 @@ pub fn edit(state: &mut Value, command: &Value, action_id: &str) -> Result<Vec<S
         let task = state["tasks"][index].clone();
         state["tasks"][index]["status"] = json!("cancelled");
         state["tasks"][index]["finishedAt"] = json!(crate::workflow::now());
+        crate::workflow_state::sync_input(state, index);
         activity(
             state,
             &task["sessionId"],
@@ -937,6 +938,17 @@ mod tests {
             "turnId": null,
             "blockedByReviewIds": []
         }));
+        state["conversation"].as_array_mut().unwrap().push(json!({
+            "id": "input:following",
+            "seq": 1,
+            "sessionId": "owner",
+            "taskId": "following",
+            "direction": "input",
+            "source": {"kind": "user"},
+            "text": "等待核对的用户消息",
+            "createdAt": "2026-12-31T00:00:00.000Z",
+            "status": "waiting_review"
+        }));
         tool(
             &mut state,
             "owner",
@@ -985,6 +997,17 @@ mod tests {
             "turnId": null,
             "blockedByReviewIds": []
         }));
+        state["conversation"].as_array_mut().unwrap().push(json!({
+            "id": "input:following",
+            "seq": 1,
+            "sessionId": "owner",
+            "taskId": "following",
+            "direction": "input",
+            "source": {"kind": "user"},
+            "text": "等待核对的用户消息",
+            "createdAt": "2026-12-31T00:00:00.000Z",
+            "status": "waiting_review"
+        }));
         tool(
             &mut state,
             "owner",
@@ -1012,6 +1035,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(state["tasks"][1]["status"], "cancelled");
+        let input_entry = state["conversation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "input:following")
+            .unwrap();
+        assert_eq!(input_entry["status"], "cancelled");
+        assert_eq!(input_entry["completedAt"], state["tasks"][1]["finishedAt"]);
+        assert!(input_entry["completedAt"].as_str().is_some_and(|s| !s.is_empty()));
     }
 
     #[test]

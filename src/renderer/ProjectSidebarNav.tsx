@@ -1,10 +1,23 @@
-import { useMemo, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { itemNumber, type ItemSummary } from '../shared/project-items';
 import type { ProjectSnapshot, ProjectSummary, SessionView } from '../shared/types';
+import { moveMenuFocus, useActionMenuPosition, type MenuLocation } from './action-menu';
+import { Dialog } from './Dialog';
+import type { Execute } from './execute-command';
 import { pendingReviewItems } from './HumanReviews';
 import { Icon } from './Icon';
 import { PixelNodeStatus } from './PixelNodeStatus';
 import { itemStatuses } from './ProjectMarkdown';
+import { sessionHasActiveWork } from './SessionSettings';
 
 export type ProjectRoute =
   | { kind: 'comfy' }
@@ -67,13 +80,18 @@ export interface ProjectSidebarNavProps {
   route: ProjectRoute;
   busy: boolean;
   menuOpen: boolean;
+  execute?: Execute;
   onBackToProjects(): void;
   onSwitchProject(projectId: string): void;
   onOpenProjectMenu(event: ProjectSidebarMenuEvent): void;
   onNavigate(route: ProjectRoute): void;
   onCreateChatSession(): void;
   onCreateRootIssue(): void;
+  onChatSessionDeleted?(sessionId: string): void;
+  onOverlayChange?(open: boolean): void;
 }
+
+const ACTIVE_SESSION_REASON = '会话正在运行或仍有待处理任务、核对事项，请先停止或处理后再操作。';
 
 export function ProjectSidebarNav({
   projects,
@@ -83,16 +101,26 @@ export function ProjectSidebarNav({
   route,
   busy,
   menuOpen,
+  execute,
   onBackToProjects,
   onSwitchProject,
   onOpenProjectMenu,
   onNavigate,
   onCreateChatSession,
   onCreateRootIssue,
+  onChatSessionDeleted,
+  onOverlayChange,
 }: ProjectSidebarNavProps) {
   const { project } = snapshot;
   const [showEnded, setShowEnded] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [chatMenu, setChatMenu] = useState<(MenuLocation & { sessionId: string }) | null>(null);
+  const [chatAction, setChatAction] = useState<{ sessionId: string; type: 'rename' | 'delete' } | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [submittingAction, setSubmittingAction] = useState(false);
+  const chatMenuRef = useRef<HTMLDivElement>(null);
+  const chatMenuTrigger = useRef<HTMLButtonElement | null>(null);
+  useActionMenuPosition(chatMenuRef, chatMenu);
 
   const chatSessions = useMemo(
     () => snapshot.sessions.filter(session => session.kind === 'chat'),
@@ -166,6 +194,123 @@ export function ProjectSidebarNav({
       else next.add(id);
       return next;
     });
+  }
+
+  const isSessionBusy = (session: SessionView | undefined) => (
+    !!session && sessionHasActiveWork(session, snapshot.tasks, snapshot.humanReviews ?? [], snapshot.requests ?? [])
+  );
+
+  useEffect(() => {
+    setChatMenu(null);
+    setChatAction(null);
+  }, [project.id]);
+
+  useEffect(() => {
+    if (chatAction && !chatSessions.some(session => session.id === chatAction.sessionId)) {
+      setChatAction(null);
+    }
+  }, [chatAction, chatSessions]);
+
+  useEffect(() => {
+    onOverlayChange?.(!!chatMenu || !!chatAction);
+  }, [chatMenu, chatAction, onOverlayChange]);
+
+  useEffect(() => () => { onOverlayChange?.(false); }, [onOverlayChange]);
+
+  useEffect(() => {
+    const menu = chatMenuRef.current;
+    if (!chatMenu || !menu || typeof document === 'undefined') return;
+    (menu.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? menu).focus({ preventScroll: true });
+    const close = (event: PointerEvent) => {
+      const target = event.target as Node;
+      const trigger = chatMenuTrigger.current;
+      const onToggleTrigger = !!trigger
+        && typeof trigger.matches === 'function'
+        && trigger.matches('.sidebar-chat-more')
+        && typeof trigger.contains === 'function'
+        && trigger.contains(target);
+      if (!menu.contains(target) && !onToggleTrigger) setChatMenu(null);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !menu.contains(document.activeElement)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setChatMenu(null);
+        chatMenuTrigger.current?.focus({ preventScroll: true });
+      } else if (event.key === 'Tab') setChatMenu(null);
+      else moveMenuFocus(event, menu);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', key);
+    };
+  }, [chatMenu]);
+
+  function openChatMenu(event: ProjectSidebarMenuEvent, sessionId: string) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (busy || !execute) return;
+    const button = event.currentTarget;
+    const rect = button.getBoundingClientRect();
+    if (event.type === 'click' && chatMenu?.sessionId === sessionId && chatMenuTrigger.current === button) {
+      setChatMenu(null);
+      return;
+    }
+    chatMenuTrigger.current = button;
+    if (event.type === 'click') setChatMenu({ sessionId, x: rect.right, y: rect.bottom + 4, anchor: button, alignEnd: true });
+    else if ('clientX' in event && event.type === 'contextmenu' && (event.clientX || event.clientY)) {
+      setChatMenu({ sessionId, x: event.clientX, y: event.clientY });
+    } else setChatMenu({ sessionId, x: rect.left, y: rect.bottom + 4, anchor: button });
+  }
+
+  function closeChatAction() {
+    setChatAction(null);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => chatMenuTrigger.current?.focus({ preventScroll: true }));
+    }
+  }
+
+  const menuTargetSession = chatMenu ? chatSessions.find(session => session.id === chatMenu.sessionId) : undefined;
+  const menuSessionBusy = isSessionBusy(menuTargetSession);
+  const actionSession = chatAction ? chatSessions.find(session => session.id === chatAction.sessionId) : undefined;
+  const actionSessionBusy = isSessionBusy(actionSession);
+
+  async function submitChatRename(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = renameValue.trim();
+    if (!execute || !actionSession || submittingAction || actionSessionBusy || !trimmed) return;
+    if (trimmed === actionSession.name) {
+      closeChatAction();
+      return;
+    }
+    setSubmittingAction(true);
+    try {
+      const reply = await execute({
+        type: 'save_session',
+        projectId: project.id,
+        session: { id: actionSession.id, revision: actionSession.revision, name: trimmed },
+      });
+      if (reply) closeChatAction();
+    } finally {
+      setSubmittingAction(false);
+    }
+  }
+
+  async function confirmChatDelete() {
+    if (!execute || !actionSession || submittingAction || actionSessionBusy) return;
+    const targetId = actionSession.id;
+    setSubmittingAction(true);
+    try {
+      const reply = await execute({ type: 'delete_session', projectId: project.id, sessionId: targetId });
+      if (reply) {
+        setChatAction(null);
+        onChatSessionDeleted?.(targetId);
+      }
+    } finally {
+      setSubmittingAction(false);
+    }
   }
 
   return (
@@ -288,14 +433,21 @@ export function ProjectSidebarNav({
               const active = route.kind === 'chat' && route.sessionId === session.id;
               const attention = sessionAttentionCount(session.id, snapshot);
               return (
-                <li key={session.id}>
+                <li key={session.id} className="sidebar-chat-item">
                   <button
                     type="button"
                     data-sidebar-session-id={session.id}
-                    className={active ? 'active' : ''}
+                    className={`sidebar-chat-entry${active ? ' active' : ''}`}
                     aria-current={active ? 'page' : undefined}
+                    aria-keyshortcuts="Shift+F10"
                     title={session.name}
                     onClick={() => onNavigate({ kind: 'chat', sessionId: session.id })}
+                    onContextMenu={event => openChatMenu(event, session.id)}
+                    onKeyDown={event => {
+                      if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                        openChatMenu(event, session.id);
+                      }
+                    }}
                   >
                     <PixelNodeStatus value={session.status} />
                     <span className="sidebar-nav-label">{session.name}</span>
@@ -308,6 +460,21 @@ export function ProjectSidebarNav({
                         ⚑{attention > 1 ? <small>{attention}</small> : null}
                       </span>
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button sidebar-chat-more"
+                    data-sidebar-session-more={session.id}
+                    aria-label={`更多会话操作 · ${session.name}`}
+                    title="更多会话操作"
+                    aria-haspopup="menu"
+                    aria-expanded={chatMenu?.sessionId === session.id}
+                    aria-controls={chatMenu?.sessionId === session.id ? 'chat-session-operations-menu' : undefined}
+                    disabled={busy || !execute}
+                    onClick={event => openChatMenu(event, session.id)}
+                    onContextMenu={event => openChatMenu(event, session.id)}
+                  >
+                    <Icon name="more" size={14} />
                   </button>
                 </li>
               );
@@ -404,6 +571,102 @@ export function ProjectSidebarNav({
           </p>
         )}
       </section>
+
+      {chatMenu && (
+        <div
+          id="chat-session-operations-menu"
+          className="canvas-context-menu project-context-menu action-menu"
+          role="menu"
+          aria-label="临时会话操作"
+          tabIndex={-1}
+          ref={chatMenuRef}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!menuTargetSession || menuSessionBusy || busy}
+            title={menuSessionBusy ? ACTIVE_SESSION_REASON : undefined}
+            onClick={() => {
+              if (!menuTargetSession || menuSessionBusy) return;
+              setRenameValue(menuTargetSession.name);
+              setChatAction({ sessionId: menuTargetSession.id, type: 'rename' });
+              setChatMenu(null);
+            }}
+          >
+            <Icon name="note" size={16} />重命名会话
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="danger-button"
+            disabled={!menuTargetSession || menuSessionBusy || busy}
+            title={menuSessionBusy ? ACTIVE_SESSION_REASON : undefined}
+            onClick={() => {
+              if (!menuTargetSession || menuSessionBusy) return;
+              setChatAction({ sessionId: menuTargetSession.id, type: 'delete' });
+              setChatMenu(null);
+            }}
+          >
+            <Icon name="close" size={16} />删除空闲会话
+          </button>
+        </div>
+      )}
+
+      {chatAction?.type === 'rename' && actionSession && (
+        <Dialog title="重命名会话" onClose={() => { if (!submittingAction) closeChatAction(); }}>
+          <form className="form-stack" onSubmit={event => void submitChatRename(event)}>
+            <label className="form-stack">
+              <span>会话名称</span>
+              <input
+                autoFocus
+                aria-label="会话名称"
+                maxLength={80}
+                required
+                value={renameValue}
+                disabled={submittingAction}
+                onChange={event => setRenameValue(event.target.value)}
+              />
+            </label>
+            {actionSessionBusy && <p className="inline-warning" role="status">{ACTIVE_SESSION_REASON}</p>}
+            <div className="modal-actions">
+              <button type="button" className="button secondary" disabled={submittingAction} onClick={closeChatAction}>
+                取消
+              </button>
+              <button
+                type="submit"
+                className="button primary"
+                disabled={!renameValue.trim() || submittingAction || busy || actionSessionBusy}
+                title={actionSessionBusy ? ACTIVE_SESSION_REASON : undefined}
+              >
+                {submittingAction ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+
+      {chatAction?.type === 'delete' && actionSession && (
+        <Dialog title="删除空闲会话" onClose={() => { if (!submittingAction) closeChatAction(); }}>
+          <div className="form-stack">
+            <p>{`确认删除临时会话「${actionSession.name}」？该会话的消息与任务记录将被一并移除。`}</p>
+            {actionSessionBusy && <p className="inline-warning" role="status">{ACTIVE_SESSION_REASON}</p>}
+            <div className="modal-actions">
+              <button type="button" className="button secondary" disabled={submittingAction} onClick={closeChatAction}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="button secondary danger-button"
+                disabled={submittingAction || busy || actionSessionBusy}
+                title={actionSessionBusy ? ACTIVE_SESSION_REASON : undefined}
+                onClick={() => void confirmChatDelete()}
+              >
+                {submittingAction ? '删除中…' : '确认删除'}
+              </button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

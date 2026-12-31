@@ -6,7 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyProjectSeed {
     pub id: Option<String>,
@@ -212,7 +211,6 @@ fn remove_tree_no_follow(path: &Path) -> Result<(), String> {
     }
 }
 
-#[allow(dead_code)]
 pub fn cleanup_legacy_if_needed(root: &Path) -> Result<Option<LegacyProjectSeed>, String> {
     check_root(root)?;
     ensure_no_deletion_fence(root)?;

@@ -291,11 +291,19 @@ pub fn complete_verification(
     }
     println!("workbench verification result received");
     let chromium = full_chromium_version(&app);
+    let review_ok = if state.engine_phase.as_deref() == Some("review") {
+        report["review"]["sessionScope"] == Value::Bool(true)
+            && report["review"]["issueSessionScope"] == Value::Bool(true)
+    } else {
+        true
+    };
     let ui_ok = report.get("ok") == Some(&Value::Bool(true))
         && report.get("workspace") == Some(&Value::Bool(true))
         && report.get("sidebar") == Some(&Value::Bool(true))
+        && report.get("issueWorkspace") == Some(&Value::Bool(true))
         && report.get("editor") == Some(&Value::Bool(true))
-        && report.get("text").and_then(Value::as_str) == Some(EXPECTED_TEXT);
+        && report.get("text").and_then(Value::as_str) == Some(EXPECTED_TEXT)
+        && review_ok;
     let version_error = chromium.as_ref().err().cloned();
     let receipt = json!({
         "ok": ui_ok && chromium.as_ref().is_ok_and(|version| report.get("chromiumVersion").and_then(Value::as_str) == Some(version.as_str())),

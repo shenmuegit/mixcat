@@ -235,8 +235,9 @@ export function ProjectManagement({
   const issueBusy = () => pendingIssue.current;
   function leaveIssueEditor() {
     const id = selectedId;
-    if (kind !== 'issue' || !id || discardedIssueRef.current === id) return true;
+    if (kind !== 'issue' || !id) return true;
     if (issueBusy() || mediaPending) return false;
+    if (discardedIssueRef.current === id) return true;
     if ((hasDraftChanges(draft) || draft?.reason.trim() || comments[id]?.trim()) && !window.confirm('放弃当前 Issue 的未保存内容？')) return false;
     discardedIssueRef.current = id;
     requestEpoch.current++;

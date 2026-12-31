@@ -8,6 +8,7 @@ import { IssueSessionWorkspace } from '../src/renderer/IssueSessionWorkspace.js'
 import { ProjectWorkspace } from '../src/renderer/ProjectManagement.js';
 import { ProjectSidebarNav } from '../src/renderer/ProjectSidebarNav.js';
 import { ReferenceEditor } from '../src/renderer/ReferenceEditor.js';
+import { SessionPane } from '../src/renderer/SessionPane.js';
 import type { ItemDetail, ItemSummary, ProjectItem } from '../src/shared/project-items.js';
 import type { AppCommand, AppReply, AppSnapshot, CommandEnvelope, DesktopApi, ProjectSnapshot, ProjectSummary, SessionView } from '../src/shared/types.js';
 import { mountInteractive, type VNode } from './fixtures/interactive-react.js';
@@ -1425,5 +1426,303 @@ test('Reference links, execution backlinks, and 进入执行会话 prompt window
     findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-followup')[0].props['aria-current'],
     'page',
     'Transitions cleanly to 临时会话 1',
+  );
+});
+
+test('Cross-session 回到会话 (onSelectSession) navigates across chat, issue, and comfy views from both chat and issue views while preserving same-Issue lazy materialization', async t => {
+  const issue1 = makeIssue({ id: 'issue-1', number: 1, title: '跨会话跳转一', status: 'open' });
+  const issue2 = makeIssue({ id: 'issue-2', number: 2, title: '跨会话跳转二', status: 'open' });
+  const issue3 = makeIssue({ id: 'issue-3', number: 3, title: '未启动草稿项', status: 'open' });
+  const projectSummary: ProjectSummary = {
+    id: 'p-cross',
+    name: '跨会话导航项目',
+    root: 'G:/projects/cross-nav',
+    status: 'idle',
+    mode: 'codex',
+    template: 'comfyui',
+    updatedAt: '2026-12-31T08:00:00.000Z',
+  };
+  const backend = createMockBackend({
+    projects: [projectSummary],
+    selected: {
+      project: projectSummary,
+      sessions: [
+        {
+          id: 'comfy-assistant', kind: 'comfy', primaryIssueId: null, name: 'ComfyUI 助手',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:00:00.000Z', updatedAt: '2026-12-31T08:00:00.000Z',
+        },
+        {
+          id: 'chat-default', kind: 'chat', primaryIssueId: null, name: '默认会话',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:01:00.000Z', updatedAt: '2026-12-31T08:01:00.000Z',
+        },
+        {
+          id: 'chat-2', kind: 'chat', primaryIssueId: null, name: '临时会话 1',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:02:00.000Z', updatedAt: '2026-12-31T08:02:00.000Z',
+        },
+        {
+          id: 'issue-s1', kind: 'issue', primaryIssueId: 'issue-1', name: 'I-1 跨会话跳转一',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:03:00.000Z', updatedAt: '2026-12-31T08:03:00.000Z',
+        },
+        {
+          id: 'issue-s2', kind: 'issue', primaryIssueId: 'issue-2', name: 'I-2 跨会话跳转二',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:04:00.000Z', updatedAt: '2026-12-31T08:04:00.000Z',
+        },
+      ],
+      tasks: [],
+      activities: [],
+      conversation: [
+        { id: 'c-comfy', seq: 1, sessionId: 'comfy-assistant', taskId: null, nativeThreadId: null, turnId: null, itemId: null, direction: 'output', source: null, text: '生图工作流输出', content: { type: 'agentMessage', text: '生图工作流输出' }, createdAt: '2026-12-31T08:00:10.000Z' },
+        { id: 'c-chat2', seq: 2, sessionId: 'chat-2', taskId: null, nativeThreadId: null, turnId: null, itemId: null, direction: 'output', source: null, text: '临时会话讨论', content: { type: 'agentMessage', text: '临时会话讨论' }, createdAt: '2026-12-31T08:02:10.000Z' },
+        { id: 'c-iss1', seq: 3, sessionId: 'issue-s1', taskId: null, nativeThreadId: null, turnId: null, itemId: null, direction: 'output', source: null, text: 'Issue 1 进展', content: { type: 'agentMessage', text: 'Issue 1 进展' }, createdAt: '2026-12-31T08:03:10.000Z' },
+        { id: 'c-iss2', seq: 4, sessionId: 'issue-s2', taskId: null, nativeThreadId: null, turnId: null, itemId: null, direction: 'output', source: null, text: 'Issue 2 进展', content: { type: 'agentMessage', text: 'Issue 2 进展' }, createdAt: '2026-12-31T08:04:10.000Z' },
+      ],
+      managementRevision: 1,
+    },
+    itemsByProject: { 'p-cross': [issue1, issue2, issue3] },
+  });
+  const cleanup = createDomEnvironment(backend.api);
+  t.after(cleanup);
+
+  const mounted = mountInteractive(() => createElement(App), { runEffects: true });
+  let roots = await flush(mounted);
+
+  const projectCard = findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card'))[0];
+  await projectCard.props.onClick();
+  roots = await flush(mounted);
+
+  const openHistoryFromActivePane = async () => {
+    const paneNode = findVisible(roots, n => n.type === SessionPane)[0];
+    assert.ok(paneNode, 'Expected visible SessionPane');
+    paneNode.props.ref.current.history();
+    roots = await flush(mounted);
+  };
+  const clickReturnToSession = async (sessionName: string) => {
+    const btn = findVisible(roots, n => n.type === 'button' && n.props.title === `回到 ${sessionName} 的会话`)[0];
+    assert.ok(btn, `Expected 回到会话 button for "${sessionName}"`);
+    btn.props.onClick();
+    roots = await flush(mounted);
+  };
+
+  // 1. Switch to chat-default (chat view), open SessionHistoryDialog, click 回到会话 for Issue 1 -> routes to issue-session I-1
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-default')[0].props.onClick();
+  roots = await flush(mounted);
+  await openHistoryFromActivePane();
+  await clickReturnToSession('I-1 跨会话跳转一');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props['aria-current'],
+    'page',
+    '回到会话 from chat view to an Issue session navigates to { kind: "issue-session", issueId: "issue-1" }',
+  );
+
+  // 2. From issue-1 view, open SessionHistoryDialog, click 回到会话 for Issue 2 -> routes to issue-session I-2
+  await openHistoryFromActivePane();
+  await clickReturnToSession('I-2 跨会话跳转二');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-2')[0].props['aria-current'],
+    'page',
+    '回到会话 from issue-1 view to issue-2 session navigates to { kind: "issue-session", issueId: "issue-2" }',
+  );
+
+  // 3. From issue-2 view, open SessionHistoryDialog, click 回到会话 for 临时会话 1 -> routes to chat-2
+  await openHistoryFromActivePane();
+  await clickReturnToSession('临时会话 1');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-2')[0].props['aria-current'],
+    'page',
+    '回到会话 from issue view to a chat session navigates to { kind: "chat", sessionId: "chat-2" }',
+  );
+
+  // 4. From chat-2 view, open SessionHistoryDialog, click 回到会话 for ComfyUI 助手 -> routes to comfy
+  await openHistoryFromActivePane();
+  await clickReturnToSession('ComfyUI 助手');
+  assert.equal(
+    findVisibleButton(roots, '🎨 ComfyUI 画布').props['aria-current'],
+    'page',
+    '回到会话 from chat view to comfy session navigates to { kind: "comfy" }',
+  );
+
+  // 5. Switch to issue-1 view, open SessionHistoryDialog, click 回到会话 for ComfyUI 助手 -> routes from issue view to comfy
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props.onClick();
+  roots = await flush(mounted);
+  await openHistoryFromActivePane();
+  await clickReturnToSession('ComfyUI 助手');
+  assert.equal(
+    findVisibleButton(roots, '🎨 ComfyUI 画布').props['aria-current'],
+    'page',
+    '回到会话 from issue view to comfy session navigates to { kind: "comfy" }',
+  );
+
+  // 6. On unstarted I-3 with unsaved Issue comment draft, pre-configuring + sending first message materializes I-3's session and calls onSelect without triggering cross-route leave check
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-3')[0].props.onClick();
+  roots = await flush(mounted);
+  findVisibleButton(roots, '详情与讨论').props.onClick();
+  roots = await flush(mounted);
+  findVisible(roots, n => n.type === ReferenceEditor && n.props.label === 'Issue 评论')[0].props.onChange('I-3 未保存评论');
+  findVisibleButton(roots, '配置').props.onClick();
+  roots = await flush(mounted);
+  findVisible(roots, n => n.type === 'textarea' && n.props['aria-label'] === '职责与指令')[0]
+    .props.onChange({ target: { value: '围绕 I-3 执行' } });
+  findVisibleButton(roots, '会话').props.onClick();
+  roots = await flush(mounted);
+
+  let leaveConfirmCalls = 0;
+  (globalThis as any).window.confirm = () => { leaveConfirmCalls++; return false; };
+  findVisible(roots, n => n.type === ReferenceEditor && n.props.label === '会话消息')[0].props.onChange('启动 I-3 首条消息');
+  roots = await flush(mounted);
+  const composerForm = findVisible(roots, n => n.type === 'form' && String(n.props.className ?? '').includes('task-composer'))[0];
+  await composerForm.props.onSubmit({ preventDefault() {} });
+  roots = await flush(mounted);
+
+  assert.equal(leaveConfirmCalls, 0, 'Same-Issue lazy materialization onSelect must not trigger cross-route leave check');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-3')[0].props['aria-current'],
+    'page',
+  );
+});
+
+test('ProjectSidebarNav 临时会话 rows support 重命名会话 and 删除空闲会话 via menu/right-click while disabling delete when sessionHasActiveWork is true', async t => {
+  const projectSummary: ProjectSummary = {
+    id: 'p-chat-menu',
+    name: '侧边栏临时会话菜单项目',
+    root: 'G:/projects/chat-menu',
+    status: 'running',
+    mode: 'codex',
+    updatedAt: '2026-12-31T08:00:00.000Z',
+  };
+  const backend = createMockBackend({
+    projects: [projectSummary],
+    selected: {
+      project: projectSummary,
+      sessions: [
+        {
+          id: 'chat-default', kind: 'chat', primaryIssueId: null, name: '默认会话',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:00:00.000Z', updatedAt: '2026-12-31T08:00:00.000Z',
+        },
+        {
+          id: 'chat-idle', kind: 'chat', primaryIssueId: null, name: '空闲探讨',
+          instructions: '', tools: ['get_project_context'], revision: 2, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:05:00.000Z', updatedAt: '2026-12-31T08:05:00.000Z',
+        },
+        {
+          id: 'chat-busy', kind: 'chat', primaryIssueId: null, name: '运行中会话',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: 'th-busy',
+          status: 'running', createdAt: '2026-12-31T08:06:00.000Z', updatedAt: '2026-12-31T08:06:00.000Z',
+        },
+      ],
+      tasks: [{
+        id: 'task-busy', sessionId: 'chat-busy', instruction: '正在执行', status: 'running',
+        turnId: 'tu-1', nativeThreadId: 'th-busy', attempt: 1, input: null, result: null, error: null,
+        createdAt: '2026-12-31T08:06:00.000Z', finishedAt: null,
+      }],
+      activities: [],
+      managementRevision: 1,
+    },
+  });
+  const cleanup = createDomEnvironment(backend.api);
+  t.after(cleanup);
+
+  const mounted = mountInteractive(() => createElement(App), { runEffects: true });
+  let roots = await flush(mounted);
+
+  const projectCard = findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card'))[0];
+  await projectCard.props.onClick();
+  roots = await flush(mounted);
+
+  const triggerEvent = (type: 'click' | 'contextmenu') => ({
+    type,
+    clientX: 48,
+    clientY: 96,
+    preventDefault() {},
+    stopPropagation() {},
+    currentTarget: {
+      focus() {},
+      getBoundingClientRect: () => ({ left: 20, right: 180, top: 80, bottom: 108 }),
+      matches: (sel: string) => sel.includes('.sidebar-chat-more'),
+      contains: () => false,
+    },
+  });
+
+  // 1. Right-click on active session (chat-busy) -> 删除空闲会话 is disabled!
+  const busyRowBtn = findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-busy')[0];
+  busyRowBtn.props.onContextMenu(triggerEvent('contextmenu'));
+  roots = await flush(mounted);
+
+  let chatMenu = findVisible(roots, n => n.props?.id === 'chat-session-operations-menu')[0];
+  assert.ok(chatMenu, 'Expected #chat-session-operations-menu on right-click');
+  const busyDeleteItem = findVisible([chatMenu], n => n.type === 'button' && textOfNode(n).includes('删除空闲会话'))[0];
+  assert.ok(busyDeleteItem);
+  assert.equal(busyDeleteItem.props.disabled, true, '删除空闲会话 must be disabled when sessionHasActiveWork is true');
+
+  // 2. Click more-button on idle session (chat-idle) -> 重命名会话 updates session name via save_session
+  const idleMoreBtn = findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-more'] === 'chat-idle')[0];
+  assert.ok(idleMoreBtn, 'Expected more button on 临时会话 row');
+  idleMoreBtn.props.onClick(triggerEvent('click'));
+  roots = await flush(mounted);
+
+  chatMenu = findVisible(roots, n => n.props?.id === 'chat-session-operations-menu')[0];
+  assert.ok(chatMenu);
+  const renameMenuItem = findVisible([chatMenu], n => n.type === 'button' && textOfNode(n).includes('重命名会话'))[0];
+  const deleteMenuItem = findVisible([chatMenu], n => n.type === 'button' && textOfNode(n).includes('删除空闲会话'))[0];
+  assert.equal(Boolean(renameMenuItem.props.disabled), false);
+  assert.equal(Boolean(deleteMenuItem.props.disabled), false);
+
+  renameMenuItem.props.onClick();
+  roots = await flush(mounted);
+  const renameDialog = findVisible(roots, n => n.type === 'dialog')[0];
+  assert.ok(renameDialog, 'Expected 重命名会话 dialog');
+  const renameInput = findVisible([renameDialog], n => n.type === 'input' && n.props['aria-label'] === '会话名称')[0];
+  assert.equal(renameInput.props.value, '空闲探讨');
+  renameInput.props.onChange({ target: { value: '架构方案临时讨论' } });
+  roots = await flush(mounted);
+
+  const renameForm = findVisible([findVisible(roots, n => n.type === 'dialog')[0]], n => n.type === 'form')[0];
+  await renameForm.props.onSubmit({ preventDefault() {} });
+  roots = await flush(mounted);
+
+  assert.ok(backend.commands.some(
+    cmd => cmd.type === 'save_session'
+      && cmd.projectId === 'p-chat-menu'
+      && cmd.session.id === 'chat-idle'
+      && cmd.session.revision === 2
+      && cmd.session.name === '架构方案临时讨论',
+  ));
+  assert.match(
+    textOfNode(findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-idle')[0]),
+    /架构方案临时讨论/,
+  );
+
+  // 3. Select chat-idle, type an unsent draft, then delete via sidebar menu -> confirms, dispatches delete_session, discards draft, and falls back to 默认会话
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-idle')[0].props.onClick();
+  roots = await flush(mounted);
+  findVisible(roots, n => n.type === ReferenceEditor && n.props.label === '会话消息')[0].props.onChange('待清理的临时会话草稿');
+  roots = await flush(mounted);
+
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-idle')[0]
+    .props.onContextMenu(triggerEvent('contextmenu'));
+  roots = await flush(mounted);
+  chatMenu = findVisible(roots, n => n.props?.id === 'chat-session-operations-menu')[0];
+  findVisible([chatMenu], n => n.type === 'button' && textOfNode(n).includes('删除空闲会话'))[0].props.onClick();
+  roots = await flush(mounted);
+
+  const deleteDialog = findVisible(roots, n => n.type === 'dialog')[0];
+  assert.ok(deleteDialog, 'Expected 删除空闲会话 confirmation dialog');
+  assert.match(textOfNode(deleteDialog), /架构方案临时讨论/);
+  await findVisibleButton([deleteDialog], '确认删除').props.onClick();
+  roots = await flush(mounted);
+
+  assert.ok(backend.commands.some(
+    cmd => cmd.type === 'delete_session' && cmd.projectId === 'p-chat-menu' && cmd.sessionId === 'chat-idle',
+  ));
+  assert.equal(findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-idle').length, 0);
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-default')[0].props['aria-current'],
+    'page',
+    'Deleting the active chat session falls back to 默认会话',
   );
 });

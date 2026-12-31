@@ -9,6 +9,17 @@ pub fn is_user_message(state: &Value, task: &Value) -> bool {
         })
 }
 
+fn logical_work_context(task: &Value) -> Option<(&Value, &[Value])> {
+    let ctx = task.get("workContext").filter(|v| !v.is_null())?;
+    let primary = ctx.get("primaryIssueId").unwrap_or(&Value::Null);
+    let refs = list(ctx, "references");
+    if primary.is_null() && refs.is_empty() {
+        None
+    } else {
+        Some((primary, refs))
+    }
+}
+
 pub fn steering_target<'a>(state: &'a Value, task: &Value) -> Option<&'a Value> {
     let session_id = task["sessionId"].as_str()?;
     let mode = state["project"]["mode"].as_str()?;
@@ -36,7 +47,7 @@ pub fn steering_target<'a>(state: &'a Value, task: &Value) -> Option<&'a Value> 
             && other["nativeThreadId"] == session["threads"][mode]
             && other["pauseRequested"] != true
             && other["stopRequested"] != true
-            && other.get("workContext") == task.get("workContext")
+            && logical_work_context(other) == logical_work_context(task)
     })
 }
 
@@ -269,4 +280,85 @@ pub fn retry(state: &mut Value, command: &Value, action: &str) -> Result<String,
     );
     update_status(state);
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steering_target_matches_logical_work_context_across_mid_turn_issue_revision_edits() {
+        let state = json!({
+            "project": {"id": "p1", "mode": "codex"},
+            "sessions": [{
+                "id": "issue-session-1",
+                "kind": "issue",
+                "primaryIssueId": "issue-1",
+                "status": "running",
+                "threads": {"codex": "thread-1"}
+            }],
+            "tasks": [
+                {
+                    "id": "running-task",
+                    "sessionId": "issue-session-1",
+                    "status": "running",
+                    "nativeThreadId": "thread-1",
+                    "turnId": "turn-1",
+                    "pauseRequested": false,
+                    "stopRequested": false,
+                    "workContext": {
+                        "primaryIssueId": "issue-1",
+                        "references": [{"projectId": "p1", "kind": "document", "id": "doc-1"}],
+                        "observed": [
+                            {"projectId": "p1", "kind": "issue", "id": "issue-1", "title": "旧标题", "revision": 1},
+                            {"projectId": "p1", "kind": "document", "id": "doc-1", "title": "规格", "revision": 1, "hash": "h1"}
+                        ]
+                    }
+                },
+                {
+                    "id": "queued-followup",
+                    "sessionId": "issue-session-1",
+                    "status": "queued",
+                    "steering": null,
+                    "turnId": null,
+                    "retryOfTaskId": null,
+                    "blockedByReviewIds": [],
+                    "workContext": {
+                        "primaryIssueId": "issue-1",
+                        "references": [{"projectId": "p1", "kind": "document", "id": "doc-1"}],
+                        "observed": [
+                            {"projectId": "p1", "kind": "issue", "id": "issue-1", "title": "Agent 更新后的标题", "revision": 2},
+                            {"projectId": "p1", "kind": "document", "id": "doc-1", "title": "规格 v2", "revision": 2, "hash": "h2"}
+                        ]
+                    }
+                },
+                {
+                    "id": "different-refs",
+                    "sessionId": "issue-session-1",
+                    "status": "queued",
+                    "steering": null,
+                    "turnId": null,
+                    "retryOfTaskId": null,
+                    "blockedByReviewIds": [],
+                    "workContext": {
+                        "primaryIssueId": "issue-1",
+                        "references": [{"projectId": "p1", "kind": "document", "id": "doc-2"}],
+                        "observed": []
+                    }
+                }
+            ],
+            "humanReviews": []
+        });
+
+        let matched = steering_target(&state, &state["tasks"][1]);
+        assert_eq!(
+            matched.and_then(|t| t["id"].as_str()),
+            Some("running-task"),
+            "Mid-turn observed revision/title edits must not break user steering"
+        );
+        assert!(
+            steering_target(&state, &state["tasks"][2]).is_none(),
+            "Tasks with different logical references must not steer the active turn"
+        );
+    }
 }

@@ -531,7 +531,7 @@ export function SessionPane({
       if (resource.url && window.mixcat.openExternal) {
         try { await window.mixcat.openExternal(resource.url); }
         catch (caught) { onError(caught instanceof Error ? caught.message : String(caught)); }
-      } else onError('此会话已移除。请先选择或新建一个会话，再打开资源；原文件与历史仍然保留。');
+      } else onError('此会话已移除，其会话记录已清理；项目文件与 Issue 仍保留，请先选择或新建一个会话再打开资源。');
       return;
     }
     const request = ++resourceRequest.current;
@@ -747,7 +747,7 @@ export function SessionPane({
     </> : (
       <div className="panel-empty">
         <h3>{sessionId ? '会话已移除' : '选择或新建一个会话'}</h3>
-        <p>{sessionId ? '可从项目会话历史查看已有记录；请明确选择已有会话继续。' : '从左侧选择临时会话或具体 Issue 开始对话。'}</p>
+        <p>{sessionId ? '该会话的消息与任务记录已移除，项目文件与 Issue 仍保留；请从左侧选择或新建会话继续。' : '从左侧选择临时会话或具体 Issue 开始对话。'}</p>
       </div>
     )}
     {activeAttachmentPreview && (activeAttachmentPreview.images
