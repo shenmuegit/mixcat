@@ -444,10 +444,20 @@ pub(crate) fn update_status(state: &mut Value) {
         .filter(|r| r["kind"] == "question" && r["status"] == "pending")
         .filter_map(|r| r["nodeId"].as_str().map(str::to_owned))
         .collect();
-    for node in state["nodes"].as_array_mut().unwrap() {
+    let units_key = if state.get("sessions").is_some() {
+        "sessions"
+    } else {
+        "nodes"
+    };
+    let task_unit_key = if units_key == "sessions" {
+        "sessionId"
+    } else {
+        "nodeId"
+    };
+    for node in state[units_key].as_array_mut().into_iter().flatten() {
         let owned: Vec<_> = tasks
             .iter()
-            .filter(|task| task["nodeId"] == node["id"])
+            .filter(|task| task[task_unit_key] == node["id"])
             .collect();
         if owned
             .iter()
@@ -488,7 +498,7 @@ pub(crate) fn update_status(state: &mut Value) {
             "idle"
         });
     }
-    let nodes = list(state, "nodes");
+    let nodes = list(state, units_key);
     let status = if nodes.iter().any(|node| {
         ["running", "starting", "resuming"].contains(&node["status"].as_str().unwrap_or(""))
     }) {
@@ -1443,11 +1453,21 @@ pub fn recover(state: &mut Value) -> bool {
         }
     }
     let tasks = list(state, "tasks").to_vec();
-    for node in state["nodes"].as_array_mut().unwrap() {
+    let units_key = if state.get("sessions").is_some() {
+        "sessions"
+    } else {
+        "nodes"
+    };
+    let task_unit_key = if units_key == "sessions" {
+        "sessionId"
+    } else {
+        "nodeId"
+    };
+    for node in state[units_key].as_array_mut().into_iter().flatten() {
         if node["status"] == "resuming"
             && tasks
                 .iter()
-                .any(|task| task["nodeId"] == node["id"] && task["status"] == "paused")
+                .any(|task| task[task_unit_key] == node["id"] && task["status"] == "paused")
         {
             node["status"] = json!("paused");
             changed = true;
@@ -1456,16 +1476,15 @@ pub fn recover(state: &mut Value) -> bool {
     if !changed {
         return false;
     }
-    for handoff in state["handoffs"].as_array_mut().unwrap() {
+    for handoff in state["handoffs"].as_array_mut().into_iter().flatten() {
         if handoff["status"] == "waiting_source" {
             handoff["status"] = json!("needs_reconciliation");
         }
     }
-    for node in state["nodes"].as_array_mut().unwrap() {
-        if tasks
-            .iter()
-            .any(|task| task["nodeId"] == node["id"] && task["status"] == "needs_reconciliation")
-        {
+    for node in state[units_key].as_array_mut().into_iter().flatten() {
+        if tasks.iter().any(|task| {
+            task[task_unit_key] == node["id"] && task["status"] == "needs_reconciliation"
+        }) {
             node["status"] = json!("blocked");
         }
     }

@@ -382,7 +382,7 @@ fn deferred_legacy_deletion_protects_later_saved_work_and_a_replacement_director
             fs::write(root.join("replacement.txt"), "new independent data").unwrap();
         } else {
             let db =
-                rusqlite::Connection::open(root.join(".mixcat/state/workflow.sqlite")).unwrap();
+                rusqlite::Connection::open(root.join(".mixcat/state/project.sqlite")).unwrap();
             db.execute_batch("UPDATE project_state SET body = json_set(body, '$.project.name', 'Saved by an older client') WHERE id = 1;").unwrap();
         }
         let reopened = Engine::start(&workbench);

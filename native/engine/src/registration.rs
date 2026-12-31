@@ -4,7 +4,7 @@ use crate::{
     workflow::now,
 };
 use mixcat_engine::store::ProjectStore;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -43,17 +43,9 @@ pub fn directory(workbench: &Path, command: &Value) -> Result<PathBuf, String> {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         root
     } else {
-        if command.get("template").is_some()
-            && !matches!(
-                command["template"].as_str(),
-                Some(
-                    "web-product"
-                        | "research-analysis"
-                        | "content-creation"
-                        | "bug-fix"
-                        | "comfyui"
-                )
-            )
+        if command
+            .get("template")
+            .is_some_and(|tpl| !tpl.is_null() && tpl.as_str() != Some("comfyui"))
         {
             return Err("项目模板不正确。".into());
         }
@@ -79,10 +71,6 @@ pub fn directory(workbench: &Path, command: &Value) -> Result<PathBuf, String> {
     Ok(actual)
 }
 
-fn templates() -> Result<Value, String> {
-    serde_json::from_str(include_str!("../project-templates.json")).map_err(|e| e.to_string())
-}
-
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     check_path(path)?;
     let mut options = OpenOptions::new();
@@ -99,68 +87,20 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn initialize(root: &Path, command: &Value, default_mode: &str) -> Result<Value, String> {
-    let demo = command["type"] == "create_demo";
-    let name = if demo {
+    let project_name = if command["type"] == "create_demo" {
         "发布清单 · 演练项目"
     } else {
         name(&command["name"])?
     };
-    let key = if demo {
-        "demo"
-    } else {
-        command["template"].as_str().unwrap_or("default")
-    };
-    let mut state = templates()?[key].take();
-    let definition = state.as_object_mut().ok_or("项目模板不正确。")?;
-    if let Some(documents) = definition.remove("documents") {
-        let documents = documents.as_object().ok_or("项目模板文件不正确。")?;
-        for relative in documents.keys() {
-            let path = root.join(relative);
-            check_path(&path)?;
-            if path.exists() && !path.is_file() {
-                return Err("文档文件或父目录类型不正确。".into());
-            }
-            for ancestor in path.ancestors().skip(1).take_while(|p| *p != root) {
-                if ancestor.exists() && !ancestor.is_dir() {
-                    return Err("文档文件或父目录类型不正确。".into());
-                }
-            }
-        }
-        for (relative, body) in documents {
-            let path = root.join(relative);
-            check_path(&path)?;
-            if path.exists() {
-                continue;
-            }
-            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-            write_new(
-                &path,
-                body.as_str()
-                    .ok_or("项目文档格式无效。")?
-                    .replace("__MIXCAT_PROJECT_NAME__", name)
-                    .as_bytes(),
-            )?;
-        }
-    }
-    let mode = if demo { "demo" } else { default_mode };
-    state["project"] = json!({"id":id()?,"name":name,"root":root,"status":"idle","mode":mode,"updatedAt":now()});
-    if let Some(template) = command.get("template").filter(|_| !demo) {
-        state["project"]["template"] = template.clone();
-    }
-    for field in [
-        "tasks",
-        "handoffs",
-        "activities",
-        "conversation",
-        "messages",
-        "workflowReceipts",
-        "humanReviews",
-    ] {
-        state[field] = json!([]);
-    }
-    state["runId"] = Value::Null;
-    state["maxSteps"] = json!(12);
-    Ok(state)
+    let comfy = command.get("template").and_then(Value::as_str) == Some("comfyui");
+    Ok(crate::state::initial_project_state(
+        root,
+        id()?,
+        project_name.to_owned(),
+        default_mode,
+        comfy,
+        &now(),
+    ))
 }
 
 pub fn register(

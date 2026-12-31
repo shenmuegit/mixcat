@@ -485,7 +485,7 @@ fn write_deletion_record(
     result
 }
 fn state_hash(root: &Path) -> Result<String, String> {
-    let path = root.join(".mixcat/state/workflow.sqlite");
+    let path = root.join(crate::state::PROJECT_STATE_FILE);
     crate::files::database_paths(&path, true)?;
     let db =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -613,9 +613,25 @@ mod tests {
         fn project(&self, name: &str) -> (PathBuf, Value, DirectoryIdentity) {
             let root = self.directory(name);
             fs::create_dir_all(root.join(".mixcat/state")).unwrap();
+            let initial = crate::state::initial_project_state(
+                &root,
+                name.to_string(),
+                "Selected project".to_string(),
+                "codex",
+                false,
+                "2026-12-31T00:00:00.000Z",
+            );
             let db =
-                rusqlite::Connection::open(root.join(".mixcat/state/workflow.sqlite")).unwrap();
-            db.execute_batch("CREATE TABLE project_state(id INTEGER PRIMARY KEY, schema_version INTEGER, body TEXT); INSERT INTO project_state VALUES(1, 1, '{}');").unwrap();
+                rusqlite::Connection::open(root.join(crate::state::PROJECT_STATE_FILE)).unwrap();
+            db.execute_batch(
+                "CREATE TABLE project_state(id INTEGER PRIMARY KEY, schema_version INTEGER, body TEXT);",
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO project_state VALUES(1, ?, ?)",
+                rusqlite::params![crate::state::PROJECT_SCHEMA_VERSION, initial.to_string()],
+            )
+            .unwrap();
             drop(db);
             let project = json!({"id":name,"name":"Selected project","root":root});
             let identity = capture_identity(&root).unwrap();
@@ -836,7 +852,7 @@ mod tests {
                 read_project_deletions(&workbench, None).is_err(),
                 "accepted invalid {field}"
             );
-            assert!(root.join(".mixcat/state/workflow.sqlite").exists());
+            assert!(root.join(crate::state::PROJECT_STATE_FILE).exists());
         }
         fs::write(&path, original.to_string()).unwrap();
         let record = read_project_deletions(&workbench, None).unwrap().remove(0);
@@ -993,7 +1009,8 @@ mod tests {
             legacy["waitForUnlock"] = json!(true);
             fs::write(&file, legacy.to_string()).unwrap();
             let db =
-                rusqlite::Connection::open(location.join(".mixcat/state/workflow.sqlite")).unwrap();
+                rusqlite::Connection::open(location.join(crate::state::PROJECT_STATE_FILE))
+                    .unwrap();
             db.execute(
                 "UPDATE project_state SET body = ? WHERE id = 1",
                 ["saved in an older client"],

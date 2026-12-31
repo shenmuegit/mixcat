@@ -50,7 +50,7 @@ impl SnapshotCopy {
         Ok(Self { directory })
     }
     fn file(&self) -> PathBuf {
-        self.directory.join("workflow.sqlite")
+        self.directory.join("project.sqlite")
     }
 }
 impl Drop for SnapshotCopy {

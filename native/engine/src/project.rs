@@ -137,7 +137,7 @@ pub fn effective_mode(state: &Value, active_agent: crate::agent_protocol::AgentI
 impl Project {
     pub(crate) fn open(root: &Path) -> Result<Self, String> {
         check_root(root)?;
-        let file = root.join(".mixcat/state/workflow.sqlite");
+        let file = root.join(crate::state::PROJECT_STATE_FILE);
         check_path(&file)?;
         if !file.exists() {
             return Err("项目状态缺失，请核对目录后重试。".into());
@@ -181,10 +181,30 @@ impl Project {
     pub fn snapshot_for(&self, active_agent: crate::agent_protocol::AgentId) -> Value {
         let state = self.state();
         let mode = effective_mode(state, active_agent);
+        let sessions: Vec<Value> = state["sessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|session| {
+                let mut result = session.as_object().cloned().unwrap_or_default();
+                result.remove("threads");
+                result.insert("nativeThreadId".into(), session["threads"][mode].clone());
+                if let Self::Owned(workflow) = self {
+                    if session["threads"][mode]
+                        .as_str()
+                        .is_some_and(|id| workflow.history_pending(id))
+                    {
+                        result.insert("historyPending".into(), json!(true));
+                    }
+                }
+                result.entry("status").or_insert_with(|| json!("idle"));
+                Value::Object(result)
+            })
+            .collect();
         let nodes: Vec<Value> = state["nodes"]
             .as_array()
-            .unwrap()
-            .iter()
+            .into_iter()
+            .flatten()
             .map(|node| {
                 let mut result = node.as_object().cloned().unwrap_or_default();
                 result.remove("threads");
@@ -235,8 +255,8 @@ impl Project {
             .collect();
         let messages: Vec<Value> = state["messages"]
             .as_array()
-            .unwrap()
-            .iter()
+            .into_iter()
+            .flatten()
             .map(|message| {
                 let mut item = Map::new();
                 for key in [
@@ -309,15 +329,14 @@ impl Project {
         let mut conversation = state["conversation"].as_array().unwrap().clone();
         for entry in &mut conversation {
             if entry["direction"] == "event" && entry["content"]["type"] == "messageSent" {
-                if let Some(message) =
-                    state["messages"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|message| {
-                            message["message_id"] == entry["messageId"]
-                                && message["fromNodeId"] == entry["nodeId"]
-                        })
+                if let Some(message) = state["messages"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|message| {
+                        message["message_id"] == entry["messageId"]
+                            && message["fromNodeId"] == entry["nodeId"]
+                    })
                 {
                     entry["sentMessage"] = json!({"content":message["request"]["content"]});
                     entry["attachments"] = message["attachments"].clone();
@@ -327,6 +346,7 @@ impl Project {
         conversation.sort_by_key(|entry| entry["seq"].as_u64().unwrap_or(0));
         let mut result = json!({
             "project":self.summary_for(active_agent),"managementRevision":state["management"]["revision"].as_u64().unwrap_or(0),
+            "sessions":sessions,
             "nodes":nodes,"archivedNodes":archived,"tasks":tasks,"handoffs":state["handoffs"],"activities":state["activities"],
             "resumeNodeIds":state.get("pauseSnapshot").cloned().unwrap_or_else(|| json!([])),
             "reviewPolicy":state["reviewPolicy"],"humanReviews":reviews,"messages":messages,
