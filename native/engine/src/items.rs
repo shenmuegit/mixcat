@@ -28,7 +28,7 @@ fn remove(value: &mut Value, key: &str) {
     }
 }
 fn trim(value: &str) -> &str {
-    crate::graph::js_trim(value)
+    crate::session_model::js_trim(value)
 }
 fn text<'a>(value: &'a Value, name: &str, max: usize) -> Result<&'a str, String> {
     value
@@ -54,7 +54,6 @@ fn item_number(item: &Value) -> String {
     format!(
         "{}-{}",
         match string(item, "kind") {
-            "todo" => "T",
             "document" => "D",
             _ => "I",
         },
@@ -112,15 +111,15 @@ pub fn query(state: &Value, query: &Value) -> Result<Value, String> {
     let invalid = limit.is_none_or(|n| !(1..=200).contains(&n))
         || fields
             .get("kind")
-            .is_some_and(|v| ![json!("todo"), json!("issue"), json!("document")].contains(v))
+            .is_some_and(|v| ![json!("issue"), json!("document")].contains(v))
         || fields.get("status").is_some_and(|v| {
-            ![
-                "todo", "doing", "blocked", "done", "canceled", "open", "closed", "active",
-            ]
-            .iter()
-            .any(|s| v == s)
+            !["open", "doing", "blocked", "done", "canceled", "active"]
+                .iter()
+                .any(|s| v == s)
         })
-        || fields.get("ownerId").is_some_and(|v| !v.is_string())
+        || fields
+            .get("ownerId")
+            .is_some_and(|v| !v.is_null() && !v.is_string())
         || fields.get("archived").is_some_and(|v| !v.is_boolean())
         || fields.get("cursor").is_some_and(|v| {
             !v.as_str().is_some_and(|s| {
@@ -148,16 +147,10 @@ pub fn query(state: &Value, query: &Value) -> Result<Value, String> {
             !item
                 .get("deletedAt")
                 .is_some_and(|v| !v.is_null() && v != "")
-                && fields.get("kind").is_none_or(|kind| {
-                    if kind == "issue" {
-                        item["kind"] != "document"
-                    } else {
-                        item["kind"] == *kind
-                    }
-                })
-                && fields.get("status").is_none_or(|status| {
-                    item["status"] == *status || *status == "open" && item["status"] == "todo"
-                })
+                && fields.get("kind").is_none_or(|kind| item["kind"] == *kind)
+                && fields
+                    .get("status")
+                    .is_none_or(|status| item["status"] == *status)
                 && fields
                     .get("ownerId")
                     .is_none_or(|owner| item["ownerId"] == *owner)
@@ -242,6 +235,7 @@ pub fn query(state: &Value, query: &Value) -> Result<Value, String> {
     }
     Ok(result)
 }
+
 fn parse_reference(href: &str) -> Option<Value> {
     let url = url::Url::parse(href).ok()?;
     let project = url.host_str()?;
@@ -258,13 +252,14 @@ fn parse_reference(href: &str) -> Option<Value> {
     let parts: Vec<&str> = url.path().split('/').collect();
     if parts.len() != 3
         || parts[0] != ""
-        || !["todo", "issue", "document"].contains(&parts[1])
+        || !["issue", "document"].contains(&parts[1])
         || !identifier(&json!(parts[2]))
     {
         return None;
     }
     Some(json!({"projectId":project,"kind":parts[1],"id":parts[2]}))
 }
+
 fn link_label(source: &str, fallback: &str) -> String {
     if source.starts_with('[') {
         let mut depth = 0;
@@ -300,6 +295,7 @@ fn link_label(source: &str, fallback: &str) -> String {
     }
     fallback.into()
 }
+
 fn reference_links(markdown: &str, project: &str) -> Vec<(String, Value, String)> {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
     let mut found: Vec<(String, Value, String)> = Vec::new();
@@ -336,28 +332,32 @@ fn reference_links(markdown: &str, project: &str) -> Vec<(String, Value, String)
     }
     found
 }
+
 fn has_reference(body: &str, project: &str, id: &str, kind: &Value) -> bool {
     reference_links(body, project)
         .iter()
         .any(|(_, reference, _)| reference["id"] == id && reference["kind"] == *kind)
 }
+
 fn context_contains(context: &Value, id: &str, kind: &Value) -> bool {
-    context["primary_issue_id"] == id
-        || context["primary_todo_id"] == id
+    (*kind == "issue" && context["primaryIssueId"] == id)
         || list(context, "references")
             .iter()
             .any(|r| r["id"] == id && r["kind"] == *kind)
 }
+
 fn event_item(item: &Value) -> Value {
     let mut result = item.clone();
     remove(&mut result, "comments");
     result
 }
+
 fn page(values: &[Value], offset: usize, limit: usize) -> Vec<Value> {
     values[values.len().saturating_sub(offset.saturating_add(limit))
         ..values.len().saturating_sub(offset)]
         .to_vec()
 }
+
 pub fn detail(state: &Value, item_id: &str, options: &Value) -> Result<Value, String> {
     let data = &state["management"];
     let item = list(data, "items")
@@ -371,7 +371,7 @@ pub fn detail(state: &Value, item_id: &str, options: &Value) -> Result<Value, St
         "{}:{}:{}:{}",
         item_id,
         data["revision"],
-        list(state, "messages").len(),
+        list(state, "conversation").len(),
         list(state, "tasks").len()
     );
     let cursor = options.get("cursor").and_then(Value::as_str);
@@ -439,17 +439,26 @@ pub fn detail(state: &Value, item_id: &str, options: &Value) -> Result<Value, St
             }
         }
     }
-    for message in list(state, "messages") {
-        let content = message["request"]["content"]
-            .as_str()
-            .map(str::to_owned)
-            .unwrap_or_else(|| javascript_json(&message["request"]["content"], false));
-        if context_contains(&message["workContext"], item_id, &item["kind"])
-            || has_reference(&content, project, item_id, &item["kind"])
-        {
-            let mut backlink = json!({"itemId":"","kind":item["kind"],"title":format!("{} → {}",string(message,"fromName"),string(message,"toName")),"messageId":message["message_id"]});
-            if let Some(task) = message.get("sourceTaskId") {
-                backlink["taskId"] = task.clone();
+    for entry in list(state, "conversation") {
+        if !matches!(entry["direction"].as_str(), Some("input" | "output")) {
+            continue;
+        }
+        if has_reference(string(entry, "text"), project, item_id, &item["kind"]) {
+            let session_id = string(entry, "sessionId");
+            let session_name = list(state, "sessions")
+                .iter()
+                .find(|s| s["id"] == session_id)
+                .and_then(|s| s["name"].as_str())
+                .unwrap_or(session_id);
+            let mut backlink = json!({
+                "itemId": "",
+                "kind": item["kind"],
+                "title": session_name,
+                "sessionId": entry["sessionId"],
+                "messageId": entry["id"],
+            });
+            if !entry["taskId"].is_null() {
+                backlink["taskId"] = entry["taskId"].clone();
             }
             backlinks.push(backlink);
         }
@@ -465,9 +474,20 @@ pub fn detail(state: &Value, item_id: &str, options: &Value) -> Result<Value, St
         .filter(|e| e["itemId"] == item_id)
         .cloned()
         .collect();
+    let bound_session_id = (item["kind"] == "issue")
+        .then(|| {
+            list(state, "sessions")
+                .iter()
+                .find(|s| s["kind"] == "issue" && s["primaryIssueId"] == item_id)
+                .and_then(|s| s["id"].as_str())
+        })
+        .flatten();
     let tasks: Vec<Value> = list(state, "tasks")
         .iter()
-        .filter(|t| context_contains(&t["workContext"], item_id, &item["kind"]))
+        .filter(|t| {
+            context_contains(&t["workContext"], item_id, &item["kind"])
+                || bound_session_id.is_some_and(|sid| t["sessionId"] == sid)
+        })
         .map(|t| t["id"].clone())
         .collect();
     let total = [
@@ -512,9 +532,11 @@ pub fn detail(state: &Value, item_id: &str, options: &Value) -> Result<Value, St
     };
     Ok(view)
 }
+
 #[path = "items/mutations.rs"]
 mod mutations;
 pub use mutations::{apply, uses_legacy_document_name};
+
 pub fn observe(state: &Value) -> Result<Option<Value>, String> {
     let project_root = root(state);
     if documents::has_pending(project_root)? {
@@ -597,7 +619,18 @@ pub fn observe(state: &Value) -> Result<Option<Value>, String> {
             let basename = path.rsplit('/').next().unwrap_or(path);
             let mut source = state.clone();
             source["management"] = management.clone();
-            management = apply(&source,&json!({"request_id":format!("discover-{}",crate::registration::id()?),"operation":"register","path":path,"title":file_document_stem(basename)}),&json!({"kind":"external"}),false)?["management"].clone();
+            management = apply(
+                &source,
+                &json!({
+                    "request_id": format!("discover-{}", crate::registration::id()?),
+                    "operation": "register",
+                    "path": path,
+                    "title": file_document_stem(basename)
+                }),
+                &json!({"kind": "external"}),
+                false,
+            )?["management"]
+                .clone();
             Ok(())
         })();
         if let Err(error) = result {
@@ -629,7 +662,16 @@ pub fn observe(state: &Value) -> Result<Option<Value>, String> {
         item["updatedAt"] = json!(at);
         changed = true;
         let reason = view["error"].as_str().unwrap_or("检测到外部文件修改");
-        management["events"].as_array_mut().unwrap().push(json!({"id":crate::registration::id()?,"itemId":item["id"],"operation":"external_edit","actor":{"kind":"external"},"at":at,"before":event_item(&before),"after":event_item(item),"reason":reason}));
+        management["events"].as_array_mut().unwrap().push(json!({
+            "id": crate::registration::id()?,
+            "itemId": item["id"],
+            "operation": "external_edit",
+            "actor": {"kind": "external"},
+            "at": at,
+            "before": event_item(&before),
+            "after": event_item(item),
+            "reason": reason
+        }));
     }
     management["items"] = json!(items);
     if list(&original, "documentWarnings") != warnings {
@@ -641,6 +683,7 @@ pub fn observe(state: &Value) -> Result<Option<Value>, String> {
     }
     Ok((changed || management["revision"] != original["revision"]).then_some(management))
 }
+
 fn file_document_stem(file: &str) -> &str {
     let lower = file.to_ascii_lowercase();
     if lower.ends_with(".markdown") {
@@ -651,28 +694,20 @@ fn file_document_stem(file: &str) -> &str {
         file
     }
 }
+
 pub fn parse_context(value: &Value) -> Result<Value, String> {
     let fields = value
         .as_object()
         .filter(|o| {
-            o.keys().all(|k| {
-                ["primary_issue_id", "primary_todo_id", "references"].contains(&k.as_str())
-            })
+            o.keys()
+                .all(|k| ["primaryIssueId", "references"].contains(&k.as_str()))
         })
         .ok_or("工作关联格式不正确。")?;
-    for key in ["primary_issue_id", "primary_todo_id"] {
-        if fields
-            .get(key)
-            .is_some_and(|v| !v.is_null() && !identifier(v))
-        {
-            return Err("工作关联标识不正确。".into());
-        }
-    }
-    if fields.contains_key("primary_issue_id")
-        && fields.contains_key("primary_todo_id")
-        && fields["primary_issue_id"] != fields["primary_todo_id"]
+    if fields
+        .get("primaryIssueId")
+        .is_some_and(|v| !v.is_null() && !identifier(v))
     {
-        return Err("新旧主 Issue 关联发生冲突。".into());
+        return Err("工作关联标识不正确。".into());
     }
     let references = fields
         .get("references")
@@ -690,7 +725,7 @@ pub fn parse_context(value: &Value) -> Result<Value, String> {
                 .all(|k| ["projectId", "kind", "id"].contains(&k.as_str()))
         }) || !identifier(&reference["projectId"])
             || !identifier(&reference["id"])
-            || !["todo", "issue", "document"]
+            || !["issue", "document"]
                 .iter()
                 .any(|kind| reference["kind"] == *kind)
         {
@@ -706,24 +741,23 @@ pub fn parse_context(value: &Value) -> Result<Value, String> {
             return Err("工作引用不能重复。".into());
         }
     }
-    Ok(if fields.contains_key("primary_issue_id") {
-        json!({"primary_issue_id":fields["primary_issue_id"],"references":references})
-    } else {
-        json!({"primary_todo_id":fields.get("primary_todo_id").unwrap_or(&Value::Null),"references":references})
-    })
+    Ok(json!({
+        "primaryIssueId": fields.get("primaryIssueId").cloned().unwrap_or(Value::Null),
+        "references": references
+    }))
 }
+
 pub fn capture_context(state: &Value, value: &Value, inherited: bool) -> Result<Value, String> {
     let mut context = parse_context(value)?;
     let mut refs = list(&context, "references").to_vec();
     let primary_id = context
-        .get("primary_issue_id")
+        .get("primaryIssueId")
         .filter(|v| !v.is_null())
-        .or(context.get("primary_todo_id"))
-        .filter(|v| !v.is_null());
-    if let Some(primary_id) = primary_id {
+        .cloned();
+    if let Some(primary_id) = &primary_id {
         let primary = list(&state["management"], "items")
             .iter()
-            .find(|item| item["id"] == *primary_id && item["kind"] != "document")
+            .find(|item| item["id"] == *primary_id && item["kind"] == "issue")
             .ok_or("主工作关联必须指向本项目中存在的 Issue。")?;
         if !refs.iter().any(|reference| {
             reference["projectId"] == state["project"]["id"]
@@ -732,7 +766,7 @@ pub fn capture_context(state: &Value, value: &Value, inherited: bool) -> Result<
         }) {
             refs.insert(
                 0,
-                json!({"projectId":state["project"]["id"],"kind":primary["kind"],"id":primary_id}),
+                json!({"projectId":state["project"]["id"],"kind":"issue","id":primary_id}),
             );
         }
     }
@@ -766,25 +800,22 @@ pub fn capture_context(state: &Value, value: &Value, inherited: bool) -> Result<
     context["observed"] = json!(observed?);
     Ok(context)
 }
+
 pub fn material_content(item: &Value) -> String {
     if item["kind"] == "document" {
         return string(item, "body").into();
     }
-    let issue_type = if item["kind"] == "issue" {
-        item["issueType"].clone()
-    } else {
-        let kind = item.get("legacyTodoType").unwrap_or(&Value::Null);
-        if kind.is_null() || kind == "task" {
-            Value::Null
-        } else {
-            kind.clone()
-        }
-    };
     javascript_json(
-        &json!([item["kind"], item["body"], item["acceptance"], issue_type]),
+        &json!([
+            item["kind"],
+            item["body"],
+            item["acceptance"],
+            item["issueType"]
+        ]),
         false,
     )
 }
+
 pub fn capture_materials(
     state: &Value,
     ids: &[Value],
@@ -805,14 +836,16 @@ pub fn capture_materials(
         if let Some(error) = view["error"].as_str() {
             return Err(error.into());
         }
-        let mut material = json!({"id":id,"kind":item["kind"],"title":item["title"],"revision":item["revision"],"body":view["item"]["body"],"acceptance":item["acceptance"],"issueType":item["issueType"],"hash":documents::hash(material_content(&view["item"]).as_bytes())});
-        if let Some(legacy) = item
-            .get("legacyTodoType")
-            .filter(|v| !v.is_null() && *v != "")
-        {
-            material["legacyTodoType"] = legacy.clone();
-        }
-        materials.push(material);
+        materials.push(json!({
+            "id": id,
+            "kind": item["kind"],
+            "title": item["title"],
+            "revision": item["revision"],
+            "body": view["item"]["body"],
+            "acceptance": item["acceptance"],
+            "issueType": item["issueType"],
+            "hash": documents::hash(material_content(&view["item"]).as_bytes())
+        }));
     }
     for comment_id in comment_ids {
         let item = list(&state["management"], "items")
@@ -827,17 +860,23 @@ pub fn capture_materials(
             .iter()
             .find(|comment| comment["id"] == *comment_id)
             .unwrap();
-        let mut material = json!({"id":item["id"],"kind":item["kind"],"title":item["title"],"revision":item["revision"],"body":comment["body"],"acceptance":"","issueType":item["issueType"],"commentId":comment_id,"author":comment["author"],"createdAt":comment["createdAt"],"hash":documents::hash(javascript_json(&json!([item["id"],comment]),false).as_bytes())});
-        if let Some(legacy) = item
-            .get("legacyTodoType")
-            .filter(|v| !v.is_null() && *v != "")
-        {
-            material["legacyTodoType"] = legacy.clone();
-        }
-        materials.push(material);
+        materials.push(json!({
+            "id": item["id"],
+            "kind": item["kind"],
+            "title": item["title"],
+            "revision": item["revision"],
+            "body": comment["body"],
+            "acceptance": "",
+            "issueType": item["issueType"],
+            "commentId": comment_id,
+            "author": comment["author"],
+            "createdAt": comment["createdAt"],
+            "hash": documents::hash(javascript_json(&json!([item["id"], comment]), false).as_bytes())
+        }));
     }
     Ok(materials)
 }
+
 pub fn assert_materials(state: &Value, materials: &[Value]) -> Result<(), String> {
     for material in materials {
         let current = if material
@@ -884,191 +923,192 @@ mod tests {
         crate::paths::check_root(&path).unwrap();
         path
     }
-    fn oracle(mode: &str) -> Value {
-        crate::test_records::run("items", mode, &fixture())
+
+    fn base_state(root: &Path) -> Value {
+        crate::state::initial_project_state(
+            root,
+            "proj-items".into(),
+            "工作项测试".into(),
+            "codex",
+            false,
+            "2026-12-31T00:00:00.000Z",
+        )
     }
-    fn matches(result: Result<Value, String>, case: &Value) {
-        if let Some(error) = case["error"].as_str() {
-            assert_eq!(result.unwrap_err(), error, "{}", case["name"]);
-        } else {
-            assert_eq!(result.unwrap(), case["reply"], "{}", case["name"]);
-        }
-    }
+
     #[test]
-    fn items_query_matches_typescript_filters_pagination_and_rejections() {
-        for case in oracle("query").as_array().unwrap() {
-            matches(query(&case["state"], &case["input"]), case);
-        }
-    }
-    #[test]
-    fn items_context_matches_typescript_primary_aliases_references_and_deleted_inheritance() {
-        for case in oracle("context").as_array().unwrap() {
-            matches(
-                capture_context(&case["state"], &case["input"], case["name"] == "inherited"),
-                case,
-            );
-        }
-    }
-    #[test]
-    fn items_context_parser_matches_typescript_without_requiring_live_references() {
-        for case in oracle("parse-context").as_array().unwrap() {
-            matches(parse_context(&case["input"]), case);
-        }
-    }
-    #[test]
-    fn items_materials_match_typescript_body_legacy_type_and_comment_hashes() {
-        for case in oracle("materials").as_array().unwrap() {
-            matches(
-                capture_materials(
-                    &case["state"],
-                    case["input"]["ids"].as_array().unwrap(),
-                    case["input"]["comments"].as_array().unwrap(),
-                )
-                .map(Value::Array),
-                case,
-            );
-        }
-    }
-    #[test]
-    fn items_material_assertions_match_typescript_stale_body_comment_and_legacy_types() {
-        for case in oracle("assert-materials").as_array().unwrap() {
-            matches(
-                assert_materials(&case["state"], case["input"].as_array().unwrap())
-                    .map(|_| Value::Null),
-                case,
-            );
-        }
-    }
-    #[test]
-    fn items_legacy_names_match_typescript_receipt_and_event_provenance() {
-        for case in oracle("legacy-names").as_array().unwrap() {
-            assert_eq!(
-                uses_legacy_document_name(&case["item"], &case["management"]),
-                case["reply"] == true
-            );
-        }
-    }
-    #[test]
-    fn items_details_match_typescript_links_backlinks_comments_deleted_and_pagination() {
-        for case in oracle("detail").as_array().unwrap() {
-            matches(
-                detail(
-                    &case["state"],
-                    string(&case["input"], "id"),
-                    &case["input"]["options"],
-                ),
-                case,
-            );
-        }
-    }
-    #[test]
-    fn items_markdown_references_match_typescript_syntax_and_uri_boundaries() {
-        for case in oracle("links").as_array().unwrap() {
-            matches(
-                detail(
-                    &case["state"],
-                    string(&case["input"], "id"),
-                    &case["input"]["options"],
-                ),
-                case,
-            );
-        }
-    }
-    fn normalized(value: &Value) -> Value {
-        match value {
-            Value::Array(values) => Value::Array(values.iter().map(normalized).collect()),
-            Value::Object(fields) => Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| {
-                        (
-                            key.clone(),
-                            if ["at", "createdAt", "updatedAt", "deletedAt"].contains(&key.as_str())
-                            {
-                                json!("timestamp")
-                            } else {
-                                normalized(value)
-                            },
-                        )
-                    })
-                    .collect(),
-            ),
-            Value::String(s) => {
-                let mut result = s.clone();
-                let mut start = 0;
-                while let Some(index) = result.as_bytes()[start..].windows(36).position(|bytes| {
-                    bytes.iter().enumerate().all(|(i, b)| {
-                        if [8, 13, 18, 23].contains(&i) {
-                            *b == b'-'
-                        } else {
-                            b.is_ascii_hexdigit()
-                        }
-                    })
-                }) {
-                    let offset = start + index;
-                    result.replace_range(offset..offset + 36, "uuid");
-                    start = offset + 4;
-                }
-                json!(result)
-            }
-            _ => value.clone(),
-        }
-    }
-    #[test]
-    fn items_mutations_match_typescript_tree_receipts_document_changes_and_rejections() {
-        for case in oracle("mutation").as_array().unwrap() {
-            let result = apply(
-                &case["state"],
-                &case["input"]["mutation"],
-                &case["input"]["actor"],
+    fn items_apply_enforces_issue_and_document_kinds_owner_values_and_active_session_archive_guard() {
+        let root = fixture();
+        let mut state = base_state(&root);
+
+        assert!(apply(
+            &state,
+            &json!({"request_id":"bad-todo","operation":"create","kind":"todo","title":"旧待办"}),
+            &json!({"kind":"user"}),
+            false,
+        )
+        .is_err());
+        assert!(apply(
+            &state,
+            &json!({"request_id":"bad-owner","operation":"create","kind":"issue","title":"非法负责人","ownerId":"node-1"}),
+            &json!({"kind":"user"}),
+            false,
+        )
+        .is_err());
+
+        let created_parent = apply(
+            &state,
+            &json!({
+                "request_id": "mk-parent",
+                "operation": "create",
+                "kind": "issue",
+                "title": "父 Issue",
+                "body": "正文内容",
+                "acceptance": "验收标准",
+                "ownerId": "user"
+            }),
+            &json!({"kind": "user"}),
+            false,
+        )
+        .unwrap();
+        state["management"] = created_parent["management"].clone();
+        let parent_id = created_parent["receipt"]["itemId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let created_child = apply(
+            &state,
+            &json!({
+                "request_id": "mk-child",
+                "operation": "create",
+                "kind": "issue",
+                "title": "子 Issue",
+                "parentId": parent_id,
+                "ownerId": "agent"
+            }),
+            &json!({"kind": "session", "sessionId": "default-session"}),
+            false,
+        )
+        .unwrap();
+        state["management"] = created_child["management"].clone();
+        let child_id = created_child["receipt"]["itemId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let sid = crate::session_model::ensure_issue_session(
+            &mut state,
+            &child_id,
+            "2026-12-31T00:01:00.000Z",
+        )
+        .unwrap();
+        state["tasks"].as_array_mut().unwrap().push(json!({
+            "id": "task-active",
+            "sessionId": sid,
+            "status": "running"
+        }));
+
+        for (req_id, target_id) in [("arch-child", &child_id), ("arch-parent", &parent_id)] {
+            let err = apply(
+                &state,
+                &json!({
+                    "request_id": req_id,
+                    "operation": "archive",
+                    "id": target_id,
+                    "expected_revision": 1
+                }),
+                &json!({"kind": "user"}),
                 false,
-            );
-            if let Some(error) = case["error"].as_str() {
-                assert_eq!(result.unwrap_err(), error, "{}", case["name"]);
-            } else {
-                assert_eq!(
-                    normalized(&result.unwrap()),
-                    normalized(&case["reply"]),
-                    "{}",
-                    case["name"]
-                );
-            }
-        }
-    }
-    #[test]
-    fn items_observation_matches_typescript_discovery_external_edits_and_idempotence() {
-        for case in oracle("observe").as_array().unwrap() {
-            let result = observe(&case["state"]).map(|v| v.unwrap_or(Value::Null));
-            if let Some(error) = case["error"].as_str() {
-                assert_eq!(result.unwrap_err(), error, "{}", case["name"]);
-            } else {
-                assert_eq!(
-                    normalized(&result.unwrap()),
-                    normalized(&case["reply"]),
-                    "{}",
-                    case["name"]
-                );
-            }
-        }
-    }
-    #[test]
-    fn items_observation_matches_typescript_missing_file_relink_warning_without_new_identity() {
-        for case in oracle("observe-missing").as_array().unwrap() {
-            matches(
-                observe(&case["state"])
-                    .map(|v| v.unwrap_or(Value::Null))
-                    .map(|v| normalized(&v)),
-                &json!({"name":case["name"],"reply":normalized(&case["reply"])}),
+            )
+            .unwrap_err();
+            assert_eq!(
+                err,
+                "该 Issue 关联的执行会话正在运行或等待处理，请先停止会话后再归档。"
             );
         }
+
+        state["tasks"][0]["status"] = json!("completed");
+        let archived = apply(
+            &state,
+            &json!({
+                "request_id": "arch-ok",
+                "operation": "archive",
+                "id": parent_id,
+                "expected_revision": 1
+            }),
+            &json!({"kind": "user"}),
+            false,
+        )
+        .unwrap();
+        state["management"] = archived["management"].clone();
+        assert_eq!(query(&state, &json!({"archived": false})).unwrap()["total"], 0);
+        assert_eq!(query(&state, &json!({"archived": true})).unwrap()["total"], 2);
+        let _ = fs::remove_dir_all(&root);
     }
+
     #[test]
-    fn items_pending_document_transaction_surfaces_warning_and_defers_observation() {
-        let expected = oracle("pending");
-        assert_eq!(
-            query(&expected["state"], &json!({})).unwrap(),
-            expected["query"]
-        );
-        assert_eq!(observe(&expected["state"]).unwrap(), None);
+    fn parse_and_capture_context_use_primary_issue_id_and_detail_resolves_conversation_backlinks() {
+        let root = fixture();
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::write(root.join("docs/spec.md"), "# 规格文档\n").unwrap();
+
+        let mut state = base_state(&root);
+        state["management"] = observe(&state).unwrap().unwrap();
+        let doc_id = state["management"]["items"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let created_issue = apply(
+            &state,
+            &json!({
+                "request_id": "mk-issue",
+                "operation": "create",
+                "kind": "issue",
+                "title": "关联测试",
+                "body": format!("参见 [规格](mixcat://proj-items/document/{doc_id})")
+            }),
+            &json!({"kind": "user"}),
+            false,
+        )
+        .unwrap();
+        state["management"] = created_issue["management"].clone();
+        let issue_id = created_issue["receipt"]["itemId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        assert!(parse_context(&json!({"primary_todo_id": issue_id})).is_err());
+        assert!(parse_context(&json!({
+            "references": [{"projectId": "proj-items", "kind": "todo", "id": issue_id}]
+        }))
+        .is_err());
+
+        let captured = capture_context(
+            &state,
+            &json!({
+                "primaryIssueId": issue_id,
+                "references": [{"projectId": "proj-items", "kind": "document", "id": doc_id}]
+            }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(captured["primaryIssueId"], issue_id);
+        assert_eq!(captured["observed"].as_array().unwrap().len(), 2);
+
+        state["conversation"].as_array_mut().unwrap().push(json!({
+            "id": "msg-1",
+            "seq": 1,
+            "sessionId": "default-session",
+            "taskId": "task-1",
+            "direction": "output",
+            "text": format!("已完成 [Issue](mixcat://proj-items/issue/{issue_id})"),
+            "createdAt": "2026-12-31T00:02:00.000Z"
+        }));
+        let issue_detail = detail(&state, &issue_id, &json!({})).unwrap();
+        assert_eq!(issue_detail["references"][0]["id"], doc_id);
+        assert_eq!(issue_detail["backlinks"][0]["sessionId"], "default-session");
+        assert_eq!(issue_detail["backlinks"][0]["messageId"], "msg-1");
+        let _ = fs::remove_dir_all(&root);
     }
 }

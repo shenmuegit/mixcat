@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 #[path = "../../desktop/src/maintenance/proof.rs"]
 mod proof;
 #[path = "../../desktop/src/maintenance/vendor.rs"]

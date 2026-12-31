@@ -1,4 +1,6 @@
+#[allow(dead_code)]
 mod support;
+use mixcat_engine::state::{PROJECT_SCHEMA_VERSION, PROJECT_STATE_FILE, SESSION_TOOLS};
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -8,7 +10,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use support::{fixture, request, Engine};
+use support::{fixture, request, write_project_sqlite, Engine};
 
 fn normalized(mut result: Value) -> Value {
     let snapshot = result["snapshot"]
@@ -36,19 +38,61 @@ fn state_files(folder: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+fn assert_clean_project_snapshot_shape(selected: &Value) {
+    let obj = selected.as_object().expect("ProjectSnapshot object");
+    for required in [
+        "project",
+        "managementRevision",
+        "sessions",
+        "tasks",
+        "activities",
+        "humanReviews",
+        "conversation",
+        "requests",
+    ] {
+        assert!(obj.contains_key(required), "missing required key {required}");
+    }
+    for retired in [
+        "nodes",
+        "archivedNodes",
+        "edges",
+        "groups",
+        "edgeLayouts",
+        "handoffs",
+        "messages",
+        "reviewPolicy",
+        "resumeNodeIds",
+        "templateSetup",
+    ] {
+        assert!(!obj.contains_key(retired), "unexpected retired key {retired}");
+    }
+}
+
 #[test]
 fn existing_project_snapshot_and_receipt_survive_client_reconnect() {
     let folder = fixture("current");
-    let expected: Value =
-        serde_json::from_slice(&fs::read(folder.join("expected.json")).unwrap()).unwrap();
-    let database = folder.join("项目 空间/.mixcat/state/workflow.sqlite");
+    let database = folder.join("项目 空间").join(PROJECT_STATE_FILE);
     let bytes = fs::read(&database).unwrap();
     let files = state_files(&folder);
     let mut engine = Engine::start(&folder);
     let input = json!({"id":"read-first","envelope":{"id":"snapshot-1","command":{"type":"snapshot","projectId":"project-fixture"}}});
     let first = engine.request(input.clone());
     assert_eq!(first["id"], "read-first");
-    assert_eq!(normalized(first["result"].clone()), expected);
+    let clean = normalized(first["result"].clone());
+    let selected = &clean["snapshot"]["selected"];
+    assert_clean_project_snapshot_shape(selected);
+    assert_eq!(selected["project"]["id"], "project-fixture");
+    assert_eq!(selected["project"]["name"], "已有项目");
+    assert_eq!(selected["project"]["status"], "completed");
+    assert_eq!(selected["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(selected["sessions"][0]["id"], "default-session");
+    assert_eq!(selected["sessions"][0]["nativeThreadId"], "thread-existing");
+    assert_eq!(selected["sessions"][0]["historyPending"], false);
+    assert!(selected["sessions"][0].get("threads").is_none());
+    assert_eq!(selected["tasks"][0]["id"], "task-existing");
+    assert_eq!(selected["tasks"][0]["sessionId"], "default-session");
+    assert_eq!(selected["tasks"][0]["nativeThreadId"], "thread-existing");
+    assert!(selected["tasks"][0].get("runId").is_none());
     assert!(
         engine.child.try_wait().unwrap().is_none(),
         "disconnect keeps engine alive"
@@ -79,7 +123,7 @@ fn existing_project_snapshot_and_receipt_survive_client_reconnect() {
     assert_eq!(
         fs::read(database).unwrap(),
         bytes,
-        "snapshot reads preserve old project database"
+        "snapshot reads preserve existing project.sqlite database"
     );
     assert_eq!(
         state_files(&folder),
@@ -115,33 +159,76 @@ fn only_the_starting_user_secret_can_read_project_content() {
 }
 
 #[test]
-fn older_schema_snapshots_match_the_existing_reader_without_upgrading_source_data() {
-    for schema in [1, 2, 3] {
-        let folder = fixture(&format!("legacy-{schema}"));
-        let expected: Value =
-            serde_json::from_slice(&fs::read(folder.join("expected.json")).unwrap()).unwrap();
-        let database = folder.join("项目 空间/.mixcat/state/workflow.sqlite");
-        let source = fs::read(&database).unwrap();
-        let engine = Engine::start(&folder);
-        let response = engine.request(json!({"id":"legacy","envelope":{"id":"legacy-read","command":{"type":"snapshot","projectId":"project-fixture"}}}));
-        assert_eq!(
-            normalized(response["result"].clone()),
-            expected,
-            "schema {schema}"
-        );
-        assert_eq!(
-            fs::read(database).unwrap(),
-            source,
-            "source schema {schema} is unchanged"
-        );
-    }
+fn legacy_workflow_sqlite_directory_is_upgraded_cleanly_to_project_sqlite_v1() {
+    let folder = fixture("fresh");
+    let project_dir = folder.join("项目 空间");
+    fs::remove_file(project_dir.join(PROJECT_STATE_FILE)).unwrap();
+    fs::create_dir_all(project_dir.join("docs")).unwrap();
+    fs::write(project_dir.join("docs/spec.md"), "# 规范正文").unwrap();
+
+    let legacy_db = rusqlite::Connection::open(project_dir.join(".mixcat/state/workflow.sqlite")).unwrap();
+    legacy_db
+        .execute_batch(
+            "CREATE TABLE project_state (id INTEGER PRIMARY KEY CHECK(id=1), schema_version INTEGER NOT NULL, body TEXT NOT NULL);",
+        )
+        .unwrap();
+    let legacy_state = json!({
+        "project": {
+            "id": "legacy-upgraded-id",
+            "name": "旧版工作流项目",
+            "root": project_dir,
+            "status": "idle",
+            "mode": "codex",
+            "updatedAt": "2026-12-01T00:00:00.000Z"
+        },
+        "nodes": [{"id": "plan", "name": "规划"}],
+        "edges": [],
+        "tasks": []
+    });
+    legacy_db
+        .execute(
+            "INSERT INTO project_state VALUES(1, 4, ?1)",
+            [legacy_state.to_string()],
+        )
+        .unwrap();
+    drop(legacy_db);
+
+    let engine = Engine::start(&folder);
+    let catalog = engine.request(json!({
+        "id": "legacy-list",
+        "envelope": {
+            "id": "legacy-list",
+            "command": {"type": "snapshot"}
+        }
+    }));
+    assert!(catalog["error"].is_null(), "{catalog}");
+    let projects = catalog["result"]["snapshot"]["projects"].as_array().unwrap();
+    assert_eq!(projects.len(), 1);
+    assert_eq!(projects[0]["name"], "旧版工作流项目");
+    let upgraded_id = projects[0]["id"].as_str().unwrap();
+    assert_ne!(upgraded_id, "legacy-upgraded-id");
+
+    let response = engine.request(json!({
+        "id": "legacy",
+        "envelope": {
+            "id": "legacy-read",
+            "command": {"type": "snapshot", "projectId": upgraded_id}
+        }
+    }));
+    assert!(response["error"].is_null(), "{response}");
+    let selected = &response["result"]["snapshot"]["selected"];
+    assert_clean_project_snapshot_shape(selected);
+    assert_eq!(selected["project"]["id"], upgraded_id);
+    assert_eq!(selected["project"]["name"], "旧版工作流项目");
+    assert_eq!(selected["sessions"][0]["id"], "default-session");
+    assert_eq!(selected["managementRevision"], 1);
+    assert!(!project_dir.join(".mixcat/state/workflow.sqlite").exists());
+    assert!(project_dir.join(PROJECT_STATE_FILE).is_file());
 }
 
 #[test]
 fn unavailable_project_remains_visible_and_one_connection_handles_multiple_requests() {
     let folder = fixture("unavailable");
-    let expected: Value =
-        serde_json::from_slice(&fs::read(folder.join("expected.json")).unwrap()).unwrap();
     let engine = Engine::start(&folder);
     let mut socket = TcpStream::connect(engine.ready["address"].as_str().unwrap()).unwrap();
     socket
@@ -153,7 +240,16 @@ fn unavailable_project_remains_visible_and_one_connection_handles_multiple_reque
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     let response: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(normalized(response["result"].clone()), expected);
+    assert!(response["error"].is_null(), "{response}");
+    let projects = response["result"]["snapshot"]["projects"]
+        .as_array()
+        .unwrap();
+    assert_eq!(projects.len(), 3);
+    assert_eq!(projects[0]["id"], "project-fixture");
+    assert_eq!(projects[1]["status"], "blocked");
+    assert!(projects[1]["unavailable"].is_string());
+    assert_eq!(projects[2]["status"], "blocked");
+    assert!(projects[2]["unavailable"].is_string());
     let inspect = json!({"token":engine.ready["token"],"id":"inspect","inspectId":"catalog-read"});
     writeln!(reader.get_mut(), "{inspect}").unwrap();
     line.clear();
@@ -164,13 +260,202 @@ fn unavailable_project_remains_visible_and_one_connection_handles_multiple_reque
 }
 
 #[test]
-fn historical_messages_review_actions_and_archived_threads_match_the_existing_projection() {
-    let folder = fixture("rich");
-    let expected: Value =
-        serde_json::from_slice(&fs::read(folder.join("expected.json")).unwrap()).unwrap();
+fn rich_sessions_reviews_materials_and_conversation_project_cleanly() {
+    let folder = fixture("fresh");
+    let project_dir = folder.join("项目 空间");
+    let issue_id = "474f0ffc-2241-4af2-b6c9-14317187695e";
+    let rich_state = json!({
+        "project": {
+            "id": "project-fixture",
+            "name": "多会话项目",
+            "root": project_dir,
+            "status": "blocked",
+            "mode": "codex",
+            "updatedAt": "2026-12-15T00:00:00.000Z"
+        },
+        "management": {
+            "revision": 2,
+            "items": [{
+                "id": issue_id,
+                "kind": "issue",
+                "number": 1,
+                "title": "实现单会话模型",
+                "body": "当前正文",
+                "acceptance": "全部测试通过",
+                "status": "doing",
+                "priority": "P1",
+                "ownerId": "agent",
+                "parentId": null,
+                "position": 0,
+                "issueType": "feature",
+                "path": null,
+                "archived": false,
+                "revision": 2,
+                "createdAt": "2026-12-15T00:00:00.000Z",
+                "updatedAt": "2026-12-15T00:00:00.000Z",
+                "comments": []
+            }],
+            "events": [],
+            "receipts": []
+        },
+        "sessions": [
+            {
+                "id": "default-session",
+                "kind": "chat",
+                "primaryIssueId": null,
+                "name": "默认会话",
+                "instructions": "自由探讨",
+                "tools": SESSION_TOOLS,
+                "revision": 1,
+                "model": null,
+                "reasoningEffort": null,
+                "skills": [],
+                "plugins": [],
+                "threads": {"codex": "thread-chat"},
+                "status": "idle",
+                "createdAt": "2026-12-15T00:00:00.000Z",
+                "updatedAt": "2026-12-15T00:00:00.000Z"
+            },
+            {
+                "id": "issue-session-1",
+                "kind": "issue",
+                "primaryIssueId": issue_id,
+                "name": "I-1 实现单会话模型",
+                "instructions": "专注执行 I-1",
+                "tools": SESSION_TOOLS,
+                "revision": 1,
+                "model": "gpt-5.4",
+                "reasoningEffort": "high",
+                "skills": [],
+                "plugins": [],
+                "threads": {"codex": "thread-issue-1", "antigravity": "acp-other"},
+                "status": "blocked",
+                "createdAt": "2026-12-15T00:00:00.000Z",
+                "updatedAt": "2026-12-15T00:00:00.000Z"
+            }
+        ],
+        "tasks": [],
+        "activities": [{
+            "id": 1,
+            "createdAt": "2026-12-15T00:00:00.000Z",
+            "kind": "review",
+            "sessionId": "issue-session-1",
+            "taskId": null,
+            "text": "发起方案核对"
+        }],
+        "conversation": [
+            {
+                "id": "c-2",
+                "seq": 2,
+                "sessionId": "issue-session-1",
+                "taskId": null,
+                "nativeThreadId": "thread-issue-1",
+                "turnId": "turn-1",
+                "itemId": "m-2",
+                "direction": "output",
+                "source": {"kind": "session", "sessionId": "issue-session-1", "name": "I-1 实现单会话模型"},
+                "content": {"type": "agentMessage", "text": "第二条"},
+                "text": "第二条",
+                "createdAt": "2026-12-15T00:00:02.000Z"
+            },
+            {
+                "id": "c-1",
+                "seq": 1,
+                "sessionId": "default-session",
+                "taskId": null,
+                "nativeThreadId": "thread-chat",
+                "turnId": "turn-0",
+                "itemId": "m-1",
+                "direction": "input",
+                "source": {"kind": "user"},
+                "content": {"type": "userMessage", "text": "第一条"},
+                "text": "第一条",
+                "createdAt": "2026-12-15T00:00:01.000Z"
+            }
+        ],
+        "humanReviews": [
+            {
+                "id": "rev-current",
+                "projectId": "project-fixture",
+                "kind": "review",
+                "reviewKey": "spec-review",
+                "version": 2,
+                "requestId": "req-rev-2",
+                "sessionId": "issue-session-1",
+                "taskId": "task-1",
+                "nativeThreadId": "thread-issue-1",
+                "turnId": "turn-1",
+                "callId": "call-2",
+                "title": "最新方案核对",
+                "content": {"summary": "v2"},
+                "attachments": [],
+                "sourceFiles": [],
+                "bundleHash": "sha256:current",
+                "status": "pending",
+                "createdAt": "2026-12-15T00:00:02.000Z",
+                "decision": null,
+                "supersededBy": null,
+                "itemMaterials": [{
+                    "id": issue_id,
+                    "kind": "issue",
+                    "body": "当前正文",
+                    "acceptance": "全部测试通过",
+                    "issueType": "feature"
+                }]
+            },
+            {
+                "id": "rev-stale",
+                "projectId": "project-fixture",
+                "kind": "review",
+                "reviewKey": "spec-review",
+                "version": 1,
+                "requestId": "req-rev-1",
+                "sessionId": "issue-session-1",
+                "taskId": "task-0",
+                "nativeThreadId": "thread-issue-1",
+                "turnId": "turn-0",
+                "callId": "call-1",
+                "title": "旧版方案核对",
+                "content": {"summary": "v1"},
+                "attachments": [],
+                "sourceFiles": [],
+                "bundleHash": "sha256:stale",
+                "status": "superseded",
+                "createdAt": "2026-12-15T00:00:01.000Z",
+                "decision": null,
+                "supersededBy": "rev-current",
+                "itemMaterials": [{
+                    "id": issue_id,
+                    "kind": "issue",
+                    "body": "旧版正文",
+                    "acceptance": "全部测试通过",
+                    "issueType": "feature"
+                }]
+            }
+        ]
+    });
+    fs::remove_file(project_dir.join(PROJECT_STATE_FILE)).unwrap();
+    write_project_sqlite(
+        &project_dir,
+        PROJECT_SCHEMA_VERSION,
+        Some(&rich_state.to_string()),
+    );
+
     let engine = Engine::start(&folder);
-    let response=engine.request(json!({"id":"rich","envelope":{"id":"rich","command":{"type":"snapshot","projectId":"project-fixture"}}}));
-    assert_eq!(normalized(response["result"].clone()), expected);
+    let response = engine.request(json!({
+        "id": "rich",
+        "envelope": {"id": "rich", "command": {"type": "snapshot", "projectId": "project-fixture"}}
+    }));
+    assert!(response["error"].is_null(), "{response}");
+    let selected = &response["result"]["snapshot"]["selected"];
+    assert_clean_project_snapshot_shape(selected);
+    assert_eq!(selected["managementRevision"], 2);
+    assert_eq!(selected["sessions"][1]["nativeThreadId"], "thread-issue-1");
+    assert_eq!(selected["conversation"][0]["id"], "c-1");
+    assert_eq!(selected["conversation"][1]["id"], "c-2");
+    assert_eq!(selected["humanReviews"][0]["materialsCurrent"], true);
+    assert_eq!(selected["humanReviews"][1]["materialsCurrent"], false);
+    assert_eq!(selected["humanReviews"][1]["supersededBy"], "rev-current");
 }
 
 #[test]
@@ -189,7 +474,7 @@ fn malformed_history_is_reported_as_an_unavailable_project() {
 #[test]
 fn live_wal_contents_are_read_without_modifying_the_source_database_or_sidecars() {
     let folder = fixture("current");
-    let database = folder.join("项目 空间/.mixcat/state/workflow.sqlite");
+    let database = folder.join("项目 空间").join(PROJECT_STATE_FILE);
     let original_main = fs::read(&database).unwrap();
     let writer = rusqlite::Connection::open(&database).unwrap();
     writer.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
@@ -213,10 +498,10 @@ fn live_wal_contents_are_read_without_modifying_the_source_database_or_sidecars(
     );
     let before = state_files(&folder);
     assert!(before
-        .get("workflow.sqlite-wal")
+        .get("project.sqlite-wal")
         .is_some_and(|wal| !wal.is_empty()));
     let engine = Engine::start(&folder);
-    let reply=engine.request(json!({"id":"wal","envelope":{"id":"wal","command":{"type":"snapshot","projectId":"project-fixture"}}}));
+    let reply = engine.request(json!({"id":"wal","envelope":{"id":"wal","command":{"type":"snapshot","projectId":"project-fixture"}}}));
     assert_eq!(
         reply["result"]["snapshot"]["selected"]["project"]["name"],
         "WAL 内的新名称"
@@ -232,7 +517,7 @@ fn live_wal_contents_are_read_without_modifying_the_source_database_or_sidecars(
 fn hardlinked_sqlite_files_are_rejected_without_altering_their_contents() {
     for suffix in ["", "-shm"] {
         let folder = fixture("current");
-        let database = folder.join("项目 空间/.mixcat/state/workflow.sqlite");
+        let database = folder.join("项目 空间").join(PROJECT_STATE_FILE);
         let sidecar = PathBuf::from(format!("{}{suffix}", database.display()));
         let linked = folder.join("项目 空间/.mixcat/state/linked.sqlite");
         if suffix.is_empty() {

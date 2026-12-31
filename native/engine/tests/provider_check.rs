@@ -1,6 +1,6 @@
 //! Read-only CLI used by the Comfy configuration check.
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::Connection;
+use mixcat_engine::{state::initial_project_state, store::ProjectStore};
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
@@ -17,21 +17,23 @@ fn provider_check_uses_the_native_format_without_decrypting_or_exposing_keys() {
             "provider-check-{:032x}",
             u128::from_ne_bytes(random)
         ));
-    fs::create_dir_all(root.join(".mixcat/state")).unwrap();
+    fs::create_dir_all(&root).unwrap();
+    let root = fs::canonicalize(&root).unwrap();
+    #[cfg(windows)]
+    let root = std::path::PathBuf::from(root.to_string_lossy().trim_start_matches(r"\\?\"));
+    let (store, _) = ProjectStore::register(&root, || {
+        Ok(initial_project_state(
+            &root,
+            "p".into(),
+            "Comfy".into(),
+            "codex",
+            true,
+            "2026-12-01T00:00:00Z",
+        ))
+    })
+    .unwrap();
+    drop(store);
     fs::create_dir_all(root.join(".mixcat/comfy")).unwrap();
-    let db = Connection::open(root.join(".mixcat/state/workflow.sqlite")).unwrap();
-    db.execute_batch(
-        "CREATE TABLE project_state (id INTEGER PRIMARY KEY,schema_version INTEGER,body TEXT)",
-    )
-    .unwrap();
-    let state = json!({"project":{"root":root,"name":"Comfy","id":"p","template":"comfyui","status":"idle","mode":"codex","updatedAt":"2026-12-01T00:00:00Z"},
-    "nodes":[],"tasks":[],"handoffs":[],"activities":[],"conversation":[],"messages":[],"humanReviews":[],"reviewPolicy":{"revision":0,"checkpoints":[]}});
-    db.execute(
-        "INSERT INTO project_state VALUES(1,4,?)",
-        [state.to_string()],
-    )
-    .unwrap();
-    drop(db);
     let entry = |id: &str, bytes: &[u8], models: Value| {
         json!({
             "profile":{"id":id,"name":"Fixture","protocol":"ark","revision":1,"credentialRevision":1,"baseUrl":"https://private.invalid/","models":models,"configured":true},

@@ -388,7 +388,7 @@ fn single_active_agent_blocks_paused_project_switch_and_never_starts_codex_under
             json!({
                 "type":"send_message",
                 "projectId":"project-fixture",
-                "nodeId":"node-review",
+                "sessionId":"default-session",
                 "mode":"codex",
                 "input":[{"type":"text","text":"准备暂停的任务"}]
             }),
@@ -397,7 +397,7 @@ fn single_active_agent_blocks_paused_project_switch_and_never_starts_codex_under
         let pausing = send_snapshot(
             &engine,
             "codex-pause",
-            json!({"type":"pause","projectId":"project-fixture"}),
+            json!({"type":"pause_session","projectId":"project-fixture","sessionId":"default-session"}),
         );
         let _paused = wait_project(&engine, pausing, |s| s["tasks"][1]["status"] == "paused");
 
@@ -429,7 +429,7 @@ fn single_active_agent_blocks_paused_project_switch_and_never_starts_codex_under
         let stopped = send_snapshot(
             &engine,
             "stop-paused",
-            json!({"type":"stop","projectId":"project-fixture"}),
+            json!({"type":"stop_session","projectId":"project-fixture","sessionId":"default-session"}),
         );
         assert_eq!(stopped["selected"]["tasks"][1]["status"], "cancelled");
 
@@ -496,7 +496,7 @@ fn single_active_agent_blocks_paused_project_switch_and_never_starts_codex_under
         json!({
             "type": "send_message",
             "projectId": "project-fixture",
-            "nodeId": "node-review",
+            "sessionId": "default-session",
             "mode": "codex",
             "input": [{"type":"text","text":"禁止启动 Codex"}]
         }),
@@ -557,7 +557,7 @@ fn single_active_agent_blocks_paused_project_switch_and_never_starts_codex_under
         json!({
             "type": "send_message",
             "projectId": "project-fixture",
-            "nodeId": "node-review",
+            "sessionId": "default-session",
             "mode": "antigravity",
             "input": [{"type":"text","text":"纯 Antigravity 项目任务"}]
         }),

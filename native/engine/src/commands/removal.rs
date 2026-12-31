@@ -49,7 +49,8 @@ pub(super) fn recover(root: &Path) -> Result<(Catalog, Identities, Pending), Str
                 .map(|identity| (path.clone(), identity))
         })
         .collect();
-    let mut catalog = load_projects(root)?;
+    let default_mode = RuntimeManager::open(root).active().as_str().to_owned();
+    let mut catalog = crate::project::load_projects_with_mode(root, &default_mode)?;
     let mut identities = HashMap::new();
     for project in &catalog.projects {
         let path = Path::new(

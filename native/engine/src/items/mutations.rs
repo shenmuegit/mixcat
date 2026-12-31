@@ -8,9 +8,7 @@ fn deleted(item: &Value) -> bool {
         .is_some_and(|v| !v.is_null() && v != "")
 }
 fn closed(item: &Value) -> bool {
-    ["done", "canceled", "closed"]
-        .iter()
-        .any(|s| item["status"] == *s)
+    ["done", "canceled"].iter().any(|s| item["status"] == *s)
 }
 fn ancestors(items: &[Value], item: &Value) -> Result<Vec<usize>, String> {
     let mut result = Vec::new();
@@ -22,7 +20,7 @@ fn ancestors(items: &[Value], item: &Value) -> Result<Vec<usize>, String> {
         }
         let index = items
             .iter()
-            .position(|candidate| candidate["id"] == *parent && candidate["kind"] != "document")
+            .position(|candidate| candidate["id"] == *parent && candidate["kind"] == "issue")
             .ok_or("父 Issue 不存在。")?;
         result.push(index);
         current = &items[index];
@@ -140,7 +138,7 @@ pub fn apply(
     let key = format!(
         "{}:{}:{}",
         string(actor, "kind"),
-        string(actor, "nodeId"),
+        string(actor, "sessionId"),
         string(input, "request_id")
     );
     let mut management = management(state);
@@ -250,7 +248,7 @@ pub fn apply(
         } else {
             string(input, "kind")
         };
-        if !["todo", "issue", "document"].contains(&kind)
+        if !["issue", "document"].contains(&kind)
             || fields.contains_key("id")
             || fields.contains_key("expected_revision")
         {
@@ -272,7 +270,26 @@ pub fn apply(
             .iter()
             .filter(|item| item["parentId"] == parent)
             .count();
-        item = json!({"id":crate::registration::id()?,"kind":kind,"number":number,"title":"","body":"","acceptance":"","status":match kind {"todo"=>"todo","issue"=>"open",_=>"active"},"priority":"normal","ownerId":null,"parentId":parent,"position":position,"issueType":if kind=="issue" {"task"} else {"bug"},"path":null,"archived":false,"revision":0,"createdAt":at,"updatedAt":at,"comments":[]});
+        item = json!({
+            "id": crate::registration::id()?,
+            "kind": kind,
+            "number": number,
+            "title": "",
+            "body": "",
+            "acceptance": "",
+            "status": match kind { "issue" => "open", _ => "active" },
+            "priority": "normal",
+            "ownerId": null,
+            "parentId": parent,
+            "position": position,
+            "issueType": if kind == "issue" { "task" } else { "bug" },
+            "path": null,
+            "archived": false,
+            "revision": 0,
+            "createdAt": at,
+            "updatedAt": at,
+            "comments": []
+        });
         item_index = items.len();
         items.push(item.clone());
         if kind == "document" {
@@ -438,15 +455,8 @@ pub fn apply(
             item["priority"] = priority.clone();
         }
         if let Some(owner) = fields.get("ownerId") {
-            if !owner.is_null()
-                && owner != "user"
-                && !list(state, "nodes").iter().any(|node| node["id"] == *owner)
-                && !(*owner == item["ownerId"]
-                    && list(state, "archivedNodes")
-                        .iter()
-                        .any(|node| node["id"] == *owner))
-            {
-                return Err("负责人必须是当前用户或本项目节点。".into());
+            if !owner.is_null() && owner != "user" && owner != "agent" {
+                return Err("负责人只能是未指派（null）、用户（user）或 Agent（agent）。".into());
             }
             item["ownerId"] = owner.clone();
         }
@@ -458,30 +468,20 @@ pub fn apply(
             {
                 return Err("Issue 类型不正确。".into());
             }
-            if item["kind"] == "todo" {
-                if issue_type == "task" {
-                    remove(&mut item, "legacyTodoType");
-                } else {
-                    item["legacyTodoType"] = issue_type.clone();
-                }
-            } else {
-                item["issueType"] = issue_type.clone();
-            }
+            item["issueType"] = issue_type.clone();
         }
         if let Some(status) = fields.get("status") {
             let allowed: &[&str] = if item["kind"] == "document" {
                 &["active"]
             } else {
-                &[
-                    "todo", "open", "doing", "blocked", "done", "canceled", "closed",
-                ]
+                &["open", "doing", "blocked", "done", "canceled"]
             };
             if !allowed.iter().any(|v| status == v) {
                 return Err("工作项状态不正确。".into());
             }
-            let ending = ["done", "canceled", "closed"].iter().any(|v| status == v);
+            let ending = ["done", "canceled"].iter().any(|v| status == v);
             if ending && *status != item["status"] && reason.is_empty() {
-                return Err("完成、取消或关闭需要填写处理说明。".into());
+                return Err("完成或取消需要填写处理说明。".into());
             }
             if closed(&item) && !ending && reason.is_empty() {
                 return Err("重开需要填写说明。".into());
@@ -537,7 +537,7 @@ pub fn apply(
             .filter(|(_, other)| {
                 other["id"] != item["id"]
                     && other["archived"] != true
-                    && other["kind"] != "document"
+                    && other["kind"] == "issue"
                     && other["parentId"] == item["parentId"]
             })
             .map(|(i, _)| i)
@@ -591,18 +591,10 @@ pub fn apply(
         if reason.is_empty() {
             return Err("重开需要填写说明。".into());
         }
-        item["status"] = json!(if item["kind"] == "todo" {
-            "todo"
-        } else {
-            "open"
-        });
+        item["status"] = json!("open");
         for parent in ancestors(&items, &item)? {
             if closed(&items[parent]) {
-                items[parent]["status"] = json!(if items[parent]["kind"] == "todo" {
-                    "todo"
-                } else {
-                    "open"
-                });
+                items[parent]["status"] = json!("open");
             }
         }
     } else if operation == "delete" {
@@ -628,8 +620,30 @@ pub fn apply(
             })
             .collect::<Vec<_>>());
     } else if operation == "archive" || operation == "restore" {
+        if operation == "archive" && item["kind"] == "issue" {
+            let member_indices = descendants(&items, &item["id"])?;
+            let mut affected_issue_ids = vec![item["id"].clone()];
+            for idx in &member_indices {
+                affected_issue_ids.push(items[*idx]["id"].clone());
+            }
+            for issue_id in &affected_issue_ids {
+                if let Some(session) = list(state, "sessions")
+                    .iter()
+                    .find(|s| s["kind"] == "issue" && s["primaryIssueId"] == *issue_id)
+                {
+                    if let Some(sid) = session["id"].as_str() {
+                        if crate::session_model::has_active_work_for_session(state, sid) {
+                            return Err(
+                                "该 Issue 关联的执行会话正在运行或等待处理，请先停止会话后再归档。"
+                                    .into(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
         item["archived"] = json!(operation == "archive");
-        if item["kind"] != "document" {
+        if item["kind"] == "issue" {
             for member in descendants(&items, &item["id"])? {
                 items[member]["archived"] = json!(operation == "archive");
             }
@@ -656,7 +670,7 @@ pub fn apply(
     items[item_index] = item;
     for candidate in items
         .iter()
-        .filter(|item| item["kind"] != "document" && item["archived"] != true)
+        .filter(|item| item["kind"] == "issue" && item["archived"] != true)
     {
         let parents = ancestors(&items, candidate)?;
         if parents
@@ -666,10 +680,7 @@ pub fn apply(
             return Err("父 Issue 已归档，请先恢复。".into());
         }
         if !closed(candidate) && parents.iter().any(|index| closed(&items[*index])) {
-            if ["done", "canceled", "closed"]
-                .iter()
-                .any(|v| input["status"] == *v)
-            {
+            if ["done", "canceled"].iter().any(|v| input["status"] == *v) {
                 return Err("仍有未完成子项，不能结束父 Issue。".into());
             }
             return Err("请先重开已结束的父 Issue，再增加或恢复未完成工作。".into());
@@ -680,14 +691,28 @@ pub fn apply(
         if previous != Some(changed) {
             increment(changed, "revision");
             changed["updatedAt"] = json!(at);
-            let mut event = json!({"id":crate::registration::id()?,"itemId":changed["id"],"operation":operation,"actor":actor,"at":at,"before":previous.map(event_item),"after":event_item(changed),"reason":reason});
+            let mut event = json!({
+                "id": crate::registration::id()?,
+                "itemId": changed["id"],
+                "operation": operation,
+                "actor": actor,
+                "at": at,
+                "before": previous.map(event_item),
+                "after": event_item(changed),
+                "reason": reason
+            });
             if operation == "comment" {
                 event["commentId"] = list(changed, "comments").last().unwrap()["id"].clone();
             }
             management["events"].as_array_mut().unwrap().push(event);
         }
     }
-    let receipt = json!({"accepted":true,"requestId":input["request_id"],"itemId":items[item_index]["id"],"revision":items[item_index]["revision"]});
+    let receipt = json!({
+        "accepted": true,
+        "requestId": input["request_id"],
+        "itemId": items[item_index]["id"],
+        "revision": items[item_index]["revision"]
+    });
     let stored = json!({"key":key,"input":input,"receipt":receipt});
     management["receipts"].as_array_mut().unwrap().push(
         if items[item_index]["kind"] == "document" {

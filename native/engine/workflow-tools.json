@@ -1,681 +1,26 @@
 [
   {
-    "name": "update_workflow",
-    "description": "Save a node, directed conditional edge or group, or delete a group with operation and request_id for durable replay. Use current revisions; new groups use revision 0. Group members must be active project nodes with the coordinator among them, each node in at most one group. Read include_capabilities before selecting models, reasoning efforts, skills or plugins. New nodes may set initial position; updates preserve layout. New collaboration tools can only be delegated if you have them; existing workflow-edit grants may be retained but never newly granted. Legacy {node} remains available.",
+    "name": "request_review",
+    "description": "Ask the user a question (kind='question') or request a structured human review/confirmation (kind='review'). Put the actual question or review payload in content. Optional review_key versions reviews within this session and automatically marks any prior pending review with the same review_key as superseded. Returns a durable pending receipt immediately. Finish this turn while waiting; the user's answer or decision will return to this session's native Thread.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "operation": {
+        "request_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+        },
+        "kind": {
           "enum": [
-            "save_node",
-            "save_edge",
-            "save_group",
-            "delete_group"
+            "review",
+            "question"
           ]
         },
-        "request_id": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-        },
-        "node": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "name": {
-              "type": "string",
-              "minLength": 1
-            },
-            "instructions": {
-              "type": "string"
-            },
-            "revision": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "Use the current revision; use 0 for a new node."
-            },
-            "tools": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "get_project_context",
-                  "handoff",
-                  "complete_task",
-                  "update_workflow",
-                  "send_message",
-                  "get_delivery",
-                  "read_history",
-                  "request_review",
-                  "get_review",
-                  "search_project_items",
-                  "get_project_item",
-                  "update_project_item"
-                ]
-              },
-              "uniqueItems": true
-            },
-            "resultSchema": {
-              "type": "object"
-            },
-            "position": {
-              "type": "object",
-              "properties": {
-                "x": {
-                  "type": "number"
-                },
-                "y": {
-                  "type": "number"
-                }
-              },
-              "required": [
-                "x",
-                "y"
-              ],
-              "additionalProperties": false
-            },
-            "model": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "reasoningEffort": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "minLength": 1,
-              "maxLength": 200,
-              "description": "Optional reasoning effort from the selected model capability catalog. Omit or use null to prefer max when supported and fall back to the model default."
-            },
-            "planId": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"
-            },
-            "skills": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "path": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "name",
-                  "path"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "plugins": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "name",
-                  "id"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": [
-            "id",
-            "name",
-            "instructions",
-            "revision",
-            "tools",
-            "resultSchema",
-            "position"
+        "review_key": {
+          "type": [
+            "string",
+            "null"
           ],
-          "additionalProperties": false
-        },
-        "edge": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "sourceNodeId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "targetNodeId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "condition": {
-              "type": "string"
-            },
-            "revision": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "id",
-            "sourceNodeId",
-            "targetNodeId",
-            "condition",
-            "revision"
-          ],
-          "additionalProperties": false
-        },
-        "group": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "name": {
-              "type": "string",
-              "minLength": 1
-            },
-            "nodeIds": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1,
-              "uniqueItems": true
-            },
-            "coordinatorNodeId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "revision": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "id",
-            "name",
-            "nodeIds",
-            "coordinatorNodeId",
-            "revision"
-          ],
-          "additionalProperties": false
-        },
-        "groupId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "related_to": {
-          "type": "string",
-          "minLength": 1
-        },
-        "condition": {
-          "type": "string"
-        }
-      },
-      "required": [],
-      "additionalProperties": false,
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "node": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "name": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "instructions": {
-                  "type": "string"
-                },
-                "revision": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Use the current revision; use 0 for a new node."
-                },
-                "tools": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "get_project_context",
-                      "handoff",
-                      "complete_task"
-                    ]
-                  },
-                  "uniqueItems": true
-                },
-                "resultSchema": {
-                  "type": "object"
-                },
-                "position": {
-                  "type": "object",
-                  "properties": {
-                    "x": {
-                      "type": "number"
-                    },
-                    "y": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "x",
-                    "y"
-                  ],
-                  "additionalProperties": false
-                },
-                "model": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "reasoningEffort": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "minLength": 1,
-                  "maxLength": 200,
-                  "description": "Optional reasoning effort from the selected model capability catalog. Omit or use null to prefer max when supported and fall back to the model default."
-                },
-                "planId": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"
-                },
-                "skills": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "path": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "path"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "plugins": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "id": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "id"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "instructions",
-                "revision",
-                "tools",
-                "resultSchema",
-                "position"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "node"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "operation": {
-              "const": "save_node"
-            },
-            "request_id": {
-              "type": "string",
-              "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-            },
-            "node": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "name": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "instructions": {
-                  "type": "string"
-                },
-                "revision": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "description": "Use the current revision; use 0 for a new node."
-                },
-                "tools": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "enum": [
-                      "get_project_context",
-                      "handoff",
-                      "complete_task",
-                      "update_workflow",
-                      "send_message",
-                      "get_delivery",
-                      "read_history",
-                      "request_review",
-                      "get_review",
-                      "search_project_items",
-                      "get_project_item",
-                      "update_project_item"
-                    ]
-                  },
-                  "uniqueItems": true
-                },
-                "resultSchema": {
-                  "type": "object"
-                },
-                "position": {
-                  "type": "object",
-                  "properties": {
-                    "x": {
-                      "type": "number"
-                    },
-                    "y": {
-                      "type": "number"
-                    }
-                  },
-                  "required": [
-                    "x",
-                    "y"
-                  ],
-                  "additionalProperties": false
-                },
-                "model": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "reasoningEffort": {
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "minLength": 1,
-                  "maxLength": 200,
-                  "description": "Optional reasoning effort from the selected model capability catalog. Omit or use null to prefer max when supported and fall back to the model default."
-                },
-                "planId": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$"
-                },
-                "skills": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "path": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "path"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "plugins": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "name": {
-                        "type": "string",
-                        "minLength": 1
-                      },
-                      "id": {
-                        "type": "string",
-                        "minLength": 1
-                      }
-                    },
-                    "required": [
-                      "name",
-                      "id"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "instructions",
-                "revision",
-                "tools",
-                "resultSchema",
-                "position"
-              ],
-              "additionalProperties": false
-            },
-            "related_to": {
-              "type": "string",
-              "minLength": 1
-            },
-            "condition": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "operation",
-            "request_id",
-            "node"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "operation": {
-              "const": "save_edge"
-            },
-            "request_id": {
-              "type": "string",
-              "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-            },
-            "edge": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "sourceNodeId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "targetNodeId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "condition": {
-                  "type": "string"
-                },
-                "revision": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "id",
-                "sourceNodeId",
-                "targetNodeId",
-                "condition",
-                "revision"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "operation",
-            "request_id",
-            "edge"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "operation": {
-              "const": "save_group"
-            },
-            "request_id": {
-              "type": "string",
-              "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-            },
-            "group": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "name": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "nodeIds": {
-                  "type": "array",
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "minItems": 1,
-                  "uniqueItems": true
-                },
-                "coordinatorNodeId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "revision": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "nodeIds",
-                "coordinatorNodeId",
-                "revision"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "operation",
-            "request_id",
-            "group"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "operation": {
-              "const": "delete_group"
-            },
-            "request_id": {
-              "type": "string",
-              "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-            },
-            "groupId": {
-              "type": "string",
-              "minLength": 1
-            },
-            "revision": {
-              "type": "integer",
-              "minimum": 1
-            }
-          },
-          "required": [
-            "operation",
-            "request_id",
-            "groupId",
-            "revision"
-          ],
-          "additionalProperties": false
-        }
-      ]
-    }
-  },
-  {
-    "name": "request_review",
-    "description": "Ask the user a question or request confirmation. Put the actual question in content and omit checkpoint_id; no user-created rule or Plan mode is needed. Returns a durable pending receipt immediately. Finish this turn while waiting; the exact answer will return to this Thread. Use a new request_id for a different question. checkpoint_id is only for existing legacy review checkpoints.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "request_id": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-        },
-        "checkpoint_id": {
-          "type": "string",
-          "minLength": 1
+          "pattern": "^[a-zA-Z0-9_-]{1,100}$"
         },
         "title": {
           "type": "string",
@@ -701,7 +46,7 @@
           },
           "uniqueItems": true,
           "maxItems": 50,
-          "description": "Selected project todos/issues/documents to freeze as review materials; status-only changes do not invalidate these materials."
+          "description": "Selected project issues or documents to freeze as review materials; status-only changes do not invalidate these materials."
         },
         "attachments": {
           "type": "array",
@@ -747,7 +92,7 @@
   },
   {
     "name": "get_review",
-    "description": "Read a saved human review by review_id or your own request_id. Only the desktop user can decide; ordinary chat, native approval and agents cannot approve.",
+    "description": "Read a saved human review by review_id or your own session's request_id. Only the desktop user can decide; ordinary chat, native approval and agents cannot approve.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -799,7 +144,7 @@
   },
   {
     "name": "search_project_items",
-    "description": "Search this project's Issues and Markdown documents. kind=issue includes legacy todos. Returns summaries and nextCursor. Business status is separate from native execution status.",
+    "description": "Search this project's Issues and Markdown documents. Returns summaries and nextCursor. Business status is separate from native execution status.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -808,7 +153,6 @@
         },
         "kind": {
           "enum": [
-            "todo",
             "issue",
             "document"
           ]
@@ -817,7 +161,10 @@
           "type": "string"
         },
         "ownerId": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "archived": {
           "type": "boolean"
@@ -842,7 +189,7 @@
   },
   {
     "name": "get_project_item",
-    "description": "Read one project item by stable id, including current version, document hash and the most recent links, comments and events. Use nextCursor to read older detail pages; refresh if concurrent updates invalidate it. Read before editing. For kind=todo, read category from legacyTodoType or default task; issueType is a historical placeholder. Set issueType when editing either identity.",
+    "description": "Read one project Issue or Markdown document by stable id, including current revision, document hash and the most recent links, comments and events. Use nextCursor to read older detail pages; refresh if concurrent updates invalidate it. Read before editing.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -877,7 +224,7 @@
   },
   {
     "name": "update_project_item",
-    "description": "Maintain an Issue or Markdown document. Create work with kind=issue and issueType=task (default), bug, enhancement or requirement. Issues and legacy todos support children, ordering and comments. Statuses are open, doing, blocked, done and canceled. Legacy todo/closed remain readable. Completion, cancel, close and reopen require reason. Use a stable request_id and supply expected_revision for existing items. Document body changes, moves and deletion require expected_hash from get_project_item. Delete permanently removes the document file. Restore applies to archived items. References use Markdown links mixcat://PROJECT_ID/KIND/ID. To hand off work, use an existing edge tool with work_context.primary_issue_id.",
+    "description": "Maintain an Issue or Markdown document. Create work with kind=issue and issueType=task (default), bug, enhancement or requirement. Issues support children, ordering and comments. Issue statuses are open, doing, blocked, done and canceled; ownerId is 'user', 'agent' or null. Completion, cancel and reopen require reason. Use a stable request_id and supply expected_revision for existing items. Document body changes, moves and deletion require expected_hash from get_project_item. Delete permanently removes the document file. Restore applies to archived items. References use Markdown links mixcat://PROJECT_ID/KIND/ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -915,7 +262,6 @@
         },
         "kind": {
           "enum": [
-            "todo",
             "issue",
             "document"
           ]
@@ -940,9 +286,10 @@
           ]
         },
         "ownerId": {
-          "type": [
-            "string",
-            "null"
+          "enum": [
+            "user",
+            "agent",
+            null
           ]
         },
         "parentId": {
@@ -980,123 +327,8 @@
     }
   },
   {
-    "name": "edge_template",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "request_id": {
-          "type": "string",
-          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
-        },
-        "content": {},
-        "reason": {
-          "type": "string",
-          "minLength": 1
-        },
-        "work_context": {
-          "type": "object",
-          "properties": {
-            "primary_issue_id": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "The main Issue being worked on, including a legacy todo identity."
-            },
-            "primary_todo_id": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "description": "Legacy alias for primary_issue_id; conflicting values are rejected."
-            },
-            "references": {
-              "type": "array",
-              "maxItems": 50,
-              "items": {
-                "type": "object",
-                "properties": {
-                  "projectId": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "kind": {
-                    "enum": [
-                      "todo",
-                      "issue",
-                      "document"
-                    ]
-                  },
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "projectId",
-                  "kind",
-                  "id"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": [],
-          "additionalProperties": false,
-          "description": "Optional work association. Omit to inherit the current task (or replied-to message); provide an empty object to clear it. Never creates routing or dispatch dependencies."
-        },
-        "attachments": {
-          "type": "array",
-          "items": {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "path": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "path"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "artifact_id": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "artifact_id"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
-        },
-        "reply_to": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Only set when replying to an incoming message sent by this tool's bound target. A handoff to a third node is a new message: omit reply_to and reference earlier message IDs in content."
-        }
-      },
-      "required": [
-        "request_id",
-        "content",
-        "reason"
-      ],
-      "additionalProperties": false
-    }
-  },
-  {
     "name": "get_comfy_workflow",
-    "description": "Read the current native root workflow, observation, subgraph path, selection and unresolved recovery request IDs/before versions. Keep native tabs/subgraphs/selection intact. update_workflow edits the Mixcat collaboration graph, not this graph.",
+    "description": "Read the current native root workflow, observation, subgraph path, selection and unresolved recovery request IDs/before versions. Keep native tabs/subgraphs/selection intact.",
     "inputSchema": {
       "type": "object",
       "properties": {},

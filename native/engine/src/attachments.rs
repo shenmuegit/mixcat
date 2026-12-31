@@ -162,9 +162,8 @@ fn source(root: &Path, state: &Value, item: &Value) -> Result<(String, Vec<u8>),
     if !identifier(&item["artifact_id"], 128) {
         return Err("附件编号不正确。".into());
     }
-    for saved in list(state, "messages")
+    for saved in list(state, "humanReviews")
         .iter()
-        .chain(list(state, "humanReviews"))
         .flat_map(|record| list(record, "attachments"))
     {
         if saved["artifact_id"] == item["artifact_id"] {
@@ -482,7 +481,7 @@ pub fn validate_review(state: &Value, review: &Value, relation: &str) -> Result<
                 }
             };
             return Err(format!("{relation} {} · 版本 {} · {}\n{label} {path}{artifact}\n核对材料已变化，请提交新版本。\n保存 SHA-256 {} · {} 字节\n当前 {current}\n{diff}",
-                review["checkpointId"].as_str().unwrap_or(""),review["version"],review["id"].as_str().unwrap_or(""),saved["sha256"].as_str().unwrap_or(""),saved["size"]));
+                review["reviewKey"].as_str().or_else(|| review["title"].as_str()).unwrap_or(""),review["version"],review["id"].as_str().unwrap_or(""),saved["sha256"].as_str().unwrap_or(""),saved["size"]));
         }
     }
     Ok(())

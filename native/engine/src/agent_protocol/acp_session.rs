@@ -606,17 +606,17 @@ impl AgentSession for AcpAgentSession {
         project: &Path,
         tools: Option<&crate::mcp::Connection>,
     ) -> Result<PreparedThread, String> {
-        let node = &task["nodeSnapshot"];
-        if !node.is_object() {
-            return Err("任务缺少节点配置快照。".into());
+        let session = &task["sessionSnapshot"];
+        if !session.is_object() {
+            return Err("任务缺少执行会话配置快照。".into());
         }
         self.prepare_session(
-            task["threadId"].as_str().filter(|id| !id.is_empty()),
+            task["nativeThreadId"].as_str().filter(|id| !id.is_empty()),
             project,
             build_instructions(task, tools),
             tools.map(|connection| ("mixcat", connection)),
-            node["model"].as_str().filter(|v| !v.is_empty()),
-            node["reasoningEffort"].as_str().filter(|v| !v.is_empty()),
+            session["model"].as_str().filter(|v| !v.is_empty()),
+            session["reasoningEffort"].as_str().filter(|v| !v.is_empty()),
         )
     }
 
@@ -761,7 +761,7 @@ impl AgentSession for AcpAgentSession {
         self.probe_catalog(root)
     }
 
-    fn read_history(&self, _state: &mut Value, _node_id: &str) -> Result<bool, String> {
+    fn read_history(&self, _state: &mut Value, _session_id: &str) -> Result<bool, String> {
         // ACP v1 does not define a separate thread/items/list pull RPC;
         // Mixcat persists every streamed item locally as turns execute.
         Ok(false)

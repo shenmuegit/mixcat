@@ -31,26 +31,19 @@ pub fn name(value: &Value) -> Result<&str, String> {
     value
         .as_str()
         .filter(|n| n.encode_utf16().count() <= 100 && !n.contains('\0'))
-        .map(crate::graph::js_trim)
+        .map(crate::session_model::js_trim)
         .filter(|n| !n.is_empty())
         .ok_or_else(|| "项目名称不能为空，且不能超过 100 个字符。".into())
 }
 
-pub fn directory(workbench: &Path, command: &Value) -> Result<PathBuf, String> {
-    let path = if command["type"] == "create_demo" {
-        let root = workbench.join(".runtime/demo-project");
-        check_root(&root)?;
-        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        root
-    } else {
-        if command
-            .get("template")
-            .is_some_and(|tpl| !tpl.is_null() && tpl.as_str() != Some("comfyui"))
-        {
-            return Err("项目模板不正确。".into());
-        }
-        PathBuf::from(command["root"].as_str().unwrap_or_default())
-    };
+pub fn directory(_workbench: &Path, command: &Value) -> Result<PathBuf, String> {
+    if command
+        .get("template")
+        .is_some_and(|tpl| !tpl.is_null() && tpl.as_str() != Some("comfyui"))
+    {
+        return Err("项目模板不正确。".into());
+    }
+    let path = PathBuf::from(command["root"].as_str().unwrap_or_default());
     check_root(&path)?;
     if !path.is_dir() {
         return Err("项目目录不可用。".into());
@@ -65,9 +58,7 @@ pub fn directory(workbench: &Path, command: &Value) -> Result<PathBuf, String> {
             return Err("此目录或其上级目录已有确认的永久删除操作。".into());
         }
     }
-    if command["type"] != "create_demo" {
-        name(&command["name"])?;
-    }
+    name(&command["name"])?;
     Ok(actual)
 }
 
@@ -86,29 +77,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn initialize(root: &Path, command: &Value, default_mode: &str) -> Result<Value, String> {
-    let project_name = if command["type"] == "create_demo" {
-        "发布清单 · 演练项目"
-    } else {
-        name(&command["name"])?
-    };
-    let comfy = command.get("template").and_then(Value::as_str) == Some("comfyui");
-    Ok(crate::state::initial_project_state(
-        root,
-        id()?,
-        project_name.to_owned(),
-        default_mode,
-        comfy,
-        &now(),
-    ))
-}
-
-pub fn register(
-    root: &Path,
-    command: &Value,
-    unavailable: bool,
-    default_mode: &str,
-) -> Result<(ProjectStore, bool), String> {
+pub fn ensure_gitignore(root: &Path) -> Result<(), String> {
     let ignore = root.join(".mixcat/.gitignore");
     check_path(&ignore)?;
     fs::create_dir_all(root.join(".mixcat")).map_err(|e| e.to_string())?;
@@ -130,12 +99,80 @@ pub fn register(
     } else {
         write_new(&ignore, b"*\n")?;
     }
+    Ok(())
+}
+
+fn discover_initial_documents(store: &mut ProjectStore) -> Result<(), String> {
+    let mut candidate = store.candidate();
+    if crate::documents::discover(&mut candidate)? {
+        store.commit(candidate).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn upgrade_legacy_if_needed(
+    root: &Path,
+    default_mode: &str,
+) -> Result<Option<ProjectStore>, String> {
+    let Some(seed) = crate::legacy_cleanup::cleanup_legacy_if_needed(root)? else {
+        return Ok(None);
+    };
+    ensure_gitignore(root)?;
+    let project_id = match seed.id {
+        Some(existing_id) => existing_id,
+        None => id()?,
+    };
+    let project_name = seed.name;
+    let comfy = seed.template.as_deref() == Some("comfyui");
+    let (mut store, _) = ProjectStore::register(root, || {
+        Ok(crate::state::initial_project_state(
+            root,
+            project_id,
+            project_name,
+            default_mode,
+            comfy,
+            &now(),
+        ))
+    })
+    .map_err(|e| e.to_string())?;
+    discover_initial_documents(&mut store)?;
+    Ok(Some(store))
+}
+
+fn initialize(root: &Path, command: &Value, default_mode: &str) -> Result<Value, String> {
+    let project_name = name(&command["name"])?;
+    let comfy = command.get("template").and_then(Value::as_str) == Some("comfyui");
+    Ok(crate::state::initial_project_state(
+        root,
+        id()?,
+        project_name.to_owned(),
+        default_mode,
+        comfy,
+        &now(),
+    ))
+}
+
+pub fn register(
+    root: &Path,
+    command: &Value,
+    unavailable: bool,
+    default_mode: &str,
+) -> Result<(ProjectStore, bool), String> {
+    if let Some(store) = upgrade_legacy_if_needed(root, default_mode)? {
+        return Ok((store, true));
+    }
+    ensure_gitignore(root)?;
     if unavailable {
         let store = ProjectStore::open(root).map_err(|e| e.to_string())?;
         return Ok((store, false));
     }
-    ProjectStore::register(root, || initialize(root, command, default_mode))
-        .map_err(|e| e.to_string())
+    let (mut store, created) =
+        ProjectStore::register(root, || initialize(root, command, default_mode))
+            .map_err(|e| e.to_string())?;
+    if created {
+        discover_initial_documents(&mut store)?;
+    }
+    Ok((store, created))
 }
 
 pub fn catalog(workbench: &Path) -> Result<Vec<PathBuf>, String> {

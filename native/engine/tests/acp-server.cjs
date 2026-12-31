@@ -1,8 +1,7 @@
 // Copied as "acp" into test projects to act as a controlled ACP v1 stdio agent.
 async function serve() {
   const { createInterface } = await import('node:readline');
-  const { createHash } = await import('node:crypto');
-  const { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } = await import('node:fs');
+  const { appendFileSync, existsSync, unlinkSync, writeFileSync } = await import('node:fs');
   const { setTimeout: delay } = await import('node:timers/promises');
   const assert = (await import('node:assert/strict')).default;
 
@@ -79,7 +78,7 @@ async function serve() {
     return true;
   }
 
-  async function runEdgeCollaboration(session, prompt) {
+  async function runSessionMcpTest(session, prompt) {
     const server = session.mcpServers.find(entry => entry.type === 'http');
     assert(server && server.url, 'ACP session must receive Mixcat Streamable HTTP MCP server');
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' };
@@ -104,16 +103,18 @@ async function serve() {
     const call = (name, args) => mcpRpc('tools/call', { name, arguments: args });
 
     const { tools } = await mcpRpc('tools/list', {});
-    const edges = tools.filter(tool => tool.name.startsWith('edge_'));
-    assert.equal(edges.length, 1);
-    const isSource = session.id === 'acp-session-1';
-    const expectedRoute = isSource ? ['out', 'node-write'] : ['back', 'node-review'];
-    assert.equal(
-      edges[0].name,
-      'edge_' + createHash('sha256').update(JSON.stringify(expectedRoute)).digest('hex').slice(0, 32)
-    );
-    assert(!tools.some(tool => ['send_message', 'handoff'].includes(tool.name)));
-    const edgeTool = edges[0].name;
+    const toolNames = tools.map(tool => tool.name);
+    assert.deepEqual(toolNames, [
+      'get_project_context',
+      'read_history',
+      'request_review',
+      'get_review',
+      'search_project_items',
+      'get_project_item',
+      'update_project_item',
+    ]);
+    assert(!toolNames.some(name => name.startsWith('edge_')));
+    assert(!toolNames.some(name => ['send_message', 'handoff', 'complete_task', 'update_workflow', 'get_delivery'].includes(name)));
 
     const deadline = Date.now() + 10000;
     let context;
@@ -121,43 +122,60 @@ async function serve() {
       if (Date.now() > deadline) throw new Error('ACP turn was not bound in MCP gateway');
       await delay(20);
     }
+    assert.equal(context.structuredContent.session.id, 'default-session');
 
     const promptText = JSON.stringify(prompt);
-    if (isSource && session.promptCount === 1) {
-      const args = { request_id: 'acp-compose', content: { title: 'ACP初稿', notes: [null, false, 0] }, reason: '请用 ACP 撰写' };
-      const first = await call(edgeTool, args);
-      const receipt = first.structuredContent;
-      assert(receipt?.accepted, `ACP edge call rejected: ${JSON.stringify(first)}`);
-      const replay = await call(edgeTool, args);
-      assert.deepEqual(replay.structuredContent, receipt);
-      const conflict = await call(edgeTool, { ...args, content: 'different' });
+    if (session.promptCount === 1) {
+      const issueArgs = {
+        request_id: 'acp-issue-1',
+        operation: 'create',
+        kind: 'issue',
+        title: 'ACP 创建的 Issue',
+        body: '无 _meta 绑定校验',
+      };
+      const created = await call('update_project_item', issueArgs);
+      assert(created.structuredContent?.receipt?.accepted, `update_project_item rejected: ${JSON.stringify(created)}`);
+      const itemId = created.structuredContent.receipt.itemId;
+      const replay = await call('update_project_item', issueArgs);
+      assert.deepEqual(replay.structuredContent, created.structuredContent);
+      const conflict = await call('update_project_item', { ...issueArgs, title: '不同标题' });
       assert(conflict.isError, 'Conflicting request_id payload must fail');
-      writeFileSync('acp-original-message', receipt.message_id);
-      await waitForFile('acp-reply-accepted', session);
-      const delivery = await call('get_delivery', { request_id: 'acp-compose' });
-      assert(!delivery.isError);
-      writeFileSync('acp-delivery-receipt.json', JSON.stringify(delivery.structuredContent));
-      sendUpdate(session.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ACP 已发送协作任务' } });
-    } else if (!isSource) {
-      assert(promptText.includes('ACP初稿'), `Downstream ACP prompt missing payload: ${promptText}`);
-      await waitForFile('acp-original-message', session);
-      const reply = await call(edgeTool, {
-        request_id: 'acp-review',
-        content: 'ACP初稿已完成，请核对',
-        reason: '回传审阅',
-        reply_to: readFileSync('acp-original-message', 'utf8'),
+
+      const reviewArgs = {
+        request_id: 'acp-review-1',
+        kind: 'review',
+        review_key: 'acp-gate',
+        title: 'ACP 核对请求',
+        content: { summary: '请核对 ACP 成果' },
+        item_ids: [itemId],
+      };
+      const reviewResp = await call('request_review', reviewArgs);
+      assert(reviewResp.structuredContent?.accepted, `request_review rejected: ${JSON.stringify(reviewResp)}`);
+      const reviewReplay = await call('request_review', reviewArgs);
+      assert.deepEqual(reviewReplay.structuredContent, reviewResp.structuredContent);
+      const detail = await call('get_review', { request_id: 'acp-review-1' });
+      assert.equal(detail.structuredContent.status, 'pending');
+      assert.equal(detail.structuredContent.reviewKey, 'acp-gate');
+
+      writeFileSync(
+        'acp-session-mcp-receipt.json',
+        JSON.stringify({
+          itemId,
+          reviewId: reviewResp.structuredContent.review_id,
+        })
+      );
+      sendUpdate(session.id, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'ACP 已提交单会话核对请求' },
       });
-      assert(reply.structuredContent?.accepted, `ACP reply rejected: ${JSON.stringify(reply)}`);
-      writeFileSync('acp-reply-accepted', 'ok');
-      sendUpdate(session.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ACP 写作完成' } });
     } else {
-      assert(promptText.includes('ACP初稿已完成'), `Return ACP prompt missing reply: ${promptText}`);
-      const terminal = { result: { reviewed: true, title: 'ACP交付' } };
-      const finished = await call('complete_task', terminal);
-      assert.equal(finished.structuredContent?.accepted, true, `complete_task failed: ${JSON.stringify(finished)}`);
-      const duplicate = await call('complete_task', { result: null });
-      assert(duplicate.isError, 'Second complete_task must fail');
-      sendUpdate(session.id, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ACP 审阅交付完成' } });
+      assert(promptText.includes('同意 ACP 方案'), `Continuation ACP prompt missing decision: ${promptText}`);
+      const detail = await call('get_review', { request_id: 'acp-review-1' });
+      assert.equal(detail.structuredContent.status, 'approved');
+      sendUpdate(session.id, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'ACP 核对通过并完成续接' },
+      });
     }
   }
 
@@ -266,8 +284,8 @@ async function serve() {
     };
 
     try {
-      if (existsSync('enable-acp-edge-test')) {
-        await runEdgeCollaboration(session, params.prompt);
+      if (existsSync('enable-acp-session-mcp-test')) {
+        await runSessionMcpTest(session, params.prompt);
         session.inFlight = false;
         session.cancelCurrent = null;
         return write({ jsonrpc: '2.0', id, result: { stopReason: session.cancelled ? 'cancelled' : 'end_turn' } });
@@ -352,7 +370,7 @@ async function serve() {
     } catch (error) {
       session.inFlight = false;
       session.cancelCurrent = null;
-      appendFileSync('acp-edge-failure', String(error?.stack ?? error) + '\n');
+      appendFileSync('acp-mcp-failure', String(error?.stack ?? error) + '\n');
       write({ jsonrpc: '2.0', id, error: { code: -32001, message: String(error?.message ?? error) } });
     }
   }

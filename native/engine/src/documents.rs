@@ -476,6 +476,13 @@ pub fn scan(root: &Path) -> Result<Value, String> {
     scan.visit(&project_root(root)?, "docs".into(), 0);
     Ok(json!({"paths":scan.paths,"warnings":scan.warnings}))
 }
+pub fn discover(state: &mut Value) -> Result<bool, String> {
+    if let Some(management) = crate::items::observe(state)? {
+        state["management"] = management;
+        return Ok(true);
+    }
+    Ok(false)
+}
 mod transactions;
 pub use transactions::{
     commit, has_pending, read_legacy_discovery_exclusions, recover, require_settled,

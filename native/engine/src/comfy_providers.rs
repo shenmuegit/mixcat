@@ -101,7 +101,7 @@ fn invalid() -> Value {
 fn required(value: &Value) -> Result<&str, Value> {
     value
         .as_str()
-        .filter(|text| !crate::graph::js_trim(text).is_empty())
+        .filter(|text| !crate::session_model::js_trim(text).is_empty())
         .ok_or_else(invalid)
 }
 fn token(value: &Value, key: &str) -> Option<String> {
@@ -164,7 +164,7 @@ fn js_number(value: &Value) -> Option<f64> {
         Some(if value { 1.0 } else { 0.0 })
     } else {
         value.as_str().and_then(|text| {
-            if crate::graph::js_trim(text).is_empty() {
+            if crate::session_model::js_trim(text).is_empty() {
                 Some(0.0)
             } else {
                 text.parse().ok()

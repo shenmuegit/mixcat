@@ -17,7 +17,7 @@ pub fn text(value: &Value) -> Result<&str, String> {
     value
         .as_str()
         .filter(|value| {
-            !crate::graph::js_trim(value).is_empty()
+            !crate::session_model::js_trim(value).is_empty()
                 && value.encode_utf16().count() <= 1000
                 && !value.contains('\0')
         })

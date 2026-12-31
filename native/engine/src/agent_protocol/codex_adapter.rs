@@ -135,8 +135,8 @@ impl AgentSession for CodexAgentSession {
         }
     }
 
-    fn read_history(&self, state: &mut Value, node_id: &str) -> Result<bool, String> {
-        crate::session_queries::history_for_mode(&self.inner, state, node_id, "codex")
+    fn read_history(&self, state: &mut Value, session_id: &str) -> Result<bool, String> {
+        crate::session_queries::history_for_mode(&self.inner, state, session_id, "codex")
     }
 
     fn check_thread_idle(&self, thread_id: &str) -> Result<(), String> {

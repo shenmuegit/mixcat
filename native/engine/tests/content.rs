@@ -100,6 +100,32 @@ fn personal_todos_reopen_without_a_project() {
 fn legacy_content_is_editable_and_reopens_in_the_native_engine() {
     let root = dir();
     let seed = support::load_record("content", "seed", &root);
+    {
+        let project_dir = root.join("资料项目");
+        let legacy_db = rusqlite::Connection::open(project_dir.join(".mixcat/state/workflow.sqlite")).unwrap();
+        let legacy_body: String = legacy_db
+            .query_row("SELECT body FROM project_state WHERE id=1", [], |row| row.get(0))
+            .unwrap();
+        drop(legacy_db);
+        let legacy_state: Value = serde_json::from_str(&legacy_body).unwrap();
+        let mut migrated = mixcat_engine::state::initial_project_state(
+            &project_dir,
+            legacy_state["project"]["id"].as_str().unwrap().into(),
+            legacy_state["project"]["name"].as_str().unwrap().into(),
+            "codex",
+            false,
+            legacy_state["project"]["updatedAt"].as_str().unwrap(),
+        );
+        migrated["management"] = legacy_state["management"].clone();
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = fs::remove_file(project_dir.join(format!(".mixcat/state/workflow.sqlite{suffix}")));
+        }
+        support::write_project_sqlite(
+            &project_dir,
+            mixcat_engine::PROJECT_SCHEMA_VERSION,
+            Some(&migrated.to_string()),
+        );
+    }
     let id = &seed["projectId"];
     let item = &seed["receipt"]["itemId"];
     let get = json!({"type":"get_project_item","projectId":id,"itemId":item});
@@ -236,12 +262,12 @@ fn linked_work_items_and_request_replays_survive_reopening_in_the_engine() {
         &engine,
         "parent",
         json!({"type":"update_project_item","projectId":id,
-        "input":{"operation":"create","kind":"todo","title":"父任务","request_id":"create-parent"}}),
+        "input":{"operation":"create","kind":"issue","title":"父任务","request_id":"create-parent"}}),
     );
     let parent_id = &parent["itemReceipt"]["itemId"];
     assert!(parent_id.is_string());
     let command = json!({"type":"update_project_item","projectId":id,"input":{
-        "operation":"create","kind":"todo","title":"子任务","parentId":parent_id,"request_id":"child"}});
+        "operation":"create","kind":"issue","title":"子任务","parentId":parent_id,"request_id":"child"}});
     let child = ok(&engine, "child", command.clone());
     let child_id = &child["itemReceipt"]["itemId"];
     assert!(child_id.is_string());
@@ -258,7 +284,7 @@ fn linked_work_items_and_request_replays_survive_reopening_in_the_engine() {
     let search = ok(
         &reopened,
         "query",
-        json!({"type":"search_project_items","projectId":id,"query":{"kind":"todo","text":"子任务"}}),
+        json!({"type":"search_project_items","projectId":id,"query":{"kind":"issue","text":"子任务"}}),
     );
     assert_eq!(search["projectItems"]["total"], 1);
 }

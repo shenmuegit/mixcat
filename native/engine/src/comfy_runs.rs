@@ -284,7 +284,7 @@ impl ComfyRuns {
         } else {
             &input["model"]
         };
-        if crate::graph::js_trim(text(model)).is_empty() {
+        if crate::session_model::js_trim(text(model)).is_empty() {
             return Err("Provider model is required.".into());
         }
         actual["model"] = model.clone();
@@ -588,7 +588,7 @@ fn validate(input: &Value) -> Result<(), String> {
         .any(|key| {
             input[*key]
                 .as_str()
-                .is_none_or(|value| crate::graph::js_trim(value).is_empty())
+                .is_none_or(|value| crate::session_model::js_trim(value).is_empty())
         })
         || safe_integer(&input["sequence"], 0).is_none()
         || safe_integer(&input["connectionRevision"], 1).is_none()
@@ -596,7 +596,7 @@ fn validate(input: &Value) -> Result<(), String> {
         || !matches!(input["mode"].as_str(), Some("text" | "image" | "reference"))
         || !input["prompt"].is_string()
         || !input["model"].is_string()
-        || (input["model"] != "" && crate::graph::js_trim(text(&input["model"])).is_empty())
+        || (input["model"] != "" && crate::session_model::js_trim(text(&input["model"])).is_empty())
         || !input["parameters"].is_object()
     {
         return Err(invalid.into());
