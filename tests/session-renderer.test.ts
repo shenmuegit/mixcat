@@ -8,7 +8,7 @@ import { SessionPane } from '../src/renderer/SessionPane.js';
 import { ConversationFeed, orderedConversation } from '../src/renderer/Conversation.js';
 import { ReferenceEditor } from '../src/renderer/ReferenceEditor.js';
 import { mountInteractive } from './fixtures/interactive-react.js';
-import type { AppCommand, CapabilityCatalog, ConversationEntry, ProjectSnapshot, SessionView, TaskView } from '../src/shared/types.js';
+import type { AppCommand, AppSnapshot, CapabilityCatalog, ConversationEntry, ProjectSnapshot, SessionView, TaskView } from '../src/shared/types.js';
 
 const baseSession: SessionView = {
   id: 'chat-1',
@@ -354,6 +354,151 @@ test('pre-configured Issue draft preserves unsent prompt and clears onDirty when
     assert.equal(dispatched[0].sessionId, 'issue-session-99');
   }
   assert.equal(mounted.findAll(n => n.type === ReferenceEditor)[0].props.value, '');
+  assert.equal(dirtyState, false);
+});
+
+test('unconfigured Issue draft first send clears composer and resets onDirty(false) when subscription snapshot delivers created session before send_message resolves', async t => {
+  const hadWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const hadDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    },
+  });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { hasFocus: () => false, hidden: false, addEventListener() {}, removeEventListener() {} },
+  });
+  t.after(() => {
+    if (hadWindow) Object.defineProperty(globalThis, 'window', hadWindow); else delete (globalThis as any).window;
+    if (hadDocument) Object.defineProperty(globalThis, 'document', hadDocument); else delete (globalThis as any).document;
+  });
+
+  const issueForDraft = {
+    id: 'issue-108',
+    number: 108,
+    title: '订阅快照早于发送返回',
+    acceptance: '已发送首条消息不得残留草稿或卡死 dirty',
+  };
+  let liveSnapshot = createSnapshot({ sessions: [] });
+  let selectedSessionId: string | null = null;
+  let dirtyState = false;
+  const sendResolvers: Array<(reply: { snapshot: AppSnapshot } | null) => void> = [];
+
+  const mounted = mountInteractive(() => createElement(SessionPane, {
+    snapshot: liveSnapshot,
+    sessionId: selectedSessionId,
+    issueForDraft,
+    runtime: null,
+    onSelect: id => { selectedSessionId = id; },
+    onDirty: dirty => { dirtyState = dirty; },
+    execute: command => {
+      if (command.type === 'send_message') {
+        return new Promise(resolve => { sendResolvers.push(resolve); });
+      }
+      return Promise.resolve({
+        snapshot: { projects: [projectSummary], selected: liveSnapshot, runtime: null },
+      });
+    },
+    busy: false,
+    error: null,
+    onError() {},
+  }), { runEffects: true });
+
+  mounted.findAll(n => n.type === ReferenceEditor)[0].props.onChange('并发快照下的首条指令');
+  mounted.render();
+  assert.equal(dirtyState, true);
+
+  const form = mounted.findAll(n => n.type === 'form' && String(n.props.className ?? '').includes('task-composer'))[0];
+  const submitPromise = form.props.onSubmit({ preventDefault() {} });
+  assert.equal(sendResolvers.length, 1, 'Expected send_message to be in flight');
+
+  // Simulate engine_subscribe delivering the newly created 'issue' session while send_message is still pending
+  const createdSession: SessionView = {
+    ...baseSession,
+    id: 'issue-session-108',
+    kind: 'issue',
+    primaryIssueId: issueForDraft.id,
+    name: 'I-108 订阅快照早于发送返回',
+    status: 'running',
+  };
+  liveSnapshot = { ...liveSnapshot, sessions: [createdSession] };
+  mounted.render();
+
+  // Now resolve the in-flight send_message command
+  sendResolvers.shift()!({ snapshot: { projects: [projectSummary], selected: liveSnapshot, runtime: null } });
+  await submitPromise;
+  mounted.render();
+
+  assert.equal(selectedSessionId, 'issue-session-108');
+  assert.equal(mounted.findAll(n => n.type === ReferenceEditor)[0].props.value, '');
+  assert.equal(dirtyState, false);
+
+  // Also verify that if a mid-flight snapshot materializes the session and send_message subsequently fails (returns null),
+  // the migration effect reconciles once sendingMessage flips back to false so the unsent prompt is preserved and clearable.
+  const failedIssueForDraft = {
+    id: 'issue-109',
+    number: 109,
+    title: '订阅快照早于失败返回',
+    acceptance: '发送失败时在落盘会话保留草稿',
+  };
+  liveSnapshot = createSnapshot({ sessions: [] });
+  selectedSessionId = null;
+
+  const mountedFail = mountInteractive(() => createElement(SessionPane, {
+    snapshot: liveSnapshot,
+    sessionId: selectedSessionId,
+    issueForDraft: failedIssueForDraft,
+    runtime: null,
+    onSelect: id => { selectedSessionId = id; },
+    onDirty: dirty => { dirtyState = dirty; },
+    execute: command => {
+      if (command.type === 'send_message') {
+        return new Promise(resolve => { sendResolvers.push(resolve); });
+      }
+      return Promise.resolve({
+        snapshot: { projects: [projectSummary], selected: liveSnapshot, runtime: null },
+      });
+    },
+    busy: false,
+    error: null,
+    onError() {},
+  }), { runEffects: true });
+
+  mountedFail.findAll(n => n.type === ReferenceEditor)[0].props.onChange('并发快照下失败需保留');
+  mountedFail.render();
+  assert.equal(dirtyState, true);
+
+  const failSubmit = mountedFail.findAll(n => n.type === 'form' && String(n.props.className ?? '').includes('task-composer'))[0]
+    .props.onSubmit({ preventDefault() {} });
+  assert.equal(sendResolvers.length, 1);
+
+  liveSnapshot = {
+    ...liveSnapshot,
+    sessions: [{
+      ...baseSession,
+      id: 'issue-session-109',
+      kind: 'issue',
+      primaryIssueId: failedIssueForDraft.id,
+      name: 'I-109 订阅快照早于失败返回',
+      status: 'idle',
+    }],
+  };
+  mountedFail.render();
+
+  sendResolvers.shift()!(null);
+  await failSubmit;
+  mountedFail.render();
+
+  assert.equal(selectedSessionId, 'issue-session-109');
+  const preservedEditor = mountedFail.findAll(n => n.type === ReferenceEditor)[0];
+  assert.equal(preservedEditor.props.value, '并发快照下失败需保留');
+  assert.equal(dirtyState, true);
+  preservedEditor.props.onChange('');
+  mountedFail.render();
   assert.equal(dirtyState, false);
 });
 

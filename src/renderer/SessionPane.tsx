@@ -78,6 +78,10 @@ export function SessionPane({
   const [confirmed, setConfirmed] = useState(false);
   const [headerModalOpen, setHeaderModalOpen] = useState(false);
   const [windowFocused, setWindowFocused] = useState(false);
+  const sending = useRef(false);
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const latestSnapshot = useRef(snapshot);
+  latestSnapshot.current = snapshot;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -144,7 +148,7 @@ export function SessionPane({
 
   const legacyIssueDraftKey = selected?.kind === 'issue' && selected.primaryIssueId ? `issue-draft:${selected.primaryIssueId}` : '';
   useEffect(() => {
-    if (!selected || !legacyIssueDraftKey) return;
+    if (sendingMessage || sending.current || !selected || !legacyIssueDraftKey) return;
     const hasPendingDraft = Object.hasOwn(drafts, legacyIssueDraftKey);
     const hasPendingConfig = Object.hasOwn(configDrafts, legacyIssueDraftKey);
     if (!hasPendingDraft && !hasPendingConfig) return;
@@ -161,7 +165,8 @@ export function SessionPane({
         return next;
       });
     }
-  }, [selected?.id, legacyIssueDraftKey, drafts, configDrafts]);
+    if (sessionId !== selected.id) onSelect?.(selected.id);
+  }, [selected?.id, sessionId, legacyIssueDraftKey, drafts, configDrafts, sendingMessage]);
 
   const draft = drafts[draftKey] ?? (legacyIssueDraftKey ? drafts[legacyIssueDraftKey] : undefined) ?? { text: '', attachments: [] };
   const references = useMemo(() => [...new Map([
@@ -424,8 +429,6 @@ export function SessionPane({
     return true;
   }
 
-  const sending = useRef(false);
-  const [sendingMessage, setSendingMessage] = useState(false);
   function nudgeComposer(selector: string, transform: string) {
     if (!foregroundConversation) return;
     composerNudge.current?.cancel();
@@ -473,16 +476,19 @@ export function SessionPane({
         const activeDraftKey = createdSession?.id ?? draftKey;
         const work_context: WorkContext = { primaryIssueId: issueForDraft.id, references };
         const reply = await execute({ type: 'send_message', projectId: project.id, issueId: issueForDraft.id, input, mode, work_context });
+        const created = (reply?.snapshot.selected ?? latestSnapshot.current).sessions.find(
+          s => s.kind === 'issue' && s.primaryIssueId === issueForDraft.id,
+        );
         if (reply) {
           setDrafts(current => {
             const next = { ...current };
             delete next[draftKey];
             delete next[activeDraftKey];
+            if (created) delete next[created.id];
             return next;
           });
-          const created = reply.snapshot.selected?.sessions.find(s => s.kind === 'issue' && s.primaryIssueId === issueForDraft.id);
-          if (created && created.id !== createdSession?.id) onSelect?.(created.id);
         }
+        if (created && created.id !== createdSession?.id) onSelect?.(created.id);
         return;
       }
       if (!selected) return;
