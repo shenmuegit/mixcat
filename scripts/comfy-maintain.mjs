@@ -35,7 +35,7 @@ export function nativeBinaries() {
 }
 export function existingProject(project) {
   const resolved = resolve(project);
-  if (!existsSync(join(resolved, '.mixcat/state/workflow.sqlite')))
+  if (!existsSync(join(resolved, '.mixcat/state/project.sqlite')))
     throw Error('维护和原生验证只接受已存在的 Mixcat 项目。');
   return realpathSync(resolved);
 }

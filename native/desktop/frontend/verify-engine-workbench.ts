@@ -17,48 +17,67 @@ async function waitFor<T>(read: () => T | null | false, description: string): Pr
 
 export async function verifyEngineWorkbench(api: DesktopApi, phase: string | null = null) {
   const list = await api.command({ id: crypto.randomUUID(), command: { type: 'snapshot' } });
-  const project = list.snapshot.projects.find(item => !item.unavailable);
+  const project = list.snapshot.projects.find(item => item.id === 'project-fixture' && !item.unavailable)
+    ?? list.snapshot.projects.find(item => !item.unavailable);
   if (!project) throw Error('独立引擎没有返回可读取的项目。');
   const requestId = crypto.randomUUID();
   const reply = await api.command({ id: requestId, command: { type: 'snapshot', projectId: project.id } });
   const selected = reply.snapshot.selected;
-  const node = selected?.nodes[0];
-  if (!selected || selected.project.id !== project.id || !node) throw Error('独立引擎没有返回所选项目的会话节点。');
+  const session = selected?.sessions[0];
+  if (!selected || selected.project.id !== project.id || !session) throw Error('独立引擎没有返回所选项目的会话。');
   const receipt = await api.inspect(requestId);
   if (receipt.status !== 'succeeded' || receipt.result?.snapshot.selected?.project.id !== project.id)
     throw Error('独立引擎没有确认项目快照的读取回执。');
-  const frontend = await verifyWorkbench({ projectName: project.name, nodeId: node.id, nodeName: node.name });
-  const panels = !phase && await (await import('./verify-panels')).verifyPanels(api, project.id, node.id, project.root);
+  const frontend = await verifyWorkbench({ projectName: project.name, sessionId: session.id, sessionName: session.name });
+  const panels = !phase && await (await import('./verify-panels')).verifyPanels(api, project.id, session.id, project.root);
   let workflow;
   const notes = phase === 'notes'
-    ? await (await import('./acceptance/notes')).verifyNotes(api, project.id, node.id, project.root)
+    ? await (await import('./acceptance/notes')).verifyNotes(api, project.id, session.id, project.root)
     : undefined;
   const personalTodos = !phase || phase === 'notes'
     ? await (await import('./acceptance/personal-todos')).verifyPersonalTodos(api, phase ? 'reopen' : 'open')
     : undefined;
   if (phase === 'running' || phase === 'completed') {
     let current: AppSnapshot = reply.snapshot;
-    const unsubscribe = api.subscribe(update => { if (update.kind === 'full') current = update.snapshot; });
+    const unsubscribe = api.subscribe(update => {
+      if (update.kind === 'full') {
+        current = update.snapshot;
+      } else if (update.kind === 'delta' && current.selected?.project.id === update.projectId) {
+        current = {
+          ...current,
+          generation: update.generation,
+          revision: update.revision,
+          projects: update.projects,
+          runtime: update.runtime,
+          account: update.account,
+          agentRuntime: update.agentRuntime,
+          selected: {
+            ...update.selected,
+            conversation: [...(current.selected.conversation ?? []), ...update.entries],
+          },
+        };
+      }
+    });
     try {
       if (phase === 'running') {
-        const element = document.querySelector<HTMLElement>('[role="textbox"][aria-label="节点消息"]');
+        const element = document.querySelector<HTMLElement>('.session-pane [role="textbox"][aria-label="会话消息"]');
         const editor = element && EditorView.findFromDOM(element);
-        if (!editor) throw Error('无法取得工作台的节点消息编辑器。');
+        if (!editor) throw Error('无法取得工作台的会话消息编辑器。');
         editor.focus();
         if (!document.execCommand('insertText', false, instruction)) throw Error('工作台没有受理任务输入。');
         const send = await waitFor(() => document.querySelector<HTMLButtonElement>('.session-send:not(:disabled)'), '发送按钮');
         send.click();
       }
       const task = await waitFor(() => current.selected?.tasks.find(task =>
-        task.nodeId === node.id && task.instruction === instruction && task.status === phase
-          && !!task.threadId && !!task.turnId) ?? null, `同一任务处于 ${phase}`);
-      await waitFor(() => document.querySelector(`.session-node-status[data-status="${phase}"]`), '节点运行状态');
+        task.sessionId === session.id && task.instruction === instruction && task.status === phase
+          && !!task.nativeThreadId && !!task.turnId) ?? null, `同一任务处于 ${phase}`);
+      await waitFor(() => document.querySelector(`.session-node-status[data-status="${phase}"]`), '会话运行状态');
       if (phase === 'completed') {
         await waitFor(() => [...document.querySelectorAll<HTMLElement>('.chat-output')]
           .find(entry => entry.textContent?.includes(resultText)) ?? null, '后台输出正文');
       }
       workflow = {
-        phase, taskId: task.id, threadId: task.threadId, turnId: task.turnId, status: task.status,
+        phase, taskId: task.id, sessionId: session.id, nativeThreadId: task.nativeThreadId, turnId: task.turnId, status: task.status,
         output: phase === 'completed' ? resultText : null,
       };
     } finally { unsubscribe(); }
@@ -85,7 +104,7 @@ export async function verifyEngineWorkbench(api: DesktopApi, phase: string | nul
     }
   }
   return { ...frontend, scheduled, panels, notes, personalTodos, source: 'rust-engine', engineProject: {
-    id: project.id, name: project.name, root: project.root, nodeId: node.id, nodeName: node.name,
+    id: project.id, name: project.name, root: project.root, sessionId: session.id, sessionName: session.name,
     taskIds: selected.tasks.map(task => task.id),
     conversation: (selected.conversation ?? []).map(entry => ({ id: entry.id, text: entry.text })),
   }, receiptStatus: receipt.status, ...(workflow && { workflow }) };

@@ -193,7 +193,6 @@ pub async fn verification_panel(
             .ok_or("Missing verification session")?;
         let root = session.join("workbench/项目 空间");
         let session_id = std::env::var("MIXCAT_VERIFY_AUDIO_SESSION")
-            .or_else(|_| std::env::var("MIXCAT_VERIFY_AUDIO_NODE"))
             .map_err(|_| "Missing audio fixture session")?;
         let imported =
             crate::panels::files::import_attachment(&root, &root.join("sound.wav"), &session_id)?;
@@ -293,7 +292,8 @@ pub fn complete_verification(
     println!("workbench verification result received");
     let chromium = full_chromium_version(&app);
     let ui_ok = report.get("ok") == Some(&Value::Bool(true))
-        && report.get("canvas") == Some(&Value::Bool(true))
+        && report.get("workspace") == Some(&Value::Bool(true))
+        && report.get("sidebar") == Some(&Value::Bool(true))
         && report.get("editor") == Some(&Value::Bool(true))
         && report.get("text").and_then(Value::as_str) == Some(EXPECTED_TEXT);
     let version_error = chromium.as_ref().err().cloned();

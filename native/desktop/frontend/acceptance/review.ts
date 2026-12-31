@@ -5,41 +5,40 @@ import type {
 import { createWorkbenchFixtureApi } from '../workbench-fixture.js';
 
 const projectId = 'rust-workbench';
-const nodeId = 'conversation';
+const sessionId = 'conversation';
 const timestamp = '2026-12-13T00:00:00.000Z';
 
 function material(id: string, overrides: Partial<HumanReviewView> = {}): HumanReviewView {
   return {
-    id, projectId, checkpointId: id, checkpointRevision: 1, version: 1, requestId: `request-${id}`,
-    nodeId, taskId: 'review-source', threadId: 'review-thread', turnId: 'review-turn', callId: `call-${id}`,
+    id, projectId, reviewKey: id, version: 1, requestId: `request-${id}`,
+    sessionId, taskId: 'review-source', nativeThreadId: 'review-thread', turnId: 'review-turn', callId: `call-${id}`,
     title: '核对交付方案', content: '<img src=x onerror="window.reviewInjected=true">\n固定材料正文',
-    attachments: [], sourceFiles: [], upstreamDependencies: [], bundleHash: `bundle-${id}-1`,
+    attachments: [], sourceFiles: [], bundleHash: `bundle-${id}-1`,
     status: 'pending', createdAt: timestamp, decision: null, supersededBy: null, ...overrides,
   };
 }
 
-function question(key: string, questions: unknown[], owner = nodeId): PendingNativeRequest {
-  return { key, id: key, projectId, nodeId: owner, method: 'item/tool/requestUserInput', params: { questions }, receivedAt: timestamp };
+function question(key: string, questions: unknown[], owner = sessionId): PendingNativeRequest {
+  return { key, id: key, projectId, sessionId: owner, method: 'item/tool/requestUserInput', params: { questions }, receivedAt: timestamp };
 }
 
 function reviewData(selected: ProjectSnapshot): ProjectSnapshot {
   return {
     ...selected,
-    nodes: [...selected.nodes, { ...selected.nodes[0], id: 'review-other', name: '另一个核对节点', position: { x: 520, y: 150 } }],
-    reviewPolicy: { revision: 1, checkpoints: [{ id: 'material-1', name: '交付方向', ownerNodeId: nodeId, requiredForNodeIds: ['review-other'], dependsOn: [], revision: 1 }] },
+    sessions: [...selected.sessions, { ...selected.sessions[0], id: 'review-other', name: '另一个核对会话' }],
     humanReviews: [
       material('material-1'),
       material('saved-question', { kind: 'question', title: '确认交付范围', content: '请选择 A. Windows 桌面程序，或 B. 界面设计稿，或 C. 浏览器网页？' }),
       material('free-question', { kind: 'question', title: '补充交付要求', content: '请补充需要的功能。' }),
-      material('other-material', { nodeId: 'review-other', title: '另一个节点的材料' }),
+      material('other-material', { sessionId: 'review-other', title: '另一个会话的材料' }),
     ],
     requests: [
       question('native-choice', [{ id: 'format', question: '需要桌面程序还是网页？', options: [{ label: '桌面程序', description: 'Windows 客户端' }, { label: '网页', description: '浏览器页面' }] }]),
       question('native-mixed', [{ id: 'format', question: '交付形式？', options: [{ label: '桌面' }, { label: '网页' }] }, { id: 'notes', question: '还需要补充什么？', options: [] }]),
       question('native-cancel', [{ id: 'cancel', question: '可以取消这次回答。', options: [] }]),
-      { key: 'approval', id: 'approval', projectId, nodeId: 'review-other', method: 'item/commandExecution/requestApproval', params: { command: 'controlled fixture; never executed' } },
+      { key: 'approval', id: 'approval', projectId, sessionId: 'review-other', method: 'item/commandExecution/requestApproval', params: { command: 'controlled fixture; never executed' } },
     ],
-    tasks: [{ id: 'waiting-review', nodeId, instruction: '等待交付方向核对', status: 'waiting_review', turnId: null, threadId: null, attempt: 0, input: null, result: null, error: null, createdAt: timestamp, finishedAt: null, reviewDependencies: [{ checkpointId: 'material-1', checkpointRevision: 1, reviewId: 'material-1', version: 1 }] }],
+    tasks: [{ id: 'waiting-review', sessionId, instruction: '等待交付方向核对', status: 'waiting_review', turnId: null, nativeThreadId: null, attempt: 0, input: null, result: null, error: null, createdAt: timestamp, finishedAt: null, blockedByReviewIds: ['material-1'] }],
   };
 }
 
@@ -71,8 +70,9 @@ export function createReviewFixtureApi(): DesktopApi {
       current.selected = { ...current.selected, ...structuredClone(change) };
       const baseRevision = revision++;
       const state = snapshot();
+      const { conversation: _conversation, ...deltaSelected } = state.selected!;
       const update: AppUpdate = delta
-        ? { kind: 'delta', generation: 1, revision, baseRevision, projectId, projects: state.projects, runtime: state.runtime, selected: state.selected!, entries: [] }
+        ? { kind: 'delta', generation: 1, revision, baseRevision, projectId, projects: state.projects, runtime: state.runtime, selected: deltaSelected, entries: [] }
         : { kind: 'full', snapshot: state };
       for (const listener of listeners) listener(structuredClone(update));
     },
@@ -190,21 +190,23 @@ export async function verifyReview() {
   check(fixture, '受控核对 DesktopApi 已安装');
   const record = (id: string) => fixture.snapshot().selected?.humanReviews?.find(review => review.id === id);
   const actions = (type: string) => fixture.commands.filter(envelope => envelope.command.type === type);
-  const marker = (node = nodeId) => `.react-flow__node[data-id="${node}"] .node-review-marker`;
+  const marker = '.session-pane .node-review-marker';
+  const sidebarSession = (id: string) => `#workspace-sidebar-content .project-chat-list button[data-sidebar-session-id="${id}"]`;
   const inbox = 'dialog[open] .review-inbox-body';
   const card = (id: string) => `${inbox} [data-review-id="${id}"]`;
   const request = (key: string) => `${inbox} [data-native-request-key="${key}"]`;
   const open = async () => {
-    await click(marker());
+    await click(marker);
     await waitFor(() => visible('dialog[open] .review-inbox'), '实际核对弹窗');
   };
   const close = async () => {
     await click('dialog[open] button[aria-label="关闭弹窗"]');
     await waitFor(() => !visible('dialog[open]'), '关闭核对弹窗');
   };
-  await waitFor(() => visible(marker()), '节点待核对标记');
+  await waitFor(() => visible(marker), '会话待核对标记');
+  await waitFor(() => visible(`${sidebarSession(sessionId)} .sidebar-attention-flag`) && visible(`${sidebarSession('review-other')} .sidebar-attention-flag`), 'B1 侧边栏会话待处理标记');
   await open();
-  check(!document.querySelector('dialog[open]')!.textContent!.includes('另一个节点的材料'), '弹窗按来源节点隔离');
+  check(!document.querySelector('dialog[open]')!.textContent!.includes('另一个会话的材料'), '弹窗按来源会话隔离');
   check(!document.querySelector('dialog[open]')!.textContent!.includes('Codex 请求批准'), '原生审批不混入问题列表');
   check(actions('decide_review').length === 0 && actions('respond_native').length === 0, '打开事项不自动回答');
   check(document.querySelector(`${card('material-1')} .review-body`)?.textContent === record('material-1')!.content, '固定正文按原文显示');
@@ -260,7 +262,7 @@ export async function verifyReview() {
   const rawAnswer = '  加法和减法\n保留原始回答  ';
   await fill(`${card('free-question')} textarea`, rawAnswer);
   await close();
-  await waitFor(() => visible<HTMLTextAreaElement>('.session-detail [data-review-id="free-question"] textarea')?.value === rawAnswer, '弹窗与会话共享回答草稿');
+  await waitFor(() => visible<HTMLTextAreaElement>('.session-pane [data-review-id="free-question"] textarea')?.value === rawAnswer, '弹窗与会话共享回答草稿');
   await open();
   await click(`${card('free-question')} .question-answer .primary`, '提交回答');
   await waitFor(() => record('free-question')?.decision?.comment === rawAnswer, '自由回答按原文回读');
@@ -285,13 +287,13 @@ export async function verifyReview() {
   check(cancelledAnswer.type === 'respond_native' && JSON.stringify(cancelledAnswer.result) === '{"answers":{}}', '取消回答提交空 answers');
   check(fixture.snapshot().selected?.requests?.some(item => item.key === 'approval'), '回答问题不会替用户批准操作');
 
-  const version1 = material('versioned-1', { checkpointId: 'versioned', title: '等待更新的材料' });
+  const version1 = material('versioned-1', { reviewKey: 'versioned', title: '等待更新的材料' });
   reviewStage = 'full-delta-version-confirmation';
   fixture.publish({ humanReviews: [...fixture.snapshot().selected!.humanReviews!, version1] });
   await click(`${card('versioned-1')} .review-actions button`, '通过');
   await waitFor(() => visible(`${card('versioned-1')} .review-confirm`), '旧版确认表单');
   const oldReviews = fixture.snapshot().selected!.humanReviews!.map(item => item.id === version1.id ? { ...item, status: 'superseded' as const, supersededBy: 'versioned-2' } : item);
-  const version2 = material('versioned-2', { checkpointId: 'versioned', version: 2, bundleHash: 'bundle-versioned-2', title: '更新后的固定材料' });
+  const version2 = material('versioned-2', { reviewKey: 'versioned', version: 2, bundleHash: 'bundle-versioned-2', title: '更新后的固定材料' });
   fixture.publish({ humanReviews: [...oldReviews, version2] }, true);
   await waitFor(() => !visible(card('versioned-1')) && visible(card('versioned-2')), 'delta 更新替换旧版确认');
   await click(`${card('versioned-2')} .review-actions button`, '通过');
@@ -329,20 +331,21 @@ export async function verifyReview() {
   await close();
 
   reviewStage = 'task-cancel-and-focus';
-  await click('.session-detail .review-wait button', '取消等待任务');
+  await click('.session-pane .review-wait button', '取消等待任务');
   check(actions('cancel_review_task').length === 0, '取消等待任务要求确认');
-  await click('.session-detail .review-wait button', '保留等待任务');
+  await click('.session-pane .review-wait button', '保留等待任务');
   check(actions('cancel_review_task').length === 0, '保留等待不产生取消命令');
-  await click('.session-detail .review-wait button', '取消等待任务');
-  await click('.session-detail .review-wait button', '确认取消等待任务');
+  await click('.session-pane .review-wait button', '取消等待任务');
+  await click('.session-pane .review-wait button', '确认取消等待任务');
   await waitFor(() => fixture.snapshot().selected?.tasks[0].status === 'cancelled', '等待任务取消回读');
-  await click(marker('review-other'));
-  await waitFor(() => visible('dialog[open] .review-inbox'), '另一个节点的核对弹窗');
-  check(visible(card('other-material')) && !visible(card('material-1')), '另一节点只显示自己的材料');
+  await click(sidebarSession('review-other'));
+  await waitFor(() => document.querySelector(sidebarSession('review-other'))?.getAttribute('aria-current') === 'page', '切换到另一个核对会话');
+  await open();
+  check(visible(card('other-material')) && !visible(card('material-1')), '另一会话只显示自己的材料');
   await close();
-  await waitFor(() => document.activeElement?.matches(marker('review-other')), '关闭弹窗返回来源标记焦点');
+  await waitFor(() => document.activeElement?.matches(marker), '关闭弹窗返回来源标记焦点');
   return {
-    nodeScope: true, dialog: true, filterKeyboard: true, literalMaterial: true,
+    sessionScope: true, dialog: true, filterKeyboard: true, literalMaterial: true,
     rawOpinion: true, opinionLimit: true, exactRetry: true, duplicateSuppressed: true, terminalFailureCorrection: true,
     savedChoice: true, sharedAnswerDraft: true,
     typedNativeAnswers: true, nativeCancel: true, fullAndDelta: true, versionConfirmation: true,

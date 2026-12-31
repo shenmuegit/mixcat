@@ -1,5 +1,7 @@
-import type {
-  AppReply, AppSnapshot, CommandReceipt, DesktopApi, NodeView, ProjectSnapshot, ProjectSummary,
+import {
+  SESSION_TOOLS,
+  type AppReply, type AppSnapshot, type CommandReceipt, type DesktopApi,
+  type ProjectSnapshot, type ProjectSummary, type SessionView,
 } from '../../../src/shared/types.js';
 import type { FeedSnapshot } from '../../../src/shared/feed.js';
 
@@ -7,15 +9,15 @@ const project: ProjectSummary = {
   id: 'rust-workbench', name: 'Rust 工作台验证', root: 'verification-project',
   status: 'idle', mode: 'codex', updatedAt: '2026-12-11T00:00:00.000Z',
 };
-const node: NodeView = {
-  id: 'conversation', name: '验证会话', instructions: '', tools: [], resultSchema: {},
-  position: { x: 160, y: 150 }, revision: 1, model: null, skills: [], plugins: [],
-  threadId: null, status: 'idle',
+const session: SessionView = {
+  id: 'conversation', kind: 'chat', primaryIssueId: null, name: '验证会话',
+  instructions: '', tools: [...SESSION_TOOLS], revision: 1, model: null,
+  reasoningEffort: null, skills: [], plugins: [], nativeThreadId: null, status: 'idle',
+  createdAt: '2026-12-11T00:00:00.000Z', updatedAt: '2026-12-11T00:00:00.000Z',
 };
 const selected: ProjectSnapshot = {
-  project, nodes: [node], tasks: [], handoffs: [], activities: [],
-  edges: [], groups: [], conversation: [], requests: [], messages: [],
-  humanReviews: [], reviewPolicy: { revision: 0, checkpoints: [] },
+  project, sessions: [session], tasks: [], activities: [],
+  conversation: [], requests: [], humanReviews: [], managementRevision: 0,
 };
 const feed: FeedSnapshot = {
   generation: 1, revision: 0, unreadCount: 0, collections: [], runsNeedingAttention: [], storageError: null,
@@ -42,6 +44,12 @@ export function createWorkbenchFixtureApi(): DesktopApi {
           projectOpened = true;
         }
         reply = { snapshot: snapshot() };
+      } else if (envelope.command.type === 'search_project_items') {
+        if (envelope.command.projectId !== project.id) throw Error('验证项目不存在。');
+        reply = {
+          snapshot: snapshot(),
+          projectItems: { items: [], nextCursor: null, revision: 0, total: 0, documentWarnings: [] },
+        };
       } else if (envelope.command.type === 'delete_project') {
         if (envelope.command.projectId !== project.id || envelope.command.confirmedRoot !== project.root)
           throw Error('删除目标与验证项目不匹配。');
@@ -71,7 +79,7 @@ export function createWorkbenchFixtureApi(): DesktopApi {
     async panel(command) {
       if (!['bind', 'list', 'layout'].includes(command.type)) throw Error('验证工作台尚未接入该操作。');
       return {
-        projectId: command.projectId, nodeId: command.nodeId,
+        projectId: command.projectId, sessionId: command.sessionId,
         revision: 0, generation: 1, panels: [], activePanelId: null,
       };
     },

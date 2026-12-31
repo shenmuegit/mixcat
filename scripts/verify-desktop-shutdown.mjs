@@ -34,7 +34,8 @@ try {
     assert.equal(result.code, 0, `Launch ${index} exited with ${result.code ?? result.signal}; receipt saved: ${receiptSaved}.`);
     assert.equal(receiptError, null, `Launch ${index} saved an invalid receipt.`);
     assert.equal(receipt?.ok, true, `Launch ${index} did not save a successful workbench receipt.`);
-    assert.equal(receipt.frontend.canvas, true);
+    assert.equal(receipt.frontend.workspace, true);
+    assert.equal(receipt.frontend.sidebar, true);
     assert.equal(receipt.frontend.editor, true);
     assert.equal(receipt.frontend.text, 'Mixcat Rust 工作台输入验证');
     console.log(JSON.stringify({ index, exitCode: result.code, receiptSaved: true }));

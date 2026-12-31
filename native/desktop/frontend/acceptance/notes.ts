@@ -64,8 +64,8 @@ async function reading(scope: string) {
   await until(() => visible<HTMLElement>(`${scope === '.notes-document-toolbar' ? '.notes-document-pane' : '.project-management'} .document-reading`), '保存后切换阅读');
 }
 
-/** Runs only in the dedicated native acceptance mode with generate-project.ts. */
-export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: string, root: string) {
+/** Runs only in the dedicated native acceptance mode with verify-engine-workbench.mjs. */
+export async function verifyNotes(api: DesktopApi, projectId: string, sessionId: string, root: string) {
   let stage = '确认受控项目';
   const command = (value: AppCommand) => api.command({ id: crypto.randomUUID(), command: value });
   const getNotes = async () => {
@@ -91,8 +91,8 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
     && /\/\.runtime\/migration-task1\/engine-workbench\/run-[A-Za-z0-9_-]+\/workbench\/项目 空间$/.test(normalizedRoot)
     && !normalizedRoot.split('/').includes('..'), '笔记验收只能修改宿主生成并经 insideProject 约束的临时 fixture。');
   const initial = (await command({ type: 'snapshot', projectId })).snapshot.selected;
-  check(initial?.project.id === projectId && initial.project.root === root && initial.nodes.some(node => node.id === nodeId), '验收项目/节点与原生宿主不一致。');
-  const taskState = JSON.stringify(initial.tasks.map(task => [task.id, task.status, task.threadId, task.turnId]));
+  check(initial?.project.id === projectId && initial.project.root === root && initial.sessions.some(session => session.id === sessionId), '验收项目/会话与原生宿主不一致。');
+  const taskState = JSON.stringify(initial.tasks.map(task => [task.id, task.status, task.nativeThreadId, task.turnId]));
   const conversationState = JSON.stringify(initial.conversation ?? []);
   const suffix = crypto.randomUUID().slice(0, 8);
   const title = `原生笔记验收 ${suffix}`;
@@ -108,7 +108,7 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
   const documentDraftSource = documentDraft.replace(/\n/g, '\r\n');
   const noteSelector = '[role="textbox"][aria-label="笔记正文"]';
   const documentSelector = '[role="textbox"][aria-label="工作项正文"]';
-  const sessionSelector = '[role="textbox"][aria-label="节点消息"]';
+  const sessionSelector = '.session-pane [role="textbox"][aria-label="会话消息"]';
   const notesSection = () => click('.icon-rail button[aria-label="笔记"]');
   const openNote = async (name: string, id: string) => {
     await input('[aria-label="搜索笔记"]', name);
@@ -121,7 +121,15 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
     await click('.project-card', initial.project.name);
     await until(() => visible<HTMLElement>('.project-workspace'), '打开 fixture 项目');
   };
-  const projectView = (name: '文档' | '工作流') => click('.project-view-nav button', name);
+  const projectView = async (name: '文档' | '会话') => {
+    if (name === '文档') {
+      await click('#workspace-sidebar-content .project-overview-nav button[aria-label="📄 文档库"]');
+      await until(() => visible<HTMLElement>('.project-workspace[data-view="documents"]'), '切换到文档库视图');
+    } else {
+      await click(`#workspace-sidebar-content .project-chat-list button[data-sidebar-session-id="${CSS.escape(sessionId)}"]`);
+      await until(() => visible<HTMLElement>('.project-workspace[data-view="chat"]'), '切换到会话视图');
+    }
+  };
   try {
     stage = '预置真实 Rust 文档及同 ID 笔记';
     const created = await command({ type: 'update_project_item', projectId, input: {
@@ -157,7 +165,7 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
     await write(noteSelector, noteDraft);
     check((await getNotes()).notes.find(note => note.id === documentId)?.body === '笔记的原始正文', '空标题草稿不应覆盖已保存笔记。');
     await projectSection();
-    await projectView('工作流');
+    await projectView('会话');
     const originalSession = (await editor(sessionSelector)).view.state.sliceDoc();
     check(!originalSession, '会话 fixture 必须从空输入开始。');
     await write(sessionSelector, sessionDraft);
@@ -191,7 +199,7 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
     check(!documentView.state.sliceDoc().includes(noteDraft) && !documentView.state.sliceDoc().includes(sessionDraft), '文档撤销进入了其他编辑器的草稿。');
     check(redo(documentView), '文档编辑无法重做。');
     await until(() => lf(documentView.state.sliceDoc()) === documentDraft, '重做文档草稿');
-    await projectView('工作流');
+    await projectView('会话');
     check((await editor(sessionSelector)).view.state.sliceDoc() === sessionDraft, '打开共享文档丢失或污染了会话草稿。');
     await projectView('文档');
     check((await editor(documentSelector)).view.state.sliceDoc() === documentDraft, '切回共享文档丢失了未保存正文。');
@@ -200,7 +208,7 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
     await input('.project-management [aria-label="工作项标题"]', documentTitle);
     await reading('.item-detail-heading');
     await savedBody(documentId, documentDraftSource, '共享文档独立保存并保留 CRLF');
-    await projectView('工作流');
+    await projectView('会话');
     check((await editor(sessionSelector)).view.state.sliceDoc() === sessionDraft, '保存共享文档改变了会话草稿。');
     await write(sessionSelector, originalSession); // Do not send a model request or leave a dirty session.
     await until(() => !!visible<HTMLButtonElement>('.session-send:disabled'), '清理 fixture 会话输入');
@@ -219,9 +227,9 @@ export async function verifyNotes(api: DesktopApi, projectId: string, nodeId: st
     check(visible('.notes-document-pane .document-reading')?.textContent?.includes(noteDraft), '保存的隔离笔记无法重开。');
     check((await projectItem(documentId)).item.body === documentDraftSource, '保存笔记覆盖了同 ID 的项目文档。');
     const final = (await command({ type: 'snapshot', projectId })).snapshot.selected;
-    check(final && JSON.stringify(final.tasks.map(task => [task.id, task.status, task.threadId, task.turnId])) === taskState
+    check(final && JSON.stringify(final.tasks.map(task => [task.id, task.status, task.nativeThreadId, task.turnId])) === taskState
       && JSON.stringify(final.conversation ?? []) === conversationState, '文档验收意外执行或修改了会话任务。');
-    return { ok: true, projectId, nodeId, root, noteId, isolationNoteId: documentId, documentId,
+    return { ok: true, projectId, sessionId, root, noteId, isolationNoteId: documentId, documentId,
       createdInUi: true, savedAndReopened: true, markdownTableRendered: true,
       sameLocalIdDifferentSource: true, noteDraftSurvivedProjectEditing: true,
       sessionDraftSurvivedDocumentView: true, documentDraftSurvivedSessionView: true,
