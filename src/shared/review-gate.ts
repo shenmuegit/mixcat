@@ -1,44 +1,69 @@
-import type { HumanReviewPolicy, HumanReviewView, ReviewCheckpoint, ReviewDependency } from './types.js';
+import type { HumanReviewView } from './types.js';
 import { itemMaterialMatches, type ManagementState } from './project-items.js';
 
-type ReviewState = { reviewPolicy: HumanReviewPolicy; humanReviews: HumanReviewView[]; management?: ManagementState };
+export type ReviewGateState = { humanReviews: readonly HumanReviewView[]; management?: ManagementState };
 
-function latestReview(state: ReviewState, checkpointId: string): HumanReviewView | undefined {
-  return state.humanReviews.filter(item => item.checkpointId === checkpointId).reduce<HumanReviewView | undefined>((latest, item) => !latest || item.version > latest.version ? item : latest, undefined);
+export function reviewGroupKey(review: Pick<HumanReviewView, 'id' | 'sessionId' | 'reviewKey'>): string {
+  return review.reviewKey ? `${review.sessionId}:key:${review.reviewKey}` : `${review.sessionId}:id:${review.id}`;
 }
-export function reviewDependencies(state: ReviewState, nodeId: string): ReviewDependency[] {
-  const ids = new Set<string>();
-  function include(point: ReviewCheckpoint) {
-    if (ids.has(point.id)) return;
-    ids.add(point.id);
-    for (const id of point.dependsOn) { const upstream = state.reviewPolicy.checkpoints.find(item => item.id === id); if (upstream) include(upstream); }
+
+export function resolveLatestReview(reviews: readonly HumanReviewView[], reviewId: string): HumanReviewView | undefined {
+  const seen = new Set<string>();
+  let currentId = reviewId;
+  while (!seen.has(currentId)) {
+    seen.add(currentId);
+    const review = reviews.find(item => item.id === currentId);
+    if (!review) return undefined;
+    if (review.status === 'superseded' && review.supersededBy) {
+      currentId = review.supersededBy;
+      continue;
+    }
+    return review;
   }
-  for (const point of state.reviewPolicy.checkpoints) if (point.requiredForNodeIds.includes(nodeId)) include(point);
-  const dependencies = state.reviewPolicy.checkpoints.filter(point => ids.has(point.id)).map(point => {
-    const latest = latestReview(state, point.id), current = latest?.checkpointRevision === point.revision ? latest : undefined;
-    return { checkpointId: point.id, checkpointRevision: point.revision, reviewId: current?.id ?? null, version: current?.version ?? null };
-  });
-  for (const question of state.humanReviews.filter(item => item.kind === 'question' && item.nodeId === nodeId && item.status === 'pending'))
-    dependencies.push({ checkpointId: question.checkpointId, checkpointRevision: question.checkpointRevision, reviewId: question.id, version: question.version });
-  return dependencies;
+  return undefined;
 }
 
-export function reviewGate(state: ReviewState, dependencies: ReviewDependency[]): { state: 'ready' | 'waiting' | 'stale'; checkpointIds: string[] } {
+export function reviewMaterialsCurrent(review: Pick<HumanReviewView, 'itemMaterials' | 'materialsCurrent'>, management?: ManagementState): boolean {
+  if (!review.itemMaterials?.length) return true;
+  if (management) {
+    return review.itemMaterials.every(material => itemMaterialMatches(management.items.find(entry => entry.id === material.id), material));
+  }
+  return review.materialsCurrent === true;
+}
+
+export function pendingReviewsForSession(reviews: readonly HumanReviewView[], sessionId?: string): HumanReviewView[] {
+  const latest = new Map<string, HumanReviewView>();
+  for (const review of reviews) {
+    if (sessionId && review.sessionId !== sessionId) continue;
+    const key = reviewGroupKey(review);
+    const current = latest.get(key);
+    if (!current || review.version > current.version) latest.set(key, review);
+  }
+  return [...latest.values()].filter(review => review.status === 'pending' && !review.supersededBy);
+}
+
+export function reviewGate(
+  state: ReviewGateState,
+  target: { sessionId: string; blockedByReviewIds?: readonly string[] },
+): { state: 'ready' | 'waiting' | 'stale'; reviewIds: string[] } {
   const waiting = new Set<string>(), stale = new Set<string>();
-  function check(dependency: ReviewDependency, path: Set<string>) {
-    const { checkpointId, checkpointRevision, reviewId, version } = dependency;
-    const item = state.humanReviews.find(item => item.id === reviewId), current = latestReview(state, checkpointId);
-    const point = state.reviewPolicy.checkpoints.find(item => item.id === checkpointId);
-    if ((item?.kind !== 'question' && (!point || point.revision !== checkpointRevision)) || path.has(checkpointId)) { stale.add(checkpointId); return; }
-    if (reviewId === null && version === null) { waiting.add(checkpointId); return; }
-    if (!item || item.checkpointId !== checkpointId || item.checkpointRevision !== checkpointRevision || item.version !== version || item.supersededBy || item.status === 'superseded' || current?.id !== item.id) { stale.add(checkpointId); return; }
-    if (item.itemMaterials?.length && !(state.management ? item.itemMaterials.every(material => itemMaterialMatches(state.management!.items.find(entry => entry.id === material.id), material)) : item.materialsCurrent === true)) { stale.add(checkpointId); return; }
-    const decision = item.decision;
-    if (item.status !== 'approved' || !decision || decision.decision !== 'approved' || decision.reviewId !== item.id || decision.version !== item.version || decision.bundleHash !== item.bundleHash) waiting.add(checkpointId);
-    const nextPath = new Set(path).add(checkpointId);
-    for (const upstream of item.upstreamDependencies) check(upstream, nextPath);
-    for (const id of point?.dependsOn ?? []) if (!item.upstreamDependencies.some(upstream => upstream.checkpointId === id)) stale.add(id);
+  for (const pending of pendingReviewsForSession(state.humanReviews, target.sessionId)) {
+    waiting.add(pending.id);
   }
-  for (const dependency of dependencies) check(dependency, new Set());
-  return { state: stale.size ? 'stale' : waiting.size ? 'waiting' : 'ready', checkpointIds: [...new Set([...stale, ...waiting])] };
+  for (const reviewId of target.blockedByReviewIds ?? []) {
+    const resolved = resolveLatestReview(state.humanReviews, reviewId);
+    if (!resolved) {
+      stale.add(reviewId);
+      continue;
+    }
+    if (!reviewMaterialsCurrent(resolved, state.management)) {
+      stale.add(resolved.id);
+      continue;
+    }
+    const decision = resolved.decision;
+    const resolvedDecision = (resolved.status === 'approved' || resolved.status === 'changes_requested')
+      && !!decision && decision.reviewId === resolved.id && decision.version === resolved.version && decision.bundleHash === resolved.bundleHash;
+    if (!resolvedDecision) waiting.add(resolved.id);
+  }
+  return { state: stale.size ? 'stale' : waiting.size ? 'waiting' : 'ready', reviewIds: [...new Set([...stale, ...waiting])] };
 }

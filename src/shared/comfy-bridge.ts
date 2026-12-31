@@ -73,7 +73,7 @@ export function validateRpcRequest(value: unknown): asserts value is ComfyRpcMes
   boundedComfy(value); comfyObject(value);
   if (value.type !== 'comfy_request') throw new Error('Comfy 消息类型不正确。');
   comfyText(value.id); comfyText(value.generation); comfyText(value.projectId); validateDeadline(value.expiresAt); validateComfyRequest(value.request); comfyObject(value.actor);
-  if (value.actor.kind === 'codex') for (const key of ['nodeId', 'threadId', 'turnId', 'callId']) comfyText(value.actor[key]);
+  if (value.actor.kind === 'codex') for (const key of ['sessionId', 'nativeThreadId', 'turnId', 'callId']) comfyText(value.actor[key]);
   else if (value.actor.kind !== 'user') throw new Error('Comfy 调用者格式不正确。');
 }
 export function sameObservation(a: ComfyObservation, b: ComfyObservation): boolean {

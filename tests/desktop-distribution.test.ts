@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { projectDirectory } from '../scripts/paths.ts';
 import { bundledEngine, desktopExecutable, windowsBundle, stageMediaTool } from '../scripts/desktop-binaries.ts';
 
@@ -69,10 +69,11 @@ test('production desktop and template installers have no Electron or business Wo
     'scripts/build.mjs',
     'scripts/native-build.mjs',
     'scripts/comfy-maintain.mjs',
-    'native/engine/src/templates.rs',
+    'native/engine/src/session_model.rs',
     'scripts/verify-comfy-live.mjs',
   ]) {
     const source = readFileSync(file, 'utf8');
     assert.ok(!/electron|core\/worker|desktop\/main\.cjs/i.test(source), file + ' still references the old runtime');
   }
+  assert.equal(existsSync('native/engine/project-templates.json'), false);
 });
