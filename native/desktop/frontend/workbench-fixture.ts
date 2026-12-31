@@ -4,6 +4,7 @@ import {
   type ProjectSnapshot, type ProjectSummary, type SessionView,
 } from '../../../src/shared/types.js';
 import type { FeedSnapshot } from '../../../src/shared/feed.js';
+import type { ItemSummary, ProjectItem } from '../../../src/shared/project-items.js';
 
 const project: ProjectSummary = {
   id: 'rust-workbench', name: 'Rust 工作台验证', root: 'verification-project',
@@ -15,9 +16,20 @@ const session: SessionView = {
   reasoningEffort: null, skills: [], plugins: [], nativeThreadId: null, status: 'idle',
   createdAt: '2026-12-11T00:00:00.000Z', updatedAt: '2026-12-11T00:00:00.000Z',
 };
+const issue: ProjectItem = {
+  id: 'issue-1', kind: 'issue', number: 1, title: '验证 Issue 执行工作区',
+  body: '验证单屏进入 Issue 专属会话', acceptance: '顶栏与会话面板正常渲染',
+  status: 'open', priority: 'normal', ownerId: 'agent',
+  parentId: null, position: 0, issueType: 'task', path: null,
+  archived: false, revision: 1,
+  createdAt: '2026-12-11T00:00:00.000Z', updatedAt: '2026-12-11T00:00:00.000Z',
+  comments: [],
+};
+const { body: issueBody, acceptance: _issueAcceptance, comments: _issueComments, ...issueRest } = issue;
+const issueSummary: ItemSummary = { ...issueRest, excerpt: issueBody };
 const selected: ProjectSnapshot = {
   project, sessions: [session], tasks: [], activities: [],
-  conversation: [], requests: [], humanReviews: [], managementRevision: 0,
+  conversation: [], requests: [], humanReviews: [], managementRevision: 1,
 };
 const feed: FeedSnapshot = {
   generation: 1, revision: 0, unreadCount: 0, collections: [], runsNeedingAttention: [], storageError: null,
@@ -46,9 +58,22 @@ export function createWorkbenchFixtureApi(): DesktopApi {
         reply = { snapshot: snapshot() };
       } else if (envelope.command.type === 'search_project_items') {
         if (envelope.command.projectId !== project.id) throw Error('验证项目不存在。');
+        const query = envelope.command.query;
+        const matched = !query?.archived && (!query?.kind || query.kind === 'issue') ? [structuredClone(issueSummary)] : [];
         reply = {
           snapshot: snapshot(),
-          projectItems: { items: [], nextCursor: null, revision: 0, total: 0, documentWarnings: [] },
+          projectItems: { items: matched, nextCursor: null, revision: 1, total: matched.length, documentWarnings: [] },
+        };
+      } else if (envelope.command.type === 'get_project_item') {
+        if (envelope.command.projectId !== project.id || envelope.command.itemId !== issue.id) {
+          throw Error('验证工作项不存在。');
+        }
+        reply = {
+          snapshot: snapshot(),
+          projectItem: {
+            item: structuredClone(issue), hash: null, error: null,
+            references: [], backlinks: [], events: [], taskIds: [],
+          },
         };
       } else if (envelope.command.type === 'delete_project') {
         if (envelope.command.projectId !== project.id || envelope.command.confirmedRoot !== project.root)

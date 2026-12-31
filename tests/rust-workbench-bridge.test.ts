@@ -15,9 +15,15 @@ test('candidate workbench opens one project with an idle conversation and a sepa
   assert.equal(opened.snapshot.selected?.sessions[0].nativeThreadId, null);
 
   const items = await api.command({ id: 'items', command: { type: 'search_project_items', projectId } });
-  assert.deepEqual(items.projectItems, {
-    items: [], nextCursor: null, revision: 0, total: 0, documentWarnings: [],
-  });
+  assert.equal(items.projectItems?.items.length, 1);
+  assert.equal(items.projectItems?.items[0].id, 'issue-1');
+  assert.equal(items.projectItems?.items[0].kind, 'issue');
+  assert.equal(items.projectItems?.items[0].number, 1);
+  const archived = await api.command({ id: 'archived', command: { type: 'search_project_items', projectId, query: { archived: true } } });
+  assert.deepEqual(archived.projectItems?.items, []);
+  const detail = await api.command({ id: 'detail', command: { type: 'get_project_item', projectId, itemId: 'issue-1' } });
+  assert.equal(detail.projectItem?.item.id, 'issue-1');
+  assert.equal(detail.projectItem?.item.title, '验证 Issue 执行工作区');
 
   const feed = await api.command({ id: 'feed', command: { type: 'feed_snapshot' } });
   assert.equal(feed.snapshot.projects[0].id, projectId);

@@ -232,6 +232,31 @@ function seedWorkbenchProjects(workbench) {
   };
   const stored = {
     project: projectSummary,
+    management: {
+      revision: 1,
+      items: [{
+        id: 'issue-1',
+        kind: 'issue',
+        number: 1,
+        title: '验证 Issue 执行工作区',
+        body: '验证单屏进入 Issue 专属会话',
+        acceptance: '顶栏与会话面板正常渲染',
+        status: 'open',
+        priority: 'normal',
+        ownerId: 'agent',
+        parentId: null,
+        position: 0,
+        issueType: 'task',
+        path: null,
+        archived: false,
+        revision: 1,
+        createdAt: '2026-12-11T00:00:00.000Z',
+        updatedAt: '2026-12-11T00:00:00.000Z',
+        comments: [],
+      }],
+      events: [],
+      receipts: [],
+    },
     sessions: [{ ...sessionDefinition, threads: { codex: 'thread-existing' }, status: 'completed' }],
     tasks: [{
       id: 'task-existing',
@@ -291,6 +316,7 @@ function seedWorkbenchProjects(workbench) {
     tasks: [],
   });
 
+  const uiCreatedRoot = projectDirectory(workbench, 'CEF界面新建项目');
   const clientDir = projectDirectory(workbench, '.runtime', 'client');
   writeFileSync(join(clientDir, 'projects.json'), JSON.stringify([projectRoot, legacyRoot]));
 
@@ -303,6 +329,7 @@ function seedWorkbenchProjects(workbench) {
     },
     projectRoot,
     legacyRoot,
+    uiCreatedRoot,
     legacyDocContent,
   };
 }
@@ -379,19 +406,35 @@ async function verifyLifecycle(ready, workbench, expected, scheduled) {
     assert.equal(visible.collectionId, collection.collectionId);
     assert.equal(visible.rendered,true);
   }
-  const createdRoot = projectDirectory(workbench, '新建无模板项目');
-  const created = await readCommand(ready, { type: 'create_project', name: '新建无模板项目', root: createdRoot });
-  assert.equal(created.projectCreated, true);
-  assert.equal(created.snapshot.selected?.project.name, '新建无模板项目');
-  assert.equal(created.snapshot.selected?.project.template, undefined);
-  assert.equal(created.snapshot.selected?.sessions.length, 1);
-  assert.equal(created.snapshot.selected?.sessions[0].kind, 'chat');
-  assert.equal(created.snapshot.selected?.sessions[0].name, '默认会话');
-  assert.equal(existsSync(join(createdRoot, '.mixcat', 'state', 'project.sqlite')), true);
-  assert.equal(existsSync(join(createdRoot, '.mixcat', 'state', 'workflow.sqlite')), false);
+  const issueExecution = launches[1].frontend.issueExecution;
+  assert.ok(issueExecution?.issueId && issueExecution?.sessionId, 'Missing real CEF lazy Issue session execution receipt');
+  assert.equal(issueExecution.sessionKind, 'issue');
+  assert.equal(issueExecution.primaryIssueId, issueExecution.issueId);
+  assert.equal(issueExecution.status, 'completed');
+  const fixtureAfter = await readProject(ready, expected.project.id);
+  const persistedIssueSessions = fixtureAfter.sessions.filter(
+    candidate => candidate.kind === 'issue' && candidate.primaryIssueId === issueExecution.issueId,
+  );
+  assert.equal(persistedIssueSessions.length, 1, 'Engine must persist exactly one 1:1 Issue session');
+  assert.equal(persistedIssueSessions[0].id, issueExecution.sessionId);
+
+  const uiCreated = launches[1].frontend.uiCreatedProject;
+  const uiCreatedRoot = join(workbench, 'CEF界面新建项目');
+  assert.ok(uiCreated?.projectId, 'Missing real CEF UI CreateProject receipt');
+  assert.equal(uiCreated.name, 'CEF 界面无模板项目');
+  assert.equal(uiCreated.defaultSessionName, '默认会话');
+  assert.equal(existsSync(join(uiCreatedRoot, '.mixcat', 'state', 'project.sqlite')), true);
+  assert.equal(existsSync(join(uiCreatedRoot, '.mixcat', 'state', 'workflow.sqlite')), false);
+  const uiCreatedSelected = await readProject(ready, uiCreated.projectId);
+  assert.equal(uiCreatedSelected.project.name, 'CEF 界面无模板项目');
+  assert.equal(uiCreatedSelected.project.template, undefined);
+  assert.equal(uiCreatedSelected.sessions.length, 1);
+  assert.equal(uiCreatedSelected.sessions[0].kind, 'chat');
+  assert.equal(uiCreatedSelected.sessions[0].name, '默认会话');
+
   return { enginePid: engine.child.pid, taskId: started.taskId, sessionId: started.sessionId,
     nativeThreadId: started.nativeThreadId, turnId: started.turnId, completedWhileClosed: true,
-    createdProjectId: created.snapshot.selected.project.id, collection, launches };
+    issueExecution, uiCreatedProjectId: uiCreated.projectId, collection, launches };
 }
 
 // The login command runs without a stdout handoff. Observe the committed
@@ -439,7 +482,7 @@ let engine;
 let panels;
 async function verify() {
   const workbench = projectDirectory(session, 'workbench');
-  const { expected, projectRoot, legacyRoot, legacyDocContent } = seedWorkbenchProjects(workbench);
+  const { expected, projectRoot, legacyRoot, uiCreatedRoot, legacyDocContent } = seedWorkbenchProjects(workbench);
   if (!lifecycle && !background) {
     panels = createServer((request,response) => {
       if (request.url === '/one' || request.url === '/two') panelPages.push(request.url);
@@ -466,7 +509,7 @@ async function verify() {
   }
   const hostHome = projectDirectory(workbench, 'host-codex');
   writeFileSync(join(hostHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'fixture-access', account_id: 'fixture-account' } }));
-  for (const directory of [workbench, projectRoot, legacyRoot]) {
+  for (const directory of [workbench, projectRoot, legacyRoot, uiCreatedRoot]) {
     copyFileSync(join(root, 'native/engine/tests/workflow-server.cjs'), insideProject(root, join(directory, 'app-server')));
   }
   engine = startEngine(workbench, { ...environment, MIXCAT_CODEX: process.execPath, MIXCAT_HOST_CODEX_HOME: hostHome });

@@ -7,10 +7,16 @@ test('review acceptance starts with a pending fixed material and both saved and 
   const result = await api.command({ id: 'read-review', command: { type: 'snapshot', projectId: 'rust-workbench' } });
   const selected = result.snapshot.selected!;
   assert.equal(selected.sessions.length, 2);
+  assert.equal(selected.sessions[1].id, 'review-other');
+  assert.equal(selected.sessions[1].kind, 'issue');
+  assert.equal(selected.sessions[1].primaryIssueId, 'issue-1');
   assert.equal(selected.humanReviews?.some(review => review.id === 'material-1' && review.sessionId === 'conversation' && review.reviewKey === 'material-1' && review.status === 'pending'), true);
+  assert.equal(selected.humanReviews?.some(review => review.id === 'other-material' && review.sessionId === 'review-other' && review.status === 'pending'), true);
   assert.equal(selected.humanReviews?.some(review => review.kind === 'question'), true);
   assert.equal(selected.requests?.some(request => request.method === 'item/tool/requestUserInput' && request.sessionId === 'conversation'), true);
   assert.deepEqual(selected.tasks[0].blockedByReviewIds, ['material-1']);
+  const items = await api.command({ id: 'read-items', command: { type: 'search_project_items', projectId: 'rust-workbench' } });
+  assert.equal(items.projectItems?.items[0]?.id, 'issue-1');
 });
 
 test('native answers and explicit task cancellation update only their pending records', async () => {

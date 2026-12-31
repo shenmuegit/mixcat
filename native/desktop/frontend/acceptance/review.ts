@@ -6,6 +6,7 @@ import { createWorkbenchFixtureApi } from '../workbench-fixture.js';
 
 const projectId = 'rust-workbench';
 const sessionId = 'conversation';
+const issueId = 'issue-1';
 const timestamp = '2026-12-13T00:00:00.000Z';
 
 function material(id: string, overrides: Partial<HumanReviewView> = {}): HumanReviewView {
@@ -25,7 +26,17 @@ function question(key: string, questions: unknown[], owner = sessionId): Pending
 function reviewData(selected: ProjectSnapshot): ProjectSnapshot {
   return {
     ...selected,
-    sessions: [...selected.sessions, { ...selected.sessions[0], id: 'review-other', name: '另一个核对会话' }],
+    sessions: [
+      ...selected.sessions,
+      {
+        ...selected.sessions[0],
+        id: 'review-other',
+        kind: 'issue',
+        primaryIssueId: issueId,
+        name: 'I-1 验证 Issue 执行工作区',
+        status: 'blocked',
+      },
+    ],
     humanReviews: [
       material('material-1'),
       material('saved-question', { kind: 'question', title: '确认交付范围', content: '请选择 A. Windows 桌面程序，或 B. 界面设计稿，或 C. 浏览器网页？' }),
@@ -192,6 +203,7 @@ export async function verifyReview() {
   const actions = (type: string) => fixture.commands.filter(envelope => envelope.command.type === type);
   const marker = '.session-pane .node-review-marker';
   const sidebarSession = (id: string) => `#workspace-sidebar-content .project-chat-list button[data-sidebar-session-id="${id}"]`;
+  const sidebarIssue = (id: string) => `#workspace-sidebar-content .project-issue-tree button[data-sidebar-issue-id="${id}"]`;
   const inbox = 'dialog[open] .review-inbox-body';
   const card = (id: string) => `${inbox} [data-review-id="${id}"]`;
   const request = (key: string) => `${inbox} [data-native-request-key="${key}"]`;
@@ -204,7 +216,11 @@ export async function verifyReview() {
     await waitFor(() => !visible('dialog[open]'), '关闭核对弹窗');
   };
   await waitFor(() => visible(marker), '会话待核对标记');
-  await waitFor(() => visible(`${sidebarSession(sessionId)} .sidebar-attention-flag`) && visible(`${sidebarSession('review-other')} .sidebar-attention-flag`), 'B1 侧边栏会话待处理标记');
+  await waitFor(
+    () => visible(`${sidebarSession(sessionId)} .sidebar-attention-flag`)
+      && visible(`${sidebarIssue(issueId)} .sidebar-attention-flag`),
+    'B1 侧边栏临时会话与 Issue 任务树待处理标记',
+  );
   await open();
   check(!document.querySelector('dialog[open]')!.textContent!.includes('另一个会话的材料'), '弹窗按来源会话隔离');
   check(!document.querySelector('dialog[open]')!.textContent!.includes('Codex 请求批准'), '原生审批不混入问题列表');
@@ -338,14 +354,19 @@ export async function verifyReview() {
   await click('.session-pane .review-wait button', '取消等待任务');
   await click('.session-pane .review-wait button', '确认取消等待任务');
   await waitFor(() => fixture.snapshot().selected?.tasks[0].status === 'cancelled', '等待任务取消回读');
-  await click(sidebarSession('review-other'));
-  await waitFor(() => document.querySelector(sidebarSession('review-other'))?.getAttribute('aria-current') === 'page', '切换到另一个核对会话');
+  await click(sidebarIssue(issueId));
+  await waitFor(
+    () => document.querySelector('.project-workspace[data-view="issue-session"]')
+      && document.querySelector(sidebarIssue(issueId))?.getAttribute('aria-current') === 'page'
+      && visible('.issue-session-topbar'),
+    '切换到 Issue 专属执行工作区',
+  );
   await open();
-  check(visible(card('other-material')) && !visible(card('material-1')), '另一会话只显示自己的材料');
+  check(visible(card('other-material')) && !visible(card('material-1')), 'Issue 专属会话只显示自己的材料');
   await close();
   await waitFor(() => document.activeElement?.matches(marker), '关闭弹窗返回来源标记焦点');
   return {
-    sessionScope: true, dialog: true, filterKeyboard: true, literalMaterial: true,
+    sessionScope: true, issueSessionScope: true, dialog: true, filterKeyboard: true, literalMaterial: true,
     rawOpinion: true, opinionLimit: true, exactRetry: true, duplicateSuppressed: true, terminalFailureCorrection: true,
     savedChoice: true, sharedAnswerDraft: true,
     typedNativeAnswers: true, nativeCancel: true, fullAndDelta: true, versionConfirmation: true,
