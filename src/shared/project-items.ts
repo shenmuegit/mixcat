@@ -105,7 +105,7 @@ export function itemLink(projectId: string, item: Pick<ProjectItem, 'id' | 'kind
   const label = `@${itemNumber(item)} ${item.title}`.replace(/[\r\n]/g, ' ').replace(/[\\[\]]/g, '\\$&');
   return `[${label}](mixcat://${projectId}/${item.kind}/${item.id})`;
 }
-export function issueProgress(items: Pick<ProjectItem, 'id' | 'parentId' | 'archived' | 'status' | 'kind'>[], id: string) {
+export function issueProgress(items: readonly Pick<ProjectItem, 'id' | 'parentId' | 'archived' | 'status' | 'kind'>[], id: string) {
   const active = items.filter(item => item.kind === 'issue' && !item.archived), pending = [id], seen = new Set<string>();
   let completed = 0, total = 0;
   for (let index = 0; index < pending.length; index++) {
@@ -117,4 +117,3 @@ export function issueProgress(items: Pick<ProjectItem, 'id' | 'parentId' | 'arch
   }
   return { completed, total };
 }
-export const todoProgress = issueProgress;

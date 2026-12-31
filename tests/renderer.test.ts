@@ -2,13 +2,43 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CapabilityFields, NewNodeDialog, NodeConfig } from '../src/renderer/NodeSettings.js';
-import { panelAddress } from '../src/renderer/NodePanels.js';
-import { Workbench, relatedNodePosition, toWorkflowEdges } from '../src/renderer/Workbench.js';
-import type { NodeView, TaskView, WorkflowEdge } from '../src/shared/types.js';
+import { SessionPane } from '../src/renderer/SessionPane.js';
+import { panelAddress } from '../src/renderer/SessionPanels.js';
+import { CapabilityFields, SessionConfig } from '../src/renderer/SessionSettings.js';
+import type { ProjectSnapshot, SessionView, TaskView } from '../src/shared/types.js';
 
-const node: NodeView = { id: 'source', name: 'Source', instructions: '自由职责', tools: ['handoff'], resultSchema: {}, position: { x: 0, y: 0 }, revision: 1, threadId: 'thread', status: 'running' };
+const session: SessionView = {
+  id: 'source',
+  kind: 'chat',
+  primaryIssueId: null,
+  name: 'Source',
+  instructions: '自由职责',
+  tools: ['get_project_context'],
+  revision: 1,
+  nativeThreadId: 'thread',
+  status: 'running',
+  createdAt: '2026-12-31T00:00:00Z',
+  updatedAt: '2026-12-31T00:00:00Z',
+};
 const projectLocation = { name: 'Fixture', root: 'G:/fixture' };
+
+function makeTask(status: TaskView['status']): TaskView {
+  return {
+    id: `task-${status}`,
+    sessionId: session.id,
+    instruction: 'check',
+    status,
+    turnId: status === 'running' ? 'turn-1' : null,
+    nativeThreadId: 'thread',
+    attempt: 1,
+    input: null,
+    result: null,
+    error: null,
+    createdAt: '2026-12-31T00:00:00Z',
+    finishedAt: null,
+  };
+}
+
 test('panel addresses support local previews without rewriting explicit unsupported schemes', () => {
   assert.equal(panelAddress(' localhost:5173/settings '), 'http://localhost:5173/settings');
   assert.equal(panelAddress('127.0.0.1:3000'), 'http://127.0.0.1:3000');
@@ -18,146 +48,148 @@ test('panel addresses support local previews without rewriting explicit unsuppor
   for (const value of ['file:///G:/test', 'javascript:alert(1)', 'data:text/plain,hello']) assert.equal(panelAddress(value), value);
 });
 
-test('associated initial placement avoids occupied bounds and leaves free candidates unchanged', () => {
-  const candidate = { x: 360, y: 160 };
-  const occupied = [{ position: { x: 380, y: 160 }, measured: { width: 215, height: 190 } }];
-  assert.deepEqual(relatedNodePosition(candidate, occupied), { x: 360, y: 390 });
-  assert.deepEqual(relatedNodePosition({ x: 1000, y: 160 }, occupied), { x: 1000, y: 160 });
-  assert.deepEqual(occupied, [{ position: { x: 380, y: 160 }, measured: { width: 215, height: 190 } }]);
-});
-
-test('query busy does not disable node or project controls, including stop during pending send', () => {
+test('query busy does not disable single-session pause, resume, or stop controls', () => {
   for (const status of ['running', 'pausing', 'resuming', 'paused', 'idle'] as const) {
-    const html = renderToStaticMarkup(createElement(Workbench, { snapshot: { project: { id: 'p', name: 'p', root: 'G:/fixture', goal: 'g', status: status === 'resuming' ? 'running' : status, mode: 'codex', updatedAt: '' }, nodes: [{ ...node, status }], tasks: [], handoffs: [], activities: [], resumeNodeIds: ['source'] }, runtime: null, execute: async () => null, busy: true, pendingExecution: status === 'idle', error: null, onError() {} }));
-    assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>停止本轮/);
-    assert.doesNotMatch(html, /节点已暂停，可单独启用；新消息将留在队列。/);
-    if (!['paused', 'pausing'].includes(status)) assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>暂停节点/);
-    if (['paused', 'pausing'].includes(status)) assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>启用节点/);
+    const snapshot: ProjectSnapshot = {
+      project: { id: 'p', name: 'p', root: 'G:/fixture', status: status === 'resuming' ? 'running' : status, mode: 'codex', updatedAt: '' },
+      sessions: [{ ...session, status }],
+      tasks: status === 'running' ? [makeTask('running')] : [],
+      activities: [],
+    };
+    const html = renderToStaticMarkup(createElement(SessionPane, {
+      snapshot,
+      sessionId: session.id,
+      runtime: null,
+      execute: async () => null,
+      busy: true,
+      error: null,
+      onError() {},
+    }));
+    if (['running', 'pausing', 'resuming'].includes(status)) {
+      assert.match(html, /<button[^>]*>停止<\/button>/);
+      assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>停止<\/button>/);
+    }
+    if (!['paused', 'pausing'].includes(status)) assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>暂停<\/button>/);
+    if (['paused', 'pausing'].includes(status)) assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>启用<\/button>/);
   }
 });
 
-test('read busy does not enable Stop for inactive projects', () => {
+test('inactive sessions omit Stop even while query busy is true', () => {
   for (const status of ['idle', 'completed'] as const) for (const busy of [false, true]) {
-    const html = renderToStaticMarkup(createElement(Workbench, { snapshot: { project: { id: 'p', name: 'p', root: 'G:/fixture', goal: 'g', status, mode: 'codex', template: 'web-product', updatedAt: '' }, nodes: [{ ...node, status }], tasks: [], handoffs: [], activities: [] }, runtime: null, execute: async () => null, busy, pendingExecution: false, error: null, onError() {} }));
-    assert.match(html, /<button[^>]*disabled=""[^>]*>停止本轮/);
+    const html = renderToStaticMarkup(createElement(SessionPane, {
+      snapshot: {
+        project: { id: 'p', name: 'p', root: 'G:/fixture', status, mode: 'codex', updatedAt: '' },
+        sessions: [{ ...session, status }],
+        tasks: [],
+        activities: [],
+      },
+      sessionId: session.id,
+      runtime: null,
+      execute: async () => null,
+      busy,
+      error: null,
+      onError() {},
+    }));
+    assert.doesNotMatch(html, /<button[^>]*>停止<\/button>/);
   }
 });
 
-test('pause controls disable after project completion and re-enable for new work', () => {
-  for (const [projectStatus, nodeStatus, disabled] of [
+test('pause control disables after project completion and re-enables for active work', () => {
+  for (const [projectStatus, sessionStatus, disabled] of [
     ['completed', 'completed', true],
     ['completed', 'idle', true],
     ['running', 'running', false],
   ] as const) {
-    const html = renderToStaticMarkup(createElement(Workbench, { snapshot: {
-      project: { id: 'p', name: 'p', root: 'G:/fixture', status: projectStatus, mode: 'codex', updatedAt: '' },
-      nodes: [{ ...node, status: nodeStatus }, { ...node, id: 'other', status: 'completed' }], tasks: [], handoffs: [], activities: [],
-    }, runtime: null, execute: async () => null, busy: false, error: null, onError() {} }));
-    for (const label of ['全部暂停', '暂停节点']) {
-      const button = html.match(new RegExp(`<button[^>]*>${label}</button>`))?.[0];
-      assert.ok(button);
-      assert.equal(button.includes(' disabled=""'), disabled, label);
-    }
+    const html = renderToStaticMarkup(createElement(SessionPane, {
+      snapshot: {
+        project: { id: 'p', name: 'p', root: 'G:/fixture', status: projectStatus, mode: 'codex', updatedAt: '' },
+        sessions: [{ ...session, status: sessionStatus }],
+        tasks: [],
+        activities: [],
+      },
+      sessionId: session.id,
+      runtime: null,
+      execute: async () => null,
+      busy: false,
+      error: null,
+      onError() {},
+    }));
+    const button = html.match(/<button[^>]*>暂停<\/button>/)?.[0];
+    assert.ok(button);
+    assert.equal(button.includes(' disabled=""'), disabled);
   }
 });
 
-test('unconfirmed executions disable pause and enable while idle and completed nodes remain pausable', () => {
-  for (const status of ['blocked', 'paused'] as const) for (const otherStatus of [null, 'idle', 'completed'] as const) {
-    const html = renderToStaticMarkup(createElement(Workbench, { snapshot: {
-      project: { id: 'p', name: 'p', root: 'G:/fixture', goal: 'g', status: 'blocked', mode: 'codex', updatedAt: '' },
-      nodes: [{ ...node, status }, ...(otherStatus ? [{ ...node, id: 'other', status: otherStatus }] : [])],
-      tasks: [{ nodeId: node.id, status: 'needs_reconciliation' } as TaskView], handoffs: [], activities: [], resumeNodeIds: [node.id],
-    }, runtime: null, execute: async () => null, busy: false, error: null, onError() {} }));
-    assert.match(html, /<button[^>]*disabled=""[^>]*>暂停节点/);
-    assert.match(html, /<button[^>]*disabled=""[^>]*>启用节点/);
-    assert.match(html, /<button[^>]*disabled=""[^>]*>全部开启/);
+test('unconfirmed executions disable pause and enable while displaying reconciliation guidance', () => {
+  for (const status of ['blocked', 'paused'] as const) {
+    const html = renderToStaticMarkup(createElement(SessionPane, {
+      snapshot: {
+        project: { id: 'p', name: 'p', root: 'G:/fixture', status: 'blocked', mode: 'codex', updatedAt: '' },
+        sessions: [{ ...session, status }],
+        tasks: [makeTask('needs_reconciliation')],
+        activities: [],
+      },
+      sessionId: session.id,
+      runtime: null,
+      execute: async () => null,
+      busy: false,
+      error: null,
+      onError() {},
+    }));
+    assert.match(html, /<button[^>]*disabled=""[^>]*>暂停<\/button>/);
+    assert.match(html, /<button[^>]*disabled=""[^>]*>启用<\/button>/);
     assert.match(html, /上次执行结果待核对，请先查看会话记录，再决定是否重试。/);
-    if (otherStatus) assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>全部暂停/);
-    else assert.match(html, /<button[^>]*disabled=""[^>]*>全部暂停/);
   }
 });
 
-test('web workflow toolbar omits the recommendation configuration action', () => {
-  const html = renderToStaticMarkup(createElement(Workbench, { snapshot: { project: { id: 'p', name: 'p', root: 'G:/fixture', goal: 'g', status: 'idle', mode: 'codex', template: 'web-product', updatedAt: '' }, nodes: [], tasks: [], handoffs: [], activities: [] }, runtime: null, execute: async () => null, busy: false, error: null, onError() {} }));
-  assert.doesNotMatch(html, /配置推荐能力/);
-});
-test('creation exposes actual name, model, skills, plugins, instructions and natural condition controls', () => {
-  const html = renderToStaticMarkup(createElement(NewNodeDialog, { title: '新增关联节点', project: projectLocation, position: node.position, relatedName: node.name, catalog: { models: [{ id: 'model', name: 'Chosen model' }], skills: [{ path: 'G:/fixture/skill', name: 'Skill' }], plugins: [{ id: 'plugin@fixture', name: 'Plugin' }], errors: [] }, loading: false, busy: false, onClose() {}, onReload() {}, async onSave() {} }));
-  for (const label of ['节点名称', '职责与指令', 'Chosen model', 'Skill', 'Plugin', '关联条件', '创建关联节点']) assert(html.includes(label));
-});
 test('model choices require a concrete catalog or saved model and show discovery gaps', () => {
   const catalog = { models: [{ id: 'other', name: 'Other model' }, { id: 'default-id', name: 'Actual default', isDefault: true }], skills: [], plugins: [], errors: [] };
-  const html = renderToStaticMarkup(createElement(CapabilityFields, { node: { ...node, model: null }, catalog, onChange() {} }));
+  const html = renderToStaticMarkup(createElement(CapabilityFields, { session: { ...session, model: null }, catalog, onChange() {} }));
   assert.doesNotMatch(html, /原生默认/);
   assert.match(html, /<select[^>]*required=""/);
   assert.match(html, /<option value="" disabled="" hidden="" selected="">选择模型<\/option>/);
   assert.match(html, /<option value="default-id">Actual default · 默认<\/option>/);
-  const saved = renderToStaticMarkup(createElement(CapabilityFields, { node: { ...node, model: 'saved-id' }, catalog, onChange() {} }));
+  const saved = renderToStaticMarkup(createElement(CapabilityFields, { session: { ...session, model: 'saved-id' }, catalog, onChange() {} }));
   assert.match(saved, /<option value="saved-id" selected="">saved-id<\/option>/);
-  const offline = renderToStaticMarkup(createElement(CapabilityFields, { node: { ...node, model: null }, catalog: null, onChange() {} }));
+  const offline = renderToStaticMarkup(createElement(CapabilityFields, { session: { ...session, model: null }, catalog: null, onChange() {} }));
   assert.doesNotMatch(offline, /<select[^>]*disabled=""/);
   assert.doesNotMatch(offline, /原生默认/);
   assert.match(offline, /未获取到可用模型/);
-  const loading = renderToStaticMarkup(createElement(CapabilityFields, { node: { ...node, model: null }, catalog: null, loading: true, onChange() {} }));
+  const loading = renderToStaticMarkup(createElement(CapabilityFields, { session: { ...session, model: null }, catalog: null, loading: true, onChange() {} }));
   assert.match(loading, /正在读取模型/);
 });
 
-test('node configuration omits plan and runtime status while exposing capability choices and errors', () => {
-  const html = renderToStaticMarkup(createElement(CapabilityFields, { node, catalog: {
-    models: [], skills: [], plugins: [], errors: ['GitNexus 尚未发现'],
-    mcpServers: [{ name: 'browser', status: 'connected', toolCount: 3 }, { name: 'gitnexus', status: 'failed', toolCount: 0 }],
-    hooks: [{ eventName: 'Stop', enabled: true, trustStatus: 'untrusted', key: 'hook', sourcePath: 'G:/internal/hooks.json', currentHash: 'hash' }],
-  }, onChange() {}, onReload() {} }));
-  for (const text of ['GitNexus 尚未发现', 'Skills', '插件', '节点协作工具', '刷新可用能力']) assert(html.includes(text));
+test('session configuration omits internal MCP and hook status while exposing capability choices and errors', () => {
+  const html = renderToStaticMarkup(createElement(CapabilityFields, {
+    session,
+    catalog: {
+      models: [], skills: [], plugins: [], errors: ['GitNexus 尚未发现'],
+      mcpServers: [{ name: 'browser', status: 'connected', toolCount: 3 }, { name: 'gitnexus', status: 'failed', toolCount: 0 }],
+      hooks: [{ eventName: 'Stop', enabled: true, trustStatus: 'untrusted', key: 'hook', sourcePath: 'G:/internal/hooks.json', currentHash: 'hash' }],
+    },
+    onChange() {},
+    onReload() {},
+  }));
+  for (const text of ['GitNexus 尚未发现', 'Skills', '插件', '会话工具', '刷新可用能力']) assert(html.includes(text), text);
   assert.doesNotMatch(html, /计划 ID|节点使用的技能与插件|MCP 与 hooks 状态|browser|本轮结束|待信任|G:\/internal\/hooks.json|hash/);
-  const config = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node: { ...node, planId: 'mvp-001' }, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
-  assert.doesNotMatch(config, /计划 ID|mvp-001|MCP 与 hooks 状态/);
-  const creation = renderToStaticMarkup(createElement(NewNodeDialog, { title: '新增节点', project: projectLocation, position: node.position, catalog: null, loading: false, busy: false, onClose() {}, onReload() {}, async onSave() {} }));
-  assert.doesNotMatch(creation, /原生默认|计划 ID|节点使用的技能与插件|MCP 与 hooks 状态/);
+  const config = renderToStaticMarkup(createElement(SessionConfig, { project: projectLocation, session, tasks: [], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+  assert.doesNotMatch(config, /计划 ID|MCP 与 hooks 状态/);
 });
 
 test('pending and reconciliation tasks keep configuration editable and explain automatic save deferral', () => {
-  for (const status of ['running', 'paused', 'queued', 'waiting_source', 'needs_reconciliation'] as const) {
-    const html = renderToStaticMarkup(createElement(NodeConfig, { project: projectLocation, node, tasks: [{ nodeId: node.id, status } as TaskView], saving: false, saveFailed: false, onRetry() {}, onDraftChange() {} }));
+  for (const status of ['running', 'paused', 'queued', 'waiting_review', 'needs_reconciliation'] as const) {
+    const html = renderToStaticMarkup(createElement(SessionConfig, {
+      project: projectLocation,
+      session,
+      tasks: [makeTask(status)],
+      saving: false,
+      saveFailed: false,
+      onRetry() {},
+      onDraftChange() {},
+    }));
     assert.doesNotMatch(html, /<button[^>]*>保存配置/);
     assert.match(html, /后自动保存配置/);
     assert.match(html, /<input required="" maxLength="80" value="Source"/);
     assert.match(html, /可继续编辑/);
   }
-});
-test('canvas edges come only from saved conditions and preserve independent routes and editing', () => {
-  const nodes = [node, { ...node, id: 'target' }];
-  const definition = (id: string, sourceNodeId: string, targetNodeId: string): WorkflowEdge => ({ id, sourceNodeId, targetNodeId, condition: id, revision: 1 });
-  const definitions = [definition('forward', 'source', 'target'), definition('alternate', 'source', 'target'), definition('return', 'target', 'source'), definition('missing', 'missing', 'source')];
-  let edited: WorkflowEdge | undefined;
-  const onEdit = (edge: WorkflowEdge) => { edited = edge; };
-  assert.deepEqual(toWorkflowEdges([], nodes, onEdit), []);
-  const edges = toWorkflowEdges(definitions, nodes, onEdit);
-  assert.deepEqual(edges.map(edge => edge.id), ['definition:forward', 'definition:alternate', 'definition:return']);
-  assert.ok(edges.every(edge => edge.type === 'condition'));
-  assert.deepEqual(edges[2].data!.definition, definitions[2]);
-  (edges[2].data!.onEdit as typeof onEdit)(definitions[2]);
-  assert.equal(edited, definitions[2]);
-});
-
-test('selecting a node colors incoming and outgoing edges without fading others or changing the saved graph', () => {
-  const nodes = [node, { ...node, id: 'target' }, { ...node, id: 'other' }];
-  const definitions: WorkflowEdge[] = [
-    { id: 'out', sourceNodeId: 'source', targetNodeId: 'target', condition: 'forward', revision: 1 },
-    { id: 'in', sourceNodeId: 'other', targetNodeId: 'source', condition: 'return', revision: 1 },
-    { id: 'unrelated', sourceNodeId: 'target', targetNodeId: 'other', condition: 'other work', revision: 1 },
-  ];
-  const before = structuredClone(definitions);
-  const selected = toWorkflowEdges(definitions, nodes, () => {}, 'source');
-  assert.deepEqual(selected.map(edge => edge.data!.highlighted), [true, true, false]);
-  assert.deepEqual(selected.map(edge => edge.style!.opacity), [1, 1, 1]);
-  assert.deepEqual(selected.map(edge => edge.style!.stroke), ['var(--theme-accent,#2563eb)', 'var(--theme-accent,#2563eb)', 'var(--theme-faint,#888888)']);
-  assert.deepEqual(selected[2].style, toWorkflowEdges(definitions, nodes, () => {})[2].style);
-  assert.deepEqual(selected[2].markerEnd, toWorkflowEdges(definitions, nodes, () => {})[2].markerEnd);
-  assert(selected[0].style!.strokeWidth! > selected[2].style!.strokeWidth!);
-  const switched = toWorkflowEdges(definitions, nodes, () => {}, 'target');
-  assert.deepEqual(switched.map(edge => edge.data!.highlighted), [true, false, true]);
-  assert.deepEqual(switched.map(edge => edge.style!.opacity), [1, 1, 1]);
-  assert.equal(switched[1].style!.stroke, 'var(--theme-faint,#888888)');
-  assert.deepEqual(definitions, before);
 });

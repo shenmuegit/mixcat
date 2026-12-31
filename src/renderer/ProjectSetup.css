@@ -10,7 +10,7 @@
   animation: project-dialog-enter 160ms ease-out both;
 }
 
-.project-create-dialog { --project-dialog-width: 640px; }
+.project-create-dialog { --project-dialog-width: 480px; }
 .project-home .page-heading h1,
 .project-create-dialog .modal-heading h2 { font-size: 24px; line-height: 32px; font-weight: 600; }
 .project-home :is(.page-heading, .empty-workspace) > .button { font-size: 14px; line-height: 20px; font-weight: 600; }
@@ -49,7 +49,7 @@
   gap: 12px;
 }
 
-.modal :is(.project-create-body, .template-setup) {
+.modal .project-create-body {
   min-height: 0;
   overflow-y: auto;
   margin: -4px;
@@ -64,17 +64,6 @@
 .project-create-form .modal-actions .button.primary,
 .session-pane .composer-bottom .session-send { font-weight: 600; }
 .project-dialog [role=alert] { max-height: 80px; overflow: auto; overflow-wrap: anywhere; }
-.template-setup-dialog { --project-dialog-width: 528px; }
-.modal .template-setup { overscroll-behavior-y: contain; overflow-wrap: anywhere; }
-.template-setup-dialog .progress-steps-body { max-block-size: none; overflow: visible; }
-.template-setup-dialog .template-setup > [role=alert] { max-height: none; overflow: visible; white-space: pre-wrap; }
-.template-setup-dialog > .modal-actions {
-  flex: none;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 16px;
-  padding-top: 12px;
-}
 
 .project-create-field,
 .form-stack .node-name-field {
@@ -83,8 +72,7 @@
 }
 
 .project-create-field > label,
-.node-name-field > .field-label,
-.template-choices > legend {
+.node-name-field > .field-label {
   color: var(--theme-text);
   font-size: 14px;
   font-weight: 550;

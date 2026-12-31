@@ -55,14 +55,14 @@ export function IssueBoardDetail({
       {issue.reason && <div className="issue-board-history"><h4>处理说明</h4><p>{issue.reason}</p></div>}
       {!edit
         ? <button type="button" className="review-button" data-board-start-edit onClick={() => onEdit({
-          issueId: issue.id, expectedRevision: issue.revision, destination: issue.status === 'closed' ? 'todo' : issue.status, reason: '',
+          issueId: issue.id, expectedRevision: issue.revision, destination: issue.status, reason: '',
         })}>更改状态</button>
         : <form className="issue-board-move-form" aria-label="更改 Issue 状态" aria-busy={saving} onSubmit={onSubmit}>
           <label>目标状态
             <select className="review-button" aria-describedby={block ? `${id}-guard` : undefined}
               value={edit.destination} disabled={saving}
               onChange={event => onEdit({ ...edit, destination: event.target.value as IssueBoardStatus })}>
-              {issueBoardStatuses.map(status => <option value={status} key={status} disabled={status === 'closed'}>{issueBoardLabels[status]}</option>)}
+              {issueBoardStatuses.map(status => <option value={status} key={status}>{issueBoardLabels[status]}</option>)}
             </select>
           </label>
           {block && <div className="issue-board-guard">

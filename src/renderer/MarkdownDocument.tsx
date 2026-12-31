@@ -118,7 +118,7 @@ export function MarkdownDocument(input: MarkdownDocumentProps) {
       autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 0, defaultKeymap: false, icons: false,
         addToOptions: [{ position: 20, render(option) {
           const kind = option.type;
-          return kind === 'document' || kind === 'issue' || kind === 'todo' ? projectReferenceIconElement(kind) : null;
+          return kind === 'document' || kind === 'issue' ? projectReferenceIconElement(kind) : null;
         } }] }),
       mode.current.of(readOnly()), headings.current.of(previewHeadingPrefix.of(props.current.editing ? props.current.headingPrefix ?? '' : '')),
       livePreview, mountLivePreview(mount.current), previewReferenceProject.of(props.current.referenceProjectId ?? ''),

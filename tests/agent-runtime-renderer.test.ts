@@ -6,13 +6,13 @@ import { Settings } from '../src/renderer/App.js';
 import { FeedCollection } from '../src/renderer/FeedCollection.js';
 import { FeedCollectionList } from '../src/renderer/FeedCollectionList.js';
 import { HumanReviews } from '../src/renderer/HumanReviews.js';
-import { NewNodeDialog } from '../src/renderer/NodeSettings.js';
 import { NativeRequestCard } from '../src/renderer/NativeRequests.js';
 import { SessionPane } from '../src/renderer/SessionPane.js';
+import { CapabilityFields } from '../src/renderer/SessionSettings.js';
 import { acpPermissionOptions, classifyNativeRequest } from '../src/shared/native-requests.js';
 import { mergeUpdate } from '../src/shared/snapshots.js';
 import type { FeedCollectionDetail } from '../src/shared/feed.js';
-import type { AgentRuntimeState, AppSnapshot, HumanReviewView, NodeView, ProjectSnapshot } from '../src/shared/types.js';
+import type { AgentRuntimeState, AppSnapshot, HumanReviewView, ProjectSnapshot, SessionView } from '../src/shared/types.js';
 
 const runtimeState: AgentRuntimeState = {
   active: 'antigravity',
@@ -122,20 +122,17 @@ test('Feed and Project UI adapt labels and disable Codex-only Notion when Antigr
   const review: HumanReviewView = {
     id: 'rev-1',
     projectId: 'p1',
-    checkpointId: 'q-1',
-    checkpointRevision: 1,
     version: 1,
     requestId: 'req-1',
-    nodeId: 'node-1',
+    sessionId: 'session-1',
     taskId: 'task-1',
-    threadId: 'acp-session-1',
+    nativeThreadId: 'acp-session-1',
     turnId: 'acp-turn-1',
     callId: 'call-1',
     title: '请确认方向',
     content: '继续执行吗？',
     attachments: [],
     sourceFiles: [],
-    upstreamDependencies: [],
     bundleHash: 'abc',
     status: 'pending',
     createdAt: '2026-12-29T10:00:00Z',
@@ -145,10 +142,9 @@ test('Feed and Project UI adapt labels and disable Codex-only Notion when Antigr
   };
   const reviewHtml = renderToStaticMarkup(createElement(HumanReviews, {
     project: { id: 'p1', name: 'ACP 项目', root: 'G:/fixture', status: 'running', mode: 'antigravity', updatedAt: '' },
-    policy: { revision: 1, checkpoints: [] },
     reviews: [review],
     tasks: [],
-    nodes: [{ id: 'node-1', name: '审查节点' }],
+    sessions: [{ id: 'session-1', name: '审查会话' }],
     execute: async () => null,
     onOpen() {},
     onError() {},
@@ -156,10 +152,18 @@ test('Feed and Project UI adapt labels and disable Codex-only Notion when Antigr
   assert.match(reviewHtml, /Antigravity 向你提问/);
   assert.doesNotMatch(reviewHtml, /Codex 向你提问/);
 
-  const newNodeHtml = renderToStaticMarkup(createElement(NewNodeDialog, {
-    title: '新增节点',
-    project: { name: 'ACP 项目', root: 'G:/fixture', mode: 'antigravity' },
-    position: { x: 0, y: 0 },
+  const capabilityHtml = renderToStaticMarkup(createElement(CapabilityFields, {
+    session: {
+      id: 'session-1',
+      kind: 'chat',
+      primaryIssueId: null,
+      name: '审查会话',
+      instructions: '',
+      tools: ['get_project_context'],
+      model: null,
+      skills: [],
+      plugins: [],
+    },
     catalog: {
       models: [{ id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', isDefault: true }],
       skills: [],
@@ -167,21 +171,18 @@ test('Feed and Project UI adapt labels and disable Codex-only Notion when Antigr
       errors: [],
     },
     loading: false,
-    busy: false,
     onReload() {},
-    onClose() {},
-    onSave: async () => {},
+    onChange() {},
   }));
-  assert.match(newNodeHtml, /Gemini 2\.5 Pro · 默认/);
-  assert.doesNotMatch(newNodeHtml, /Codex 模型目录/);
+  assert.match(capabilityHtml, /Gemini 2\.5 Pro · 默认/);
+  assert.doesNotMatch(capabilityHtml, /Codex 模型目录/);
 });
 
 test('mergeUpdate preserves agentRuntime across delta updates', () => {
   const project: ProjectSnapshot = {
     project: { id: 'p1', name: 'Demo', root: 'G:/fixture', status: 'idle', mode: 'antigravity', updatedAt: '' },
-    nodes: [],
+    sessions: [],
     tasks: [],
-    handoffs: [],
     activities: [],
     conversation: [],
   };
@@ -244,28 +245,29 @@ test('ACP permission requests classify cleanly and render agent name and adverti
 });
 
 test('SessionPane renders Antigravity native project and pending ACP permission request without Codex dead ends', () => {
-  const node: NodeView = {
-    id: 'node-1',
-    name: '审查节点',
+  const session: SessionView = {
+    id: 'session-1',
+    kind: 'chat',
+    primaryIssueId: null,
+    name: '审查会话',
     instructions: '检查代码',
-    tools: ['get_project_context', 'complete_task'],
-    resultSchema: {},
-    position: { x: 0, y: 0 },
+    tools: ['get_project_context'],
     revision: 1,
-    threadId: 'acp-session-1',
+    nativeThreadId: 'acp-session-1',
     status: 'running',
+    createdAt: '2026-12-29T10:00:00Z',
+    updatedAt: '2026-12-29T10:00:00Z',
   };
   const snapshot: ProjectSnapshot = {
     project: { id: 'p1', name: 'ACP 项目', root: 'G:/fixture', status: 'running', mode: 'antigravity', updatedAt: '' },
-    nodes: [node],
+    sessions: [session],
     tasks: [],
-    handoffs: [],
     activities: [],
     conversation: [],
     requests: [{
       key: 'req-acp-1',
       projectId: 'p1',
-      nodeId: 'node-1',
+      sessionId: 'session-1',
       id: 'acp-perm-1',
       method: 'acp/requestPermission',
       params: {
@@ -280,7 +282,7 @@ test('SessionPane renders Antigravity native project and pending ACP permission 
     snapshot,
     runtime: { mode: 'antigravity', connected: true, authenticated: true, accountLabel: null, error: null },
     execute: async () => null,
-    nodeId: 'node-1',
+    sessionId: 'session-1',
     busy: false,
     error: null,
     onError: () => {},

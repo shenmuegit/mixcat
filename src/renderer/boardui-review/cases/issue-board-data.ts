@@ -1,11 +1,11 @@
 import type { IssueType, ItemStatus } from '../../../shared/project-items';
 
-export const issueBoardStatuses = ['todo', 'doing', 'blocked', 'done', 'canceled', 'closed'] as const satisfies readonly ItemStatus[];
+export const issueBoardStatuses = ['open', 'doing', 'blocked', 'done', 'canceled'] as const satisfies readonly ItemStatus[];
 export type IssueBoardStatus = typeof issueBoardStatuses[number];
 export type IssueBoardSort = 'position' | 'updated' | 'number';
 
 export const issueBoardLabels: Record<IssueBoardStatus, string> = {
-  todo: '待处理', doing: '进行中', blocked: '阻塞', done: '已完成', canceled: '已取消', closed: '历史已关闭',
+  open: '待处理', doing: '进行中', blocked: '阻塞', done: '已完成', canceled: '已取消',
 };
 
 export const issueBoardTypeLabels: Record<IssueType, string> = {
@@ -28,14 +28,14 @@ export interface BoardIssue {
 
 type FixtureRow = readonly [number: string, title: string, status: IssueBoardStatus, type: IssueType, parent?: string, description?: string];
 const rows: readonly FixtureRow[] = [
-  ['I-101', '整理桌面发布清单', 'todo', 'task', undefined, '汇总本次桌面发布的安装、升级和运行记录验收，完成后将检查结果写入发布说明。'],
-  ['I-102', '补齐签名与安装说明', 'todo', 'task', 'I-101'],
-  ['I-104', '检查重新打开后的选中节点', 'todo', 'bug', 'I-101'],
-  ['I-113', '核对运行记录的文件路径', 'todo', 'task', 'I-101'],
-  ['I-114', '写明包下载的校验方式', 'todo', 'enhancement', 'I-101'],
-  ['I-110', '检查窄窗下的表头', 'todo', 'bug'],
-  ['I-111', '补写分支合并说明', 'todo', 'task'],
-  ['I-112', '记录已知的更新限制', 'todo', 'task'],
+  ['I-101', '整理桌面发布清单', 'open', 'task', undefined, '汇总本次桌面发布的安装、升级和运行记录验收，完成后将检查结果写入发布说明。'],
+  ['I-102', '补齐签名与安装说明', 'open', 'task', 'I-101'],
+  ['I-104', '检查重新打开后的选中节点', 'open', 'bug', 'I-101'],
+  ['I-113', '核对运行记录的文件路径', 'open', 'task', 'I-101'],
+  ['I-114', '写明包下载的校验方式', 'open', 'enhancement', 'I-101'],
+  ['I-110', '检查窄窗下的表头', 'open', 'bug'],
+  ['I-111', '补写分支合并说明', 'open', 'task'],
+  ['I-112', '记录已知的更新限制', 'open', 'task'],
   ['I-201', '验证桌面快捷键', 'doing', 'task', 'I-101'],
   ['I-202', '核对正式构建编号', 'doing', 'task', 'I-101'],
   ['I-203', '对照升级前后的项目列表', 'doing', 'task', 'I-101'],
@@ -55,8 +55,8 @@ const rows: readonly FixtureRow[] = [
   ['I-401', '验证安装后首次启动', 'done', 'task'],
   ['I-402', '校验已归档的运行结果', 'done', 'task', 'I-401'],
   ['I-501', '评估额外的通知入口', 'canceled', 'requirement'],
-  ['I-601', '关闭上期发布跟踪', 'closed', 'task', undefined, '保留旧版记录及其工作项。需要继续工作时，先明确重开上期跟踪。'],
-  ['T-014', '复核上期的安装校验单', 'closed', 'task', 'I-601', '已有的历史任务沿用原 T- 编号。'],
+  ['I-601', '关闭上期发布跟踪', 'done', 'task', undefined, '保留旧版记录及其工作项。需要继续工作时，先明确重开上期跟踪。'],
+  ['I-602', '复核上期的安装校验单', 'done', 'task', 'I-601', '按上期发布周期归档校验记录。'],
 ];
 
 export const reviewIssues: readonly BoardIssue[] = rows.map(([number, title, status, type, parentId, description], position) => ({
@@ -64,7 +64,7 @@ export const reviewIssues: readonly BoardIssue[] = rows.map(([number, title, sta
   updatedAt: `2026-12-02T${position % 2 === 0 ? '10' : '09'}:${String(position * 2).padStart(2, '0')}:00+08:00`,
   revision: 1,
   description,
-  reason: status === 'done' ? '发布验证已记录。' : status === 'canceled' ? '与现有通知入口合并。' : status === 'closed' ? '按原发布周期关闭。' : undefined,
+  reason: status === 'done' ? '发布验证已记录。' : status === 'canceled' ? '与现有通知入口合并。' : undefined,
 }));
 
 export function issueBoardAncestors(issue: BoardIssue, issues: readonly BoardIssue[]) {
@@ -103,7 +103,7 @@ export function issueBoardTree(issues: readonly BoardIssue[], filter: IssueBoard
 }
 
 function ended(status: IssueBoardStatus) {
-  return status === 'done' || status === 'canceled' || status === 'closed';
+  return status === 'done' || status === 'canceled';
 }
 
 export function issueMoveNeedsReason(issue: BoardIssue, destination: IssueBoardStatus) {
@@ -111,7 +111,6 @@ export function issueMoveNeedsReason(issue: BoardIssue, destination: IssueBoardS
 }
 
 export function issueMoveBlock(issue: BoardIssue, destination: IssueBoardStatus, issues: readonly BoardIssue[]) {
-  if (destination === 'closed') return { message: '历史已关闭仅用于保留旧记录，不能作为迁移目标。' };
   if (destination === issue.status) return { message: '请选择一个不同状态。' };
   if (ended(destination) && issues.some(item => !ended(item.status) && issueBoardAncestors(item, issues).some(parent => parent.id === issue.id))) {
     return { message: '父 Issue 还有未结束的子项。请先处理子项，再完成或取消父 Issue。' };
