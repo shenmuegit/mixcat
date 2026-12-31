@@ -1,4 +1,4 @@
-//! Only authenticated engine replies may establish a project or a node scope.
+//! Only authenticated engine replies may establish a project or a session scope.
 use serde_json::Value;
 use std::sync::Arc;
 use std::{
@@ -9,7 +9,7 @@ use std::{
 #[derive(Clone, Default)]
 pub struct Project {
     pub root: PathBuf,
-    pub nodes: HashSet<String>,
+    pub sessions: HashSet<String>,
 }
 #[derive(Clone, Default)]
 pub struct ProjectScope {
@@ -73,10 +73,10 @@ impl ProjectScope {
             if selected["project"]["root"].as_str()? != project.root.to_str()? {
                 return None;
             }
-            project.nodes = selected["nodes"]
+            project.sessions = selected["sessions"]
                 .as_array()?
                 .iter()
-                .filter_map(|n| n["id"].as_str().map(String::from))
+                .filter_map(|s| s["id"].as_str().map(String::from))
                 .collect();
             Some(id.into())
         });
@@ -84,9 +84,9 @@ impl ProjectScope {
         self.version = version;
         true
     }
-    pub fn known_node(&self, project: &str, node: &str) -> Option<&PathBuf> {
+    pub fn known_session(&self, project: &str, session: &str) -> Option<&PathBuf> {
         let scope = self.projects.get(project)?;
-        scope.nodes.contains(node).then_some(&scope.root)
+        scope.sessions.contains(session).then_some(&scope.root)
     }
 }
 impl Workbench {
@@ -94,14 +94,14 @@ impl Workbench {
         Arc::make_mut(&mut self.scope).accept_update(snapshot, navigating)
     }
     #[cfg(test)]
-    pub fn root(&self, project: &str, node: &str) -> Result<PathBuf, String> {
+    pub fn root(&self, project: &str, session: &str) -> Result<PathBuf, String> {
         if self.scope.selected.as_deref() != Some(project) {
             return Err("项目已切换。".into());
         }
         self.scope
-            .known_node(project, node)
+            .known_session(project, session)
             .cloned()
-            .ok_or("面板必须属于已打开项目的会话节点。".into())
+            .ok_or("面板必须属于已打开项目的执行会话。".into())
     }
     pub fn dirty(&mut self, id: &str, value: bool) -> Result<(), String> {
         if value {
@@ -124,22 +124,25 @@ mod tests {
     use serde_json::json;
     fn snapshot(id: &str, version: u64) -> Value {
         let project = json!({"id":id,"root":format!("project-{id}")});
-        json!({"generation":4,"revision":version,"projects":[{"id":"a","root":"project-a"},{"id":"b","root":"project-b"}],"selected":{"project":project,"nodes":[{"id":"node"}]}})
+        json!({"generation":4,"revision":version,"projects":[{"id":"a","root":"project-a"},{"id":"b","root":"project-b"}],"selected":{"project":project,"sessions":[{"id":"session"}]}})
     }
     #[test]
-    fn project_selection_rejects_stale_snapshots_and_closed_node_handles() {
+    fn project_selection_rejects_stale_snapshots_and_closed_session_handles() {
         let mut state = Workbench::default();
         state.accept_update(&snapshot("a", 1), true);
-        assert_eq!(state.root("a", "node").unwrap(), PathBuf::from("project-a"));
-        assert!(state.root("b", "node").is_err());
+        assert_eq!(
+            state.root("a", "session").unwrap(),
+            PathBuf::from("project-a")
+        );
+        assert!(state.root("b", "session").is_err());
         state.accept_update(&snapshot("b", 3), true);
         state.accept_update(&snapshot("a", 2), true);
-        assert!(state.root("a", "node").is_err());
-        assert!(state.root("b", "node").is_ok());
+        assert!(state.root("a", "session").is_err());
+        assert!(state.root("b", "session").is_ok());
         let mut removed = snapshot("b", 4);
-        removed["selected"]["nodes"] = json!([]);
+        removed["selected"]["sessions"] = json!([]);
         state.accept_update(&removed, true);
-        assert!(state.root("b", "node").is_err());
+        assert!(state.root("b", "session").is_err());
     }
     #[test]
     fn late_updates_for_a_previous_project_cannot_change_the_active_panel_scope() {
@@ -148,10 +151,10 @@ mod tests {
         // A poll made before navigation can return the old project's snapshot
         // at a newer global revision. A project item request can do the same.
         assert!(!state.accept_update(&snapshot("a", 4), false));
-        assert!(state.root("b", "node").is_ok());
+        assert!(state.root("b", "session").is_ok());
         assert!(state.accept_update(&snapshot("b", 4), false));
         assert!(state.accept_update(&snapshot("a", 5), true));
-        assert!(state.root("a", "node").is_ok());
+        assert!(state.root("a", "session").is_ok());
         assert!(!state.accept_update(&snapshot("b", 4), true));
     }
     #[test]
@@ -160,7 +163,7 @@ mod tests {
         let mut available = snapshot("a", 1);
         available["projects"][0]["unavailable"] = json!(false);
         assert!(state.accept_update(&available, true));
-        assert!(state.root("a", "node").is_ok());
+        assert!(state.root("a", "session").is_ok());
     }
     #[test]
     fn closing_prompts_cover_feed_notes_canvas_and_registered_projects() {

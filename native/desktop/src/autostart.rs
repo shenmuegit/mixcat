@@ -1,5 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 #[cfg(any(target_os = "macos", test))]
+#[cfg_attr(all(test, not(target_os = "macos")), allow(dead_code))]
 #[path = "autostart/macos.rs"]
 pub mod macos;
 #[cfg(windows)]
@@ -70,6 +71,7 @@ impl Login {
         ]
     }
     #[cfg(any(target_os = "macos", test))]
+    #[cfg_attr(all(test, not(target_os = "macos")), allow(dead_code))]
     pub fn arguments(&self) -> Vec<&str> {
         let mut args = self.base_arguments().to_vec();
         if let Some(cli) = &self.codex {

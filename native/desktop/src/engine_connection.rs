@@ -146,7 +146,6 @@ fn exchange(endpoint: &Endpoint, request: Value, timeout: Duration) -> Result<Va
 fn project_command(endpoint: &Endpoint, envelope: Value) -> Result<Value, String> {
     let id = application(&envelope)?;
     let deadline = match envelope["command"]["type"].as_str() {
-        Some("template_setup" | "configure_template") => Duration::from_secs(900),
         Some("snapshot") => IO_TIMEOUT,
         _ => Duration::from_secs(90),
     };
@@ -241,11 +240,9 @@ pub async fn engine_command(
     let connection = state.inner().clone();
     let background =
         envelope["command"]["type"] == "snapshot" && envelope["command"]["background"] == true;
-    let navigating = matches!(
-        envelope["command"]["type"].as_str(),
-        Some("create_demo" | "create_project")
-    ) || (envelope["command"]["type"] == "snapshot"
-        && envelope["command"]["projectId"].is_string());
+    let navigating = envelope["command"]["type"] == "create_project"
+        || (envelope["command"]["type"] == "snapshot"
+            && envelope["command"]["projectId"].is_string());
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mut reply = project_command(&connection.endpoint()?, envelope)?;
         crate::shell::login(&mut reply, &connection)?;
@@ -405,13 +402,12 @@ mod tests {
             .endpoint()
             .unwrap();
         let commands = [
-            json!({"type":"start","projectId":"existing","nodeId":"node","mode":"codex","instruction":"Continue"}),
-            json!({"type":"send_message","projectId":"existing","nodeId":"node","mode":"codex","input":[{"type":"text","text":"Original input"}]}),
-            json!({"type":"pause","projectId":"existing"}),
-            json!({"type":"pause_node","projectId":"existing","nodeId":"node"}),
-            json!({"type":"resume","projectId":"existing"}),
-            json!({"type":"resume_node","projectId":"existing","nodeId":"node"}),
-            json!({"type":"stop","projectId":"existing"}),
+            json!({"type":"start","projectId":"existing","sessionId":"session","mode":"codex","instruction":"Continue"}),
+            json!({"type":"send_message","projectId":"existing","sessionId":"session","mode":"codex","input":[{"type":"text","text":"Original input"}]}),
+            json!({"type":"send_message","projectId":"existing","issueId":"issue-1","mode":"codex","input":[{"type":"text","text":"Issue input"}]}),
+            json!({"type":"pause_session","projectId":"existing","sessionId":"session"}),
+            json!({"type":"resume_session","projectId":"existing","sessionId":"session"}),
+            json!({"type":"stop_session","projectId":"existing","sessionId":"session"}),
         ];
         let expected = commands.clone();
         let server =

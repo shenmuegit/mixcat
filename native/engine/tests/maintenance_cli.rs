@@ -14,7 +14,7 @@ fn fixture() -> PathBuf {
                 .as_nanos()
         ));
     fs::create_dir_all(root.join(".mixcat/state")).unwrap();
-    fs::write(root.join(".mixcat/state/workflow.sqlite"), []).unwrap();
+    fs::write(root.join(".mixcat/state/project.sqlite"), []).unwrap();
     protocol::canonical(&root).unwrap()
 }
 #[test]

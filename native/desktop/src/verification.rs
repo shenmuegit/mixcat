@@ -192,10 +192,11 @@ pub async fn verification_panel(
             .and_then(|path| path.parent())
             .ok_or("Missing verification session")?;
         let root = session.join("workbench/项目 空间");
-        let node =
-            std::env::var("MIXCAT_VERIFY_AUDIO_NODE").map_err(|_| "Missing audio fixture node")?;
+        let session_id = std::env::var("MIXCAT_VERIFY_AUDIO_SESSION")
+            .or_else(|_| std::env::var("MIXCAT_VERIFY_AUDIO_NODE"))
+            .map_err(|_| "Missing audio fixture session")?;
         let imported =
-            crate::panels::files::import_attachment(&root, &root.join("sound.wav"), &node)?;
+            crate::panels::files::import_attachment(&root, &root.join("sound.wav"), &session_id)?;
         return Ok(
             json!({"origin":format!("http://127.0.0.1:{port}"),"artifact":imported["mixcatAttachment"]["artifact_id"]}),
         );

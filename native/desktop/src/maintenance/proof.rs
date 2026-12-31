@@ -90,8 +90,8 @@ pub fn receipts(
                 .map_err(|e| e.to_string())?;
             let actor = &intent["actor"];
             if actor["kind"] == "codex"
-                && actor["nodeId"] == "comfy-assistant"
-                && actor["threadId"] == task["threadId"]
+                && actor["sessionId"] == "comfy-assistant"
+                && actor["nativeThreadId"] == task["nativeThreadId"]
                 && actor["turnId"] == task["turnId"]
                 && actor["callId"].as_str().is_some_and(|s| !s.is_empty())
             {
@@ -228,7 +228,7 @@ pub fn task(state: &Value, id: &str) -> Result<Option<Value>, String> {
         .ok_or("模型任务已从快照中消失。")?;
     match task["status"].as_str() {
         Some("completed") => {
-            if ["threadId", "turnId"]
+            if ["nativeThreadId", "turnId"]
                 .iter()
                 .any(|key| !task[key].as_str().is_some_and(|v| !v.is_empty()))
             {
@@ -257,4 +257,96 @@ fn check(path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn proof_validates_comfy_assistant_session_id_and_native_thread_id() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.runtime/verification/desktop-model-proof")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir_all(root.join(".mixcat/comfy/workflows")).unwrap();
+        let graph = b"{\"nodes\":[]}";
+        let hash = format!("{:x}", Sha256::digest(graph));
+        fs::write(
+            root.join(format!(".mixcat/comfy/workflows/{hash}.json")),
+            graph,
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(root.join(".mixcat/comfy/state.sqlite")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE metadata(id INTEGER,project_id TEXT);
+             INSERT INTO metadata VALUES(1,'p');
+             CREATE TABLE operations(request_id TEXT,kind TEXT,body TEXT,intent TEXT);",
+        )
+        .unwrap();
+        let edit = json!({
+            "status":"committed",
+            "result":{"requestId":"edit","observation":{"projectId":"p"},"beforeVersionId":hash,"afterVersionId":hash}
+        });
+        db.execute(
+            "INSERT INTO operations VALUES('edit','edit',?,NULL)",
+            [edit.to_string()],
+        )
+        .unwrap();
+        let run = json!({
+            "status":"committed",
+            "result":{"id":"run","requestId":"queue","promptId":"prompt"}
+        });
+        let intent = json!({
+            "runId":"run",
+            "payload":{"prompt_id":"prompt"},
+            "actor":{
+                "kind":"codex",
+                "sessionId":"comfy-assistant",
+                "nativeThreadId":"thread-1",
+                "turnId":"turn-1",
+                "callId":"call-1"
+            }
+        });
+        db.execute(
+            "INSERT INTO operations VALUES('queue','run',?,?)",
+            [run.to_string(), intent.to_string()],
+        )
+        .unwrap();
+
+        let completed_state = json!({
+            "requests": [],
+            "tasks": [{
+                "id": "t-1",
+                "sessionId": "comfy-assistant",
+                "status": "completed",
+                "nativeThreadId": "thread-1",
+                "turnId": "turn-1"
+            }]
+        });
+        let verified_task = task(&completed_state, "t-1").unwrap().unwrap();
+        let captured = receipts(&root, "p", &verified_task, &[]).unwrap();
+        assert_eq!(
+            captured["run"]["submission"]["actor"]["sessionId"],
+            "comfy-assistant"
+        );
+
+        let legacy_thread_state = json!({
+            "requests": [],
+            "tasks": [{
+                "id": "t-legacy",
+                "status": "completed",
+                "threadId": "thread-1",
+                "turnId": "turn-1"
+            }]
+        });
+        assert!(task(&legacy_thread_state, "t-legacy").is_err());
+    }
 }

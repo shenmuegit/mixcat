@@ -171,11 +171,11 @@ fn update(model: &Weak<Mutex<Model>>, id: &str, view: &Webview, patch: Value) {
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let node = entry.panel["nodeId"]
+    let session = entry.panel["sessionId"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let snapshot = state.snapshot(&project, &node);
+    let snapshot = state.snapshot(&project, &session);
     drop(state);
     notify(view.app_handle(), &snapshot);
 }
@@ -449,7 +449,7 @@ impl NativePort {
             let _ = view.close();
             return Err(error.to_string());
         }
-        // A snapshot can invalidate the node while native creation is pending.
+        // A snapshot can invalidate the session while native creation is pending.
         let stored = {
             let state = self.host.inner.lock().map_err(|_| "面板状态不可用。")?;
             if state.closed || state.entry(&id).is_none() {
@@ -465,7 +465,7 @@ impl NativePort {
         };
         if !stored {
             let _ = view.close();
-            return Err("面板所属节点已关闭。".into());
+            return Err("面板所属会话已关闭。".into());
         }
         Ok(())
     }
