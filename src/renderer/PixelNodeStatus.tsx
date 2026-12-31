@@ -1,7 +1,7 @@
-import type { NodeStatus } from '../shared/types';
+import type { SessionStatus } from '../shared/types';
 import { PixelIcon, type PixelIconName } from './PixelIcon';
 
-const statusIcons: Record<Exclude<NodeStatus, 'starting' | 'running' | 'resuming'>, PixelIconName> = {
+const statusIcons: Record<Exclude<SessionStatus, 'starting' | 'running' | 'resuming'>, PixelIconName> = {
   idle: 'idle',
   pausing: 'pause',
   paused: 'pause',
@@ -10,12 +10,14 @@ const statusIcons: Record<Exclude<NodeStatus, 'starting' | 'running' | 'resuming
   completed: 'check',
 };
 
-export function PixelNodeStatus({ value, motion }: { value: NodeStatus; motion?: 'running' | 'completed' | 'live' }) {
+export function PixelNodeStatus({ value, motion }: { value: SessionStatus; motion?: 'running' | 'completed' | 'live' }) {
   const bars = value === 'starting' || value === 'running' || value === 'resuming';
   return <span className="pixel-node-status" data-status={value} data-motion={motion} aria-hidden="true">
     {bars ? <RunningLights /> : <PixelIcon name={statusIcons[value]} />}
   </span>;
 }
+
+export const PixelSessionStatus = PixelNodeStatus;
 
 function RunningLights() {
   const lights = [4, 6, 8].map((height, index) => <rect key={height} x={2 + index * 3} y={10 - height} width="2" height={height} />);

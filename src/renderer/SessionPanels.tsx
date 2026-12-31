@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { NodePanel, PanelCommand, PanelSnapshot } from '../shared/panels';
+import type { PanelCommand, PanelSnapshot, SessionPanel } from '../shared/panels';
 
 export function panelAddress(input: string) {
   const value = input.trim();
@@ -7,11 +7,11 @@ export function panelAddress(input: string) {
   return /^[a-z][a-z\d+.-]*:/i.test(value) ? value : 'https://' + value;
 }
 
-function PanelIcon({ kind }: { kind: NodePanel['kind'] }) {
+function PanelIcon({ kind }: { kind: SessionPanel['kind'] }) {
   return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">{kind === 'browser' ? <><circle cx="10" cy="10" r="7.5" /><path d="M2.5 10h15M10 2.5c4 4 4 11 0 15-4-4-4-11 0-15Z" /></> : <path d="M5 2.5h6l4 4v11H5v-15Zm6 0v4h4M7.5 10h5m-5 3h5" />}</svg>;
 }
 
-export function NodePanels({ projectId, nodeId, visible }: { projectId: string; nodeId: string; visible: boolean }) {
+export function SessionPanels({ projectId, sessionId, visible }: { projectId: string; sessionId: string; visible: boolean }) {
   const [snapshot, setSnapshot] = useState<PanelSnapshot | null>(null);
   const [address, setAddress] = useState('');
   const [opening, setOpening] = useState<'url' | 'file' | null>(null);
@@ -24,7 +24,7 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
   const newInput = useRef<HTMLInputElement>(null);
   const [generation, setGeneration] = useState<number | null>(null);
   const alive = useRef(true);
-  const scope = { projectId, nodeId };
+  const scope = { projectId, sessionId };
   function accept(state: PanelSnapshot) {
     if (alive.current) setSnapshot(current => !current || state.revision >= current.revision ? state : current);
   }
@@ -34,7 +34,8 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
       const state = await window.mixcat.panel(value);
       if (!alive.current) return null;
       if (value.type === 'bind') setGeneration(state.generation ?? null);
-      accept(state); return state;
+      accept(state);
+      return state;
     } catch (error) {
       if (alive.current) setIssue({ text: error instanceof Error ? error.message : String(error), retry: () => void command(value) });
       return null;
@@ -49,10 +50,10 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
       if (current) setIssue({ text: String(error), retry: () => void command({ ...scope, type: 'bind' }) });
     });
     const unsubscribe = window.mixcat.subscribePanels(state => {
-      if (state.projectId === projectId && state.nodeId === nodeId) accept(state);
+      if (state.projectId === projectId && state.sessionId === sessionId) accept(state);
     });
     return () => { current = false; alive.current = false; unsubscribe(); };
-  }, [projectId, nodeId]);
+  }, [projectId, sessionId]);
   const panels = snapshot?.panels ?? [];
   const active = panels.find(panel => panel.id === snapshot?.activePanelId);
   const problem = issue?.text ?? active?.error;
@@ -65,10 +66,12 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
       const rect = frame.current?.getBoundingClientRect();
       void window.mixcat.panel({ ...scope, type: 'layout', generation, bounds: presented && active && rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null }).catch(() => {});
     };
-    const observer = new ResizeObserver(update); if (frame.current) observer.observe(frame.current);
-    update(); window.addEventListener('resize', update);
+    const observer = new ResizeObserver(update);
+    if (frame.current) observer.observe(frame.current);
+    update();
+    window.addEventListener('resize', update);
     return () => { observer.disconnect(); window.removeEventListener('resize', update); void window.mixcat.panel({ ...scope, type: 'layout', generation, bounds: null }).catch(() => {}); };
-  }, [presented, active?.id, projectId, nodeId, generation]);
+  }, [presented, active?.id, projectId, sessionId, generation]);
   function cancelOpening() { setOpening(null); (addButton.current ?? frame.current?.querySelector<HTMLButtonElement>('.panel-start button'))?.focus(); }
   async function openDraft(event: FormEvent) {
     event.preventDefault();
@@ -78,9 +81,10 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
   }
   async function pickFile() {
     if (generation === null || picking) return;
-    setIssue(null); setPicking(true);
+    setIssue(null);
+    setPicking(true);
     try {
-      const path = await window.mixcat.choosePanelFile(projectId, nodeId, generation);
+      const path = await window.mixcat.choosePanelFile(projectId, sessionId, generation);
       if (!alive.current) return;
       if (!path || await command({ ...scope, type: 'open', target: { type: 'file', path } })) setOpening(null);
     } catch (error) {
@@ -95,7 +99,7 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
       (next ?? addButton.current ?? frame.current?.querySelector<HTMLButtonElement>('.panel-start button'))?.focus();
     });
   }
-  return <section className="node-panels" aria-label="节点工作面板">
+  return <section className="node-panels" aria-label="会话工作面板">
     {panels.length > 0 && <div className="panel-tab-bar">
       <div className="panel-tabs" ref={tabs} role="tablist" aria-label="工作资源">
         {panels.map((panel, index) => <div className={panel.id === active?.id ? 'active' : ''} key={panel.id}>
@@ -104,7 +108,8 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
             event.preventDefault();
             const count = panels.length;
             const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + count) % count;
-            setOpening(null); void command({ ...scope, type: 'activate', panelId: panels[next].id });
+            setOpening(null);
+            void command({ ...scope, type: 'activate', panelId: panels[next].id });
             tabs.current?.querySelectorAll<HTMLButtonElement>('[role=tab]')[next]?.focus();
           }}><PanelIcon kind={panel.kind} /><span>{panel.title || (panel.kind === 'browser' ? '网页' : '文件')}</span>{panel.loading && <span className="panel-loading-dot" aria-label="加载中">·</span>}</button>
           <button type="button" className="icon-button panel-close" aria-label={'关闭面板 ' + panel.title} onClick={() => void closePanel(panel.id)}>×</button>
@@ -130,7 +135,7 @@ export function NodePanels({ projectId, nodeId, visible }: { projectId: string; 
     {!opening && active?.kind === 'file' && <div className="panel-file-toolbar"><PanelIcon kind="file" /><div title={active.path}><strong>{active.title}</strong><span>{active.path}</span></div><button type="button" className="icon-button" aria-label="刷新文件" title="刷新文件" onClick={() => void command({ ...scope, type: 'navigate', panelId: active.id, action: 'reload' })}>↻</button><button type="button" className="text-button" onClick={() => setOpening('file')}>打开文件</button></div>}
     {active?.loading && !problem && <progress className="panel-progress" aria-label="正在加载面板" />}
     <div className="native-panel-viewport" id="node-panel-content" role="tabpanel" aria-label={active?.title ?? '工作资源预览'} aria-busy={active?.loading ?? false} ref={frame}>
-      {problem ? <div className="panel-state panel-error-state" role="alert"><h3>无法打开面板</h3><p>{problem}</p><div><button type="button" className="button secondary" onClick={issue?.retry ?? (() => active && void command({ ...scope, type: 'navigate', panelId: active.id, action: 'reload' }))}>重试</button>{issue && active && <button type="button" className="text-button" onClick={() => { setIssue(null); setOpening(null); }}>返回当前面板</button>}</div></div> : !active && <div className="panel-state panel-start"><PanelIcon kind="browser" /><h3>打开节点工作资源</h3><p>网页、项目文件和预览会在这里显示。</p><div><button type="button" className="button secondary" onClick={() => setOpening('url')}>打开网页</button><button type="button" className="button secondary" disabled={picking || generation === null} onClick={() => void pickFile()}>打开项目文件</button></div></div>}
+      {problem ? <div className="panel-state panel-error-state" role="alert"><h3>无法打开面板</h3><p>{problem}</p><div><button type="button" className="button secondary" onClick={issue?.retry ?? (() => active && void command({ ...scope, type: 'navigate', panelId: active.id, action: 'reload' }))}>重试</button>{issue && active && <button type="button" className="text-button" onClick={() => { setIssue(null); setOpening(null); }}>返回当前面板</button>}</div></div> : !active && <div className="panel-state panel-start"><PanelIcon kind="browser" /><h3>打开会话工作资源</h3><p>网页、项目文件和预览会在这里显示。</p><div><button type="button" className="button secondary" onClick={() => setOpening('url')}>打开网页</button><button type="button" className="button secondary" disabled={picking || generation === null} onClick={() => void pickFile()}>打开项目文件</button></div></div>}
     </div>
   </section>;
 }

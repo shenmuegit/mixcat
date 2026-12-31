@@ -1,43 +1,59 @@
-import type { NodeView } from '../shared/types';
+import type { SessionView } from '../shared/types';
 
-export type NodeIdentityRecord = Pick<NodeView, 'id' | 'name'> & { archived?: boolean };
+export type SessionIdentityRecord = Pick<SessionView, 'id' | 'name'> & { archived?: boolean };
+export type NodeIdentityRecord = SessionIdentityRecord;
 
 const shapes = ['round', 'rounded', 'cut'] as const;
 
-function nodeShape(nodeId: string) {
+function avatarShape(identityId: string) {
   let hash = 0;
-  for (const letter of nodeId) hash = (Math.imul(31, hash) + letter.codePointAt(0)!) >>> 0;
+  for (const letter of identityId) hash = (Math.imul(31, hash) + letter.codePointAt(0)!) >>> 0;
   return shapes[hash % shapes.length];
 }
 
-export function NodeAvatar({ name, nodeId, detail, accent, className }: {
-  name: string; nodeId?: string; detail?: boolean; accent?: boolean; className?: string;
+export function NodeAvatar({ name, sessionId, nodeId, detail, accent, className }: {
+  name: string; sessionId?: string; nodeId?: string; detail?: boolean; accent?: boolean; className?: string;
 }) {
+  const id = sessionId ?? nodeId;
   return <span className={className ? `node-avatar ${className}` : 'node-avatar'} aria-hidden="true"
-    data-shape={nodeId ? nodeShape(nodeId) : 'round'} data-size={detail ? 'detail' : undefined}
-    data-accent={nodeId || accent ? '' : undefined}>{Array.from(name.trim())[0] ?? '·'}</span>;
+    data-shape={id ? avatarShape(id) : 'round'} data-size={detail ? 'detail' : undefined}
+    data-accent={id || accent ? '' : undefined}>{Array.from(name.trim())[0] ?? '·'}</span>;
 }
 
-function nodeName(node: NodeIdentityRecord) {
-  return node.archived ? node.name.replace(/（已移除）$/, '') : node.name;
+export const SessionAvatar = NodeAvatar;
+
+function cleanName(record: SessionIdentityRecord) {
+  return record.archived ? record.name.replace(/（已移除）$/, '') : record.name;
 }
 
-export function nodeSourceIdentifier(nodes: readonly NodeIdentityRecord[], nodeId: string | undefined, displayedName: string) {
-  if (!nodeId) return;
-  const node = nodes.find(candidate => candidate.id === nodeId);
-  if (!node) return nodeId;
-  const name = nodeName(node);
-  if ((displayedName !== node.name && displayedName !== name) ||
-    nodes.some(candidate => candidate.id !== nodeId && nodeName(candidate) === name)) return nodeId;
+export function sessionSourceIdentifier(sessions: readonly SessionIdentityRecord[], sessionId: string | undefined, displayedName: string) {
+  if (!sessionId) return;
+  const session = sessions.find(candidate => candidate.id === sessionId);
+  if (!session) return sessionId;
+  const name = cleanName(session);
+  if ((displayedName !== session.name && displayedName !== name) ||
+    sessions.some(candidate => candidate.id !== sessionId && cleanName(candidate) === name)) return sessionId;
 }
 
-export function NodeSource({ nodes, nodeId, fallback }: {
-  nodes: readonly NodeIdentityRecord[]; nodeId?: string; fallback: string;
+export const nodeSourceIdentifier = sessionSourceIdentifier;
+
+export function SessionSource({ sessions, sessionId, fallback }: {
+  sessions: readonly SessionIdentityRecord[]; sessionId?: string; fallback: string;
 }) {
-  const name = nodes.find(node => node.id === nodeId)?.name ?? fallback;
-  const identifier = nodeSourceIdentifier(nodes, nodeId, name);
+  const name = sessions.find(session => session.id === sessionId)?.name ?? fallback;
+  const identifier = sessionSourceIdentifier(sessions, sessionId, name);
   return <span className="node-source">
-    <NodeAvatar name={name} nodeId={nodeId} />
+    <NodeAvatar name={name} sessionId={sessionId} />
     <span className="node-source-label">{name}{identifier && <span className="node-source-id">{identifier}</span>}</span>
   </span>;
+}
+
+export function NodeSource({ sessions, nodes, sessionId, nodeId, fallback }: {
+  sessions?: readonly SessionIdentityRecord[];
+  nodes?: readonly SessionIdentityRecord[];
+  sessionId?: string;
+  nodeId?: string;
+  fallback: string;
+}) {
+  return <SessionSource sessions={sessions ?? nodes ?? []} sessionId={sessionId ?? nodeId} fallback={fallback} />;
 }

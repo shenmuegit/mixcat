@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, type CSSProperties, type Ref } from 'react';
 import { Icon } from './Icon';
 
-export function NodeDetailsButton({ expanded, onClick, description, ref }: {
-  expanded: boolean; onClick(): void; description?: string; ref?: Ref<HTMLButtonElement>;
+export function NodeDetailsButton({ expanded, onClick, description, controlsId = 'node-details-drawer', ref }: {
+  expanded: boolean; onClick(): void; description?: string; controlsId?: string; ref?: Ref<HTMLButtonElement>;
 }) {
   const id = useId(), anchor = `--node-details-${id.replace(/:/g, '')}`;
   const tooltip = useRef<HTMLSpanElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const label = expanded ? '收起节点详情' : '展开节点详情';
+  const label = expanded ? '收起会话面板' : '展开会话面板';
   function hasOtherLayer(current: HTMLElement) {
     return !!document.querySelector('dialog:modal')
       || [...document.querySelectorAll('[role=menu], :popover-open')].some(layer => layer !== current && layer.getClientRects().length);
@@ -40,7 +40,7 @@ export function NodeDetailsButton({ expanded, onClick, description, ref }: {
 
   return <>
     <button ref={ref} type="button" className={`icon-button node-details-toggle${expanded ? ' dialog-close' : ''}`}
-      aria-controls="node-details-drawer" aria-expanded={expanded} aria-label={label}
+      aria-controls={controlsId} aria-expanded={expanded} aria-label={label}
       aria-describedby={description ? `${id}-description` : undefined} style={{ anchorName: anchor } as CSSProperties}
       onPointerEnter={event => {
         if (event.pointerType === 'touch') return;
@@ -58,3 +58,5 @@ export function NodeDetailsButton({ expanded, onClick, description, ref }: {
     </span>
   </>;
 }
+
+export const SessionDetailsButton = NodeDetailsButton;
