@@ -237,7 +237,13 @@ export function ProjectManagement({
     if (issueBusy() || mediaPending) return false;
     if ((hasDraftChanges(draft) || draft?.reason.trim() || comments[id]?.trim()) && !window.confirm('放弃当前 Issue 的未保存内容？')) return false;
     requestEpoch.current++;
-    setDrafts(current => { const next = { ...current }; delete next[id]; return next; });
+    setDrafts(current => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      if (!isNewIssueId(id) && detail?.item.id === id) next[id] = draftOf(detail);
+      else delete next[id];
+      return next;
+    });
     setComments(current => { const next = { ...current }; delete next[id]; return next; });
     if (isNewIssueId(id)) saveRequests.current.delete(id);
     setError('');

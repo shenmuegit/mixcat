@@ -1,11 +1,11 @@
 import { useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import type { ItemDetail, ItemReference, ItemSummary } from '../shared/project-items';
 import type { AppSnapshot, ProjectSnapshot } from '../shared/types';
-import { ComfyWorkspace } from './ComfyWorkspace';
+import { ComfyWorkspace, type ComfyWorkspaceHandle } from './ComfyWorkspace';
 import { commandMessage, type Execute } from './execute-command';
 import type { ReviewAction } from './HumanReviews';
 import { isNewIssueId } from './IssueDetailPanel';
-import { IssueSessionWorkspace } from './IssueSessionWorkspace';
+import { IssueSessionWorkspace, type IssueSessionWorkspaceHandle } from './IssueSessionWorkspace';
 import { ProjectManagement, type IssueEditorHandle } from './ProjectManagement';
 import { ReferenceNavigation } from './ProjectMarkdown';
 import { defaultProjectRoute, normalizeProjectRoute, type ProjectRoute } from './ProjectSidebarNav';
@@ -73,7 +73,9 @@ export function ProjectWorkspace({
   }, [onRouteChange]);
 
   const issueEditor = useRef<IssueEditorHandle>(null);
+  const issueSessionRef = useRef<IssueSessionWorkspaceHandle>(null);
   const sessionPaneRef = useRef<SessionPaneHandle>(null);
+  const comfyRef = useRef<ComfyWorkspaceHandle>(null);
   const [selection, setSelection] = useState<Partial<Record<'issue' | 'document', string>>>({});
   const [localItems, setLocalItems] = useState<ItemSummary[]>([]);
   const [localWarnings, setLocalWarnings] = useState<string[]>([]);
@@ -153,7 +155,14 @@ export function ProjectWorkspace({
   useEffect(() => {
     const guard = (event: Event) => {
       const prompt = '当前项目有未发送的消息或未保存的内容。放弃并离开？';
-      if (documentMediaPending || issueEditor.current?.busy() || (dirty && !window.confirm(prompt))) event.preventDefault();
+      if (
+        documentMediaPending
+        || issueEditor.current?.busy()
+        || issueSessionRef.current?.busy()
+        || (dirty && !window.confirm(prompt))
+      ) {
+        event.preventDefault();
+      }
     };
     window.addEventListener('mixcat:before-project-navigation', guard);
     return () => window.removeEventListener('mixcat:before-project-navigation', guard);
@@ -175,6 +184,9 @@ export function ProjectWorkspace({
       if (issueEditor.current?.leave() === false) return false;
       if (selection.issue && isNewIssueId(selection.issue)) setSelection(current => ({ ...current, issue: undefined }));
     }
+    if (activeRoute.kind === 'issue-session') {
+      if (issueSessionRef.current?.leave() === false) return false;
+    }
     return true;
   }
 
@@ -182,7 +194,11 @@ export function ProjectWorkspace({
     canLeaveCurrentView,
     prepareReset: () => {
       const finishSession = sessionPaneRef.current?.prepareReset();
-      return dismissed => { finishSession?.(dismissed); };
+      const finishComfy = comfyRef.current?.prepareReset();
+      return dismissed => {
+        finishSession?.(dismissed);
+        finishComfy?.(dismissed);
+      };
     },
     focusSessionComposer: () => { sessionPaneRef.current?.focusComposer(); },
   }));
@@ -203,7 +219,7 @@ export function ProjectWorkspace({
       if (!resolved || resolved.item.kind !== reference.kind || resolved.error) return reason || resolved?.error || '找不到对应的项目工作项。';
     }
     const targetKind = reference.kind === 'document' ? 'document' : 'issue';
-    if ((targetKind !== 'issue' || reference.id !== selection.issue) && !canLeaveCurrentView()) return;
+    if (!(activeRoute.kind === 'issues' && targetKind === 'issue' && reference.id === selection.issue) && !canLeaveCurrentView()) return;
     openedReference.current = resolved;
     setNavigation(value => value + 1);
     setSelection(current => ({ ...current, [targetKind]: reference.id }));
@@ -220,10 +236,13 @@ export function ProjectWorkspace({
       props.onError('找不到关联执行。');
       return;
     }
-    if (!canLeaveCurrentView()) return;
+    const targetSession = targetSessionId ? snapshot.sessions.find(session => session.id === targetSessionId) : undefined;
+    const stayingInSameIssueSession = activeRoute.kind === 'issue-session'
+      && targetSession?.kind === 'issue'
+      && targetSession.primaryIssueId === activeRoute.issueId;
+    if (!stayingInSameIssueSession && !canLeaveCurrentView()) return;
     referenceAttempt.current++;
     const req: SessionWorkRequest = { id: crypto.randomUUID(), sessionId: targetSessionId ?? null, taskId, messageId };
-    const targetSession = targetSessionId ? snapshot.sessions.find(session => session.id === targetSessionId) : undefined;
     if (targetSession?.kind === 'comfy' && snapshot.project.template === 'comfyui') {
       setComfyRequest(req);
       setRoute({ kind: 'comfy' });
@@ -264,6 +283,7 @@ export function ProjectWorkspace({
           <div className="workspace-view" hidden={activeRoute.kind !== 'comfy'}>
             <ComfyWorkspace
               {...props}
+              ref={comfyRef}
               obscured={props.obscured || activeRoute.kind !== 'comfy'}
               workRequest={comfyRequest}
               onDirty={setComfyDirty}
@@ -272,6 +292,7 @@ export function ProjectWorkspace({
         )}
         <div className="workspace-view" hidden={!inSession}>
           <IssueSessionWorkspace
+            ref={issueSessionRef}
             snapshot={snapshot}
             snapshotReplayEpoch={props.snapshotReplayEpoch}
             runtime={props.runtime}

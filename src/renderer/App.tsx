@@ -370,7 +370,12 @@ export default function App() {
     const close = (event: PointerEvent) => {
       const target = event.target as Node;
       const trigger = projectMenuTrigger.current;
-      if (!menu.contains(target) && !(trigger && trigger.contains(target))) setProjectMenu(null);
+      const onToggleTrigger = !!trigger
+        && typeof trigger.matches === 'function'
+        && trigger.matches('.project-card-more, .project-sidebar-more')
+        && typeof trigger.contains === 'function'
+        && trigger.contains(target);
+      if (!menu.contains(target) && !onToggleTrigger) setProjectMenu(null);
     };
     const key = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || !menu.contains(document.activeElement)) return;
@@ -479,12 +484,14 @@ export default function App() {
       return;
     }
     if (!confirmProjectNavigation()) return;
+    setProjectMenu(null);
     setSettingsOverProject(false);
     clearError(); setCreatedProjectId(null);
     if (nextSection === 'canvases') setCanvasVisited(true);
     switchSection(nextSection);
   }
   function goProjects() {
+    setProjectMenu(null);
     if (settingsOverProject) {
       setSettingsOverProject(false);
       if (typeof requestAnimationFrame === 'function') {
@@ -497,6 +504,7 @@ export default function App() {
     switchSection('projects'); setOpenProject(false); setProjectRouteState(null);
   }
   async function openProjectById(id: string) {
+    setProjectMenu(null);
     const alreadyOpen = openProject && snapshot?.selected?.project.id === id;
     if (!alreadyOpen && !confirmProjectNavigation()) return;
     if (!alreadyOpen) setCreatedProjectId(null);

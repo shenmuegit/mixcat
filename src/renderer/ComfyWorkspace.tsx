@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { GraphView, RunView } from '../shared/comfy';
 import type { ComfyFeedback, ComfyRunPage, ComfyVersions, ComfyWorkspaceCommand } from '../shared/comfy-workspace';
 import type { AppSnapshot, ProjectSnapshot } from '../shared/types';
@@ -10,6 +10,10 @@ import type { ReviewAction } from './HumanReviews';
 import { SessionPane, type SessionPaneHandle, type SessionWorkRequest } from './SessionPane';
 
 type WorkspaceInput = ComfyWorkspaceCommand extends infer T ? T extends { projectId: string } ? Omit<T, 'projectId'> : never : never;
+
+export interface ComfyWorkspaceHandle {
+  prepareReset(): ((dismissed: boolean) => void) | undefined;
+}
 
 export interface ComfyWorkspaceProps {
   snapshot: ProjectSnapshot;
@@ -25,6 +29,7 @@ export interface ComfyWorkspaceProps {
   fitInitialLayout?: boolean;
   workRequest?: SessionWorkRequest;
   onDirty?: (dirty: boolean) => void;
+  ref?: Ref<ComfyWorkspaceHandle>;
 }
 
 export function selectedComfyReference(view: GraphView) {
@@ -46,6 +51,9 @@ export function ComfyWorkspace(props: ComfyWorkspaceProps) {
   const refreshingRuns = useRef(false);
   const runSelection = useRef<string | undefined>(undefined), runsOpener = useRef<HTMLButtonElement>(null);
   const providersOpener = useRef<HTMLButtonElement>(null), assistantToggle = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(props.ref, () => ({
+    prepareReset: () => pane.current?.prepareReset(),
+  }));
   useEffect(() => { if (props.workRequest) { setFeedback(props.workRequest); setAssistantOpen(true); } }, [props.workRequest?.id]);
   const hidden = obscured || overlay || sessionOverlay || providersOpen || runsOpen || versionsOpen || preparation === 'closed';
   const command = async (value: WorkspaceInput) => {

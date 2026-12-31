@@ -104,7 +104,12 @@ export function mountInteractive(buildElement: () => ReactElement, options: { ru
       },
       useLayoutEffect() {},
       useInsertionEffect() {},
-      useImperativeHandle() {},
+      useImperativeHandle(ref: any, create: () => any) {
+        if (!ref) return;
+        const handle = create();
+        if (typeof ref === 'function') ref(handle);
+        else if (typeof ref === 'object') ref.current = handle;
+      },
       useDebugValue() {},
       useTransition() { return [false, (cb: () => void) => cb()]; },
       useDeferredValue(val: any) { return val; },

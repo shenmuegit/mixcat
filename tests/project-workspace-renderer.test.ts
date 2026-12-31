@@ -133,14 +133,30 @@ function createDomEnvironment(mixcat: DesktopApi) {
     },
   };
 
+  const docListeners = new Map<string, Set<(event: any) => void>>();
   const doc: any = {
     hasFocus: () => false,
     hidden: false,
     visibilityState: 'visible',
     activeElement: null,
     body: { nodeType: 1 },
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type: string, fn: (event: any) => void) {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type)!.add(fn);
+    },
+    removeEventListener(type: string, fn: (event: any) => void) {
+      docListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event: { type: string; target?: any; key?: string; defaultPrevented?: boolean; preventDefault?: () => void }) {
+      let prevented = false;
+      const wrapped = {
+        ...event,
+        get defaultPrevented() { return prevented; },
+        preventDefault() { prevented = true; },
+      };
+      for (const fn of docListeners.get(event.type) ?? []) fn(wrapped);
+      return !prevented;
+    },
     querySelector: () => null,
     querySelectorAll: () => [],
     getElementById: () => null,
@@ -325,19 +341,33 @@ function createMockBackend(initial: {
           const now = '2026-12-31T10:00:00.000Z';
           selected = {
             ...selected,
-            sessions: [{
-              id: 'chat-reset-default',
-              kind: 'chat',
-              primaryIssueId: null,
-              name: '默认会话',
-              instructions: '',
-              tools: ['get_project_context'],
-              revision: 1,
-              nativeThreadId: null,
-              status: 'idle',
-              createdAt: now,
-              updatedAt: now,
-            }],
+            sessions: selected.project.template === 'comfyui'
+              ? [{
+                  id: 'comfy-assistant',
+                  kind: 'comfy',
+                  primaryIssueId: null,
+                  name: 'ComfyUI 助手',
+                  instructions: '',
+                  tools: ['get_project_context'],
+                  revision: 1,
+                  nativeThreadId: null,
+                  status: 'idle',
+                  createdAt: now,
+                  updatedAt: now,
+                }]
+              : [{
+                  id: 'chat-reset-default',
+                  kind: 'chat',
+                  primaryIssueId: null,
+                  name: '默认会话',
+                  instructions: '',
+                  tools: ['get_project_context'],
+                  revision: 1,
+                  nativeThreadId: null,
+                  status: 'idle',
+                  createdAt: now,
+                  updatedAt: now,
+                }],
             tasks: [],
             conversation: [],
           };
@@ -969,4 +999,291 @@ test('ComfyUI project pins 🎨 ComfyUI 画布 at top of ProjectSidebarNav and d
     onError() {},
   }));
   assert.match(staticHtml, /默认会话/);
+});
+
+test('IssueSessionWorkspace guards unsaved detail/comment/status-reason edits on intra-project navigation and isolates commentDraft per Issue', async t => {
+  const issue1 = makeIssue({ id: 'issue-1', number: 1, title: '第一项任务', status: 'open' });
+  const issue2 = makeIssue({ id: 'issue-2', number: 2, title: '第二项任务', status: 'open' });
+  const projectSummary: ProjectSummary = {
+    id: 'p1',
+    name: '隔离与离开守卫项目',
+    root: 'G:/projects/guard',
+    status: 'idle',
+    mode: 'codex',
+    updatedAt: '2026-12-31T08:00:00.000Z',
+  };
+  const backend = createMockBackend({
+    projects: [projectSummary],
+    selected: {
+      project: projectSummary,
+      sessions: [{
+        id: 'chat-default', kind: 'chat', primaryIssueId: null, name: '默认会话',
+        instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+        status: 'idle', createdAt: '2026-12-31T08:00:00.000Z', updatedAt: '2026-12-31T08:00:00.000Z',
+      }],
+      tasks: [],
+      activities: [],
+      managementRevision: 1,
+    },
+    itemsByProject: { p1: [issue1, issue2] },
+  });
+  const cleanup = createDomEnvironment(backend.api);
+  t.after(cleanup);
+
+  let confirmResult = false;
+  let confirmCalls = 0;
+  (globalThis as any).window.confirm = () => {
+    confirmCalls++;
+    return confirmResult;
+  };
+
+  const mounted = mountInteractive(() => createElement(App), { runEffects: true });
+  let roots = await flush(mounted);
+
+  const projectCard = findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card'))[0];
+  await projectCard.props.onClick();
+  roots = await flush(mounted);
+
+  // Navigate to I-1 and open 详情与讨论
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props.onClick();
+  roots = await flush(mounted);
+  findVisibleButton(roots, '详情与讨论').props.onClick();
+  roots = await flush(mounted);
+
+  // Type an unsaved comment and edit title on I-1
+  const getCommentEditor = () => findVisible(roots, n => n.type === ReferenceEditor && n.props.label === 'Issue 评论')[0];
+  const getTitleInput = () => findVisible(roots, n => n.type === 'input' && n.props['aria-label'] === '工作项标题')[0];
+  getCommentEditor().props.onChange('I-1 未保存的评论草稿');
+  getTitleInput().props.onChange({ target: { value: '第一项任务（未保存修改）' } });
+  roots = await flush(mounted);
+
+  // Declining confirmation blocks switching to I-2, 默认会话, or 📋 Issue 总表
+  confirmResult = false;
+  confirmCalls = 0;
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-2')[0].props.onClick();
+  roots = await flush(mounted);
+  assert.equal(confirmCalls, 1, 'Expected leave confirmation when switching I-1 -> I-2 with unsaved Issue edits');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props['aria-current'],
+    'page',
+    'Route remains on I-1 when confirmation is declined',
+  );
+  assert.equal(getCommentEditor().props.value, 'I-1 未保存的评论草稿');
+  assert.equal(getTitleInput().props.value, '第一项任务（未保存修改）');
+
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-default')[0].props.onClick();
+  roots = await flush(mounted);
+  assert.equal(confirmCalls, 2, 'Expected leave confirmation when switching I-1 -> chat session');
+  assert.equal(getCommentEditor().props.value, 'I-1 未保存的评论草稿');
+
+  // Accepting confirmation allows switching to I-2 and DOES NOT leak I-1's commentDraft into I-2
+  confirmResult = true;
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-2')[0].props.onClick();
+  roots = await flush(mounted);
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-2')[0].props['aria-current'],
+    'page',
+    'Route switches to I-2 when confirmation is accepted',
+  );
+  // Ensure 详情与讨论 is open on I-2 and verify Issue 评论 is empty
+  const i2CommentEditors = findVisible(roots, n => n.type === ReferenceEditor && n.props.label === 'Issue 评论');
+  if (i2CommentEditors.length === 0) {
+    findVisibleButton(roots, '详情与讨论').props.onClick();
+    roots = await flush(mounted);
+  }
+  assert.equal(getCommentEditor().props.value, '', 'I-1 commentDraft must never leak into I-2');
+  assert.equal(getTitleInput().props.value, '第二项任务');
+
+  // Top-bar status reason on I-2 also triggers the leave guard when navigating away
+  const getStatusSelect = () => findVisible(roots, n => n.type === 'select' && n.props['aria-label'] === 'Issue 状态')[0];
+  await getStatusSelect().props.onChange({ target: { value: 'done' } });
+  roots = await flush(mounted);
+  const getTopBarReason = () => findVisible(roots, n => n.props?.className === 'issue-reason-popover')
+    .flatMap(form => findVisible([form], c => c.type === 'input' && c.props['aria-label'] === '处理说明'))[0];
+  getTopBarReason().props.onChange({ target: { value: '尚未提交的完成说明' } });
+  roots = await flush(mounted);
+
+  confirmResult = false;
+  confirmCalls = 0;
+  findVisibleButton(roots, '📋 Issue 总表').props.onClick();
+  roots = await flush(mounted);
+  assert.equal(confirmCalls, 1, 'Expected leave confirmation when top-bar status reason is unsaved');
+  assert.equal(getTopBarReason().props.value, '尚未提交的完成说明');
+
+  // In-flight top-bar save (busy() === true) blocks mixcat:before-project-navigation even when window.confirm returns true
+  confirmResult = true;
+  let releaseSave!: () => void;
+  const origCommand = backend.api.command.bind(backend.api);
+  backend.api.command = async envelope => {
+    if (envelope.command.type === 'update_project_item') {
+      await new Promise<void>(resolve => { releaseSave = resolve; });
+    }
+    return origCommand(envelope);
+  };
+  const getReasonForm = () => findVisible(roots, n => n.props?.className === 'issue-reason-popover')[0];
+  const pendingSave = getReasonForm().props.onSubmit({ preventDefault() {} });
+  const allowedWhileSaving = (globalThis as any).window.dispatchEvent({ type: 'mixcat:before-project-navigation' });
+  assert.equal(allowedWhileSaving, false, 'before-project-navigation is prevented while IssueSessionWorkspace save is in flight');
+  releaseSave();
+  await pendingSave;
+  await flush(mounted);
+});
+
+test('Right-click context menu on project card closes on pointerdown or project open without leaving ProjectWorkspace obscured', async t => {
+  const projectSummary: ProjectSummary = {
+    id: 'p1',
+    name: '右键菜单项目',
+    root: 'G:/projects/context-menu',
+    status: 'idle',
+    mode: 'codex',
+    updatedAt: '2026-12-31T08:00:00.000Z',
+  };
+  const backend = createMockBackend({ projects: [projectSummary] });
+  const cleanup = createDomEnvironment(backend.api);
+  t.after(cleanup);
+
+  const mounted = mountInteractive(() => createElement(App), { runEffects: true });
+  let roots = await flush(mounted);
+
+  const cardElement = {
+    focus() {},
+    getBoundingClientRect: () => ({ left: 10, right: 210, top: 10, bottom: 130 }),
+    matches: (selector: string) => selector === '.project-card',
+    contains: (target: any) => target === cardElement,
+  };
+
+  // 1. Right-click on .project-card opens #project-operations-menu
+  const getProjectCard = () => findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card'))[0];
+  getProjectCard().props.onContextMenu({
+    type: 'contextmenu',
+    clientX: 40,
+    clientY: 50,
+    preventDefault() {},
+    currentTarget: cardElement,
+  });
+  roots = mounted.render();
+  const menuNode = findVisible(roots, n => n.props?.id === 'project-operations-menu')[0];
+  assert.ok(menuNode, 'Expected #project-operations-menu after right-click');
+  // Populate host ref so document pointerdown effect attaches when projectMenu updates
+  menuNode.props.ref.current = {
+    contains: () => false,
+    querySelector: () => null,
+  };
+  getProjectCard().props.onContextMenu({
+    type: 'contextmenu',
+    clientX: 42,
+    clientY: 52,
+    preventDefault() {},
+    currentTarget: cardElement,
+  });
+  roots = await flush(mounted);
+
+  // 2. Pointerdown on .project-card (not .project-card-more / .project-sidebar-more) closes the context menu
+  (globalThis as any).document.dispatchEvent({ type: 'pointerdown', target: cardElement });
+  roots = await flush(mounted);
+  assert.equal(findVisible(roots, n => n.props?.id === 'project-operations-menu').length, 0, 'Pointerdown on project card dismisses right-click menu');
+
+  // 2b. Contrast: pointerdown on .project-card-more preserves menu so its click toggle handles closing
+  const moreElement = {
+    focus() {},
+    getBoundingClientRect: () => ({ left: 180, right: 204, top: 14, bottom: 38 }),
+    matches: (selector: string) => selector.includes('.project-card-more'),
+    contains: (target: any) => target === moreElement,
+  };
+  const getCardMoreBtn = () => findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card-more'))[0];
+  getCardMoreBtn().props.onClick({
+    type: 'click',
+    preventDefault() {},
+    currentTarget: moreElement,
+  });
+  roots = await flush(mounted);
+  assert.equal(findVisible(roots, n => n.props?.id === 'project-operations-menu').length, 1);
+  (globalThis as any).document.dispatchEvent({ type: 'pointerdown', target: moreElement });
+  roots = await flush(mounted);
+  assert.equal(findVisible(roots, n => n.props?.id === 'project-operations-menu').length, 1, 'Toggle button pointerdown is exempted so click can toggle');
+  getCardMoreBtn().props.onClick({
+    type: 'click',
+    preventDefault() {},
+    currentTarget: moreElement,
+  });
+  roots = await flush(mounted);
+  assert.equal(findVisible(roots, n => n.props?.id === 'project-operations-menu').length, 0, 'Second click on toggle button closes menu');
+
+  // 3. Re-open via keyboard Shift+F10 (no pointerdown before Enter/click), then activate project card -> closes menu and leaves ProjectWorkspace unobscured
+  getProjectCard().props.onContextMenu({
+    type: 'keydown',
+    preventDefault() {},
+    currentTarget: cardElement,
+  });
+  roots = await flush(mounted);
+  assert.equal(findVisible(roots, n => n.props?.id === 'project-operations-menu').length, 1);
+
+  await getProjectCard().props.onClick();
+  roots = await flush(mounted);
+
+  assert.equal(findVisible(roots, n => n.props?.id === 'project-operations-menu').length, 0, 'Opening a project clears #project-operations-menu');
+  const workspace = findVisible(roots, n => n.type === ProjectWorkspace)[0];
+  assert.ok(workspace);
+  assert.equal(workspace.props.obscured, false, 'ProjectWorkspace must not remain obscured after opening project');
+});
+
+test('ComfyUI 重置全部会话 forwards prepareReset to ComfyWorkspace so comfy-assistant unsent draft and dirty state reset cleanly', async t => {
+  const comfySummary: ProjectSummary = {
+    id: 'p-comfy',
+    name: 'Comfy 重置草稿测试',
+    root: 'G:/projects/comfy-reset',
+    status: 'idle',
+    mode: 'codex',
+    template: 'comfyui',
+    updatedAt: '2026-12-31T08:00:00.000Z',
+  };
+  const unsavedCalls: [string, boolean][] = [];
+  const backend = createMockBackend({ projects: [comfySummary] });
+  backend.api.setUnsaved = async (projectId, unsaved) => {
+    unsavedCalls.push([projectId, unsaved]);
+  };
+  const cleanup = createDomEnvironment(backend.api);
+  t.after(cleanup);
+
+  const mounted = mountInteractive(() => createElement(App), { runEffects: true });
+  let roots = await flush(mounted);
+
+  const projectCard = findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card'))[0];
+  await projectCard.props.onClick();
+  roots = await flush(mounted);
+
+  // Type an unsent draft into comfy-assistant's composer inside ComfyWorkspace
+  const comfyNode = () => findVisible(roots, n => n.type === ComfyWorkspace)[0];
+  const getComfyComposer = () => findVisible([comfyNode()], n => n.type === ReferenceEditor && n.props.label === '会话消息')[0];
+  assert.ok(getComfyComposer(), 'Expected comfy-assistant composer inside ComfyWorkspace');
+  getComfyComposer().props.onChange('Comfy 助手未发送草稿');
+  roots = await flush(mounted);
+  assert.equal(getComfyComposer().props.value, 'Comfy 助手未发送草稿');
+  assert.deepEqual(unsavedCalls.at(-1), ['p-comfy', true]);
+
+  // Open project operations menu -> 重置全部会话 -> confirm
+  const moreBtn = findVisible(roots, n => n.type === 'button' && String(n.props['aria-label'] ?? '').startsWith('更多项目操作'))[0];
+  moreBtn.props.onClick({
+    type: 'click',
+    preventDefault() {},
+    currentTarget: {
+      focus() {},
+      getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 30 }),
+      matches: (sel: string) => sel.includes('.project-sidebar-more'),
+      contains: () => false,
+    },
+  });
+  roots = await flush(mounted);
+
+  const menu = findVisible(roots, n => n.props?.id === 'project-operations-menu')[0];
+  findVisibleButton([menu], '重置全部会话').props.onClick();
+  roots = await flush(mounted);
+
+  const resetDialog = findVisible(roots, n => n.type === 'dialog')[0];
+  const resetForm = findVisible([resetDialog], n => n.type === 'form')[0];
+  await resetForm.props.onSubmit({ preventDefault() {} });
+  roots = await flush(mounted);
+
+  assert.equal(getComfyComposer().props.value, '', 'reset_sessions clears comfy-assistant unsent draft');
+  assert.deepEqual(unsavedCalls.at(-1), ['p-comfy', false], 'comfyDirty resets to false after reset_sessions');
 });
