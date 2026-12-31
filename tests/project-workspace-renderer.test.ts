@@ -1287,3 +1287,143 @@ test('ComfyUI 重置全部会话 forwards prepareReset to ComfyWorkspace so comf
   assert.equal(getComfyComposer().props.value, '', 'reset_sessions clears comfy-assistant unsent draft');
   assert.deepEqual(unsavedCalls.at(-1), ['p-comfy', false], 'comfyDirty resets to false after reset_sessions');
 });
+
+test('Reference links, execution backlinks, and 进入执行会话 prompt window.confirm at most once without synchronous double-leave', async t => {
+  const issue1 = makeIssue({ id: 'issue-1', number: 1, title: '第一项任务', status: 'open' });
+  const issue2 = makeIssue({ id: 'issue-2', number: 2, title: '第二项任务', status: 'open' });
+  const projectSummary: ProjectSummary = {
+    id: 'p1',
+    name: '单次确认守卫项目',
+    root: 'G:/projects/single-confirm',
+    status: 'idle',
+    mode: 'codex',
+    updatedAt: '2026-12-31T08:00:00.000Z',
+  };
+  const backend = createMockBackend({
+    projects: [projectSummary],
+    selected: {
+      project: projectSummary,
+      sessions: [
+        {
+          id: 'chat-default', kind: 'chat', primaryIssueId: null, name: '默认会话',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:00:00.000Z', updatedAt: '2026-12-31T08:00:00.000Z',
+        },
+        {
+          id: 'chat-followup', kind: 'chat', primaryIssueId: null, name: '临时会话 1',
+          instructions: '', tools: ['get_project_context'], revision: 1, nativeThreadId: null,
+          status: 'idle', createdAt: '2026-12-31T08:05:00.000Z', updatedAt: '2026-12-31T08:05:00.000Z',
+        },
+      ],
+      tasks: [],
+      activities: [],
+      managementRevision: 1,
+    },
+    itemsByProject: { p1: [issue1, issue2] },
+    detailsByItemId: {
+      'issue-1': {
+        references: [{ projectId: 'p1', kind: 'issue', id: 'issue-2' }],
+        backlinks: [{
+          kind: 'issue',
+          itemId: 'issue-1',
+          title: '临时会话 1',
+          sessionId: 'chat-followup',
+          messageId: 'msg-ref-1',
+        }],
+      },
+    },
+  });
+  const cleanup = createDomEnvironment(backend.api);
+  t.after(cleanup);
+
+  const mounted = mountInteractive(() => createElement(App), { runEffects: true });
+  let roots = await flush(mounted);
+
+  const projectCard = findVisible(roots, n => n.type === 'button' && String(n.props.className ?? '').includes('project-card'))[0];
+  await projectCard.props.onClick();
+  roots = await flush(mounted);
+
+  // Open I-1 IssueSessionWorkspace and expand 详情与讨论
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props.onClick();
+  roots = await flush(mounted);
+  findVisibleButton(roots, '详情与讨论').props.onClick();
+  roots = await flush(mounted);
+
+  const getCommentEditor = () => findVisible(roots, n => n.type === ReferenceEditor && n.props.label === 'Issue 评论')[0];
+  const getTitleInput = () => findVisible(roots, n => n.type === 'input' && n.props['aria-label'] === '工作项标题')[0];
+  getCommentEditor().props.onChange('I-1 未保存评论');
+  getTitleInput().props.onChange({ target: { value: '第一项任务（草稿）' } });
+  roots = await flush(mounted);
+
+  // 1. Cancel on @ reference link -> prompts exactly once, stays on I-1, preserves draft
+  let confirmCount = 0;
+  (globalThis as any).window.confirm = () => {
+    confirmCount++;
+    return false;
+  };
+  await findVisibleButton(roots, 'I-2 第二项任务').props.onClick({
+    currentTarget: { textContent: 'I-2 第二项任务', isConnected: true, closest: () => null },
+  });
+  roots = await flush(mounted);
+  assert.equal(confirmCount, 1, 'Cancelling @ reference jump prompts window.confirm once');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props['aria-current'],
+    'page',
+  );
+  assert.equal(getCommentEditor().props.value, 'I-1 未保存评论');
+  assert.equal(getTitleInput().props.value, '第一项任务（草稿）');
+
+  // 2. Cancel on cross-session execution backlink -> prompts exactly once, stays on I-1, preserves draft
+  confirmCount = 0;
+  findVisibleButton(roots, '临时会话 1 · 会话消息').props.onClick();
+  roots = await flush(mounted);
+  assert.equal(confirmCount, 1, 'Cancelling session backlink jump prompts window.confirm once');
+  assert.equal(getCommentEditor().props.value, 'I-1 未保存评论');
+  assert.equal(getTitleInput().props.value, '第一项任务（草稿）');
+
+  // 3. Accept on @ reference link (only 1st confirm returns true; any 2nd prompt would return false!) -> transitions cleanly with confirmCount === 1
+  confirmCount = 0;
+  (globalThis as any).window.confirm = () => {
+    confirmCount++;
+    return confirmCount === 1;
+  };
+  await findVisibleButton(roots, 'I-2 第二项任务').props.onClick({
+    currentTarget: { textContent: 'I-2 第二项任务', isConnected: true, closest: () => null },
+  });
+  roots = await flush(mounted);
+  assert.equal(confirmCount, 1, '@ reference jump must prompt window.confirm at most once');
+  assert.equal(findVisibleButton(roots, '📋 Issue 总表').props['aria-current'], 'page', 'Transitions to Issue 总表');
+  assert.equal(getTitleInput().props.value, '第二项任务');
+
+  // 4. Edit I-2 in Issue 总表, then click 进入执行会话 -> prompts window.confirm at most once and transitions to I-2 IssueSessionWorkspace
+  getTitleInput().props.onChange({ target: { value: '第二项任务（总表未保存草稿）' } });
+  roots = await flush(mounted);
+  confirmCount = 0;
+  findVisibleButton(roots, '进入执行会话').props.onClick();
+  roots = await flush(mounted);
+  assert.equal(confirmCount, 1, '进入执行会话 must prompt window.confirm at most once');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-2')[0].props['aria-current'],
+    'page',
+    'Transitions to I-2 IssueSessionWorkspace',
+  );
+
+  // 5. Return to I-1 IssueSessionWorkspace, open 详情与讨论, type commentDraft, and accept execution backlink jump -> confirmCount === 1
+  findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-issue-id'] === 'issue-1')[0].props.onClick();
+  roots = await flush(mounted);
+  if (findVisible(roots, n => n.type === ReferenceEditor && n.props.label === 'Issue 评论').length === 0) {
+    findVisibleButton(roots, '详情与讨论').props.onClick();
+    roots = await flush(mounted);
+  }
+  getCommentEditor().props.onChange('I-1 第二次未保存评论');
+  roots = await flush(mounted);
+  confirmCount = 0;
+  findVisibleButton(roots, '临时会话 1 · 会话消息').props.onClick();
+  roots = await flush(mounted);
+  assert.equal(confirmCount, 1, 'Execution backlink jump must prompt window.confirm at most once');
+  assert.equal(
+    findVisible(roots, n => n.type === 'button' && n.props['data-sidebar-session-id'] === 'chat-followup')[0].props['aria-current'],
+    'page',
+    'Transitions cleanly to 临时会话 1',
+  );
+});

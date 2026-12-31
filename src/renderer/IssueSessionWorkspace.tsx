@@ -16,6 +16,7 @@ import {
   IssueDetailPanel,
   issueFieldsChanged,
   issueFilterStatuses,
+  mergeOlderItemDetail,
   QuickCreateIssueDialog,
   type ItemDraft,
 } from './IssueDetailPanel';
@@ -132,6 +133,7 @@ export function IssueSessionWorkspace({
 
   const savingTopBarRef = useRef(false);
   const detailPendingRef = useRef(false);
+  const discardedIssueRef = useRef<string | null>(null);
   const requestEpoch = useRef(0);
   const executor = useRef(execute);
   executor.current = execute;
@@ -141,6 +143,7 @@ export function IssueSessionWorkspace({
   const storedDetailDraft = issueId ? detailDrafts[issueId] : undefined;
 
   function setIssueTransition(targetId: string, value: PendingStatusTransition | null) {
+    if (value) discardedIssueRef.current = null;
     setPendingTransitions(current => {
       if (!value) {
         if (!(targetId in current)) return current;
@@ -153,6 +156,7 @@ export function IssueSessionWorkspace({
   }
 
   function setIssueCommentDraft(targetId: string, text: string) {
+    if (text.trim()) discardedIssueRef.current = null;
     setCommentDrafts(current => {
       if (!text) {
         if (!(targetId in current)) return current;
@@ -188,6 +192,7 @@ export function IssueSessionWorkspace({
   }, [projectId]);
 
   useEffect(() => {
+    discardedIssueRef.current = null;
     setTopBarError('');
     setDetailError('');
     setCreatingSubIssue(false);
@@ -221,10 +226,12 @@ export function IssueSessionWorkspace({
   function leaveIssueSession(): boolean {
     if (!issueId) return true;
     if (isBusy()) return false;
+    if (discardedIssueRef.current === issueId) return true;
     const hasUnsaved = (!!activeDetailDraft && (hasDraftChanges(activeDetailDraft) || !!activeDetailDraft.reason.trim()))
       || !!commentDraft.trim()
       || !!pendingTransition?.reason.trim();
     if (hasUnsaved && !window.confirm('放弃当前 Issue 的未保存内容？')) return false;
+    discardedIssueRef.current = issueId;
     requestEpoch.current++;
     setDetailDrafts(current => {
       if (!(issueId in current)) return current;
@@ -390,6 +397,7 @@ export function IssueSessionWorkspace({
 
   function editDetailDraft(patch: Partial<ProjectItem>) {
     if (!activeDetailDraft || !resolvedIssue) return;
+    discardedIssueRef.current = null;
     const baseline = detail?.item.id === resolvedIssue.id ? detail.item : resolvedIssue;
     const nextItem = { ...activeDetailDraft.item, ...patch };
     setDetailDrafts(current => ({
@@ -643,9 +651,13 @@ export function IssueSessionWorkspace({
               error={detailError}
               execute={execute}
               onEdit={editDetailDraft}
-              onReasonChange={reason => setDetailDrafts(current => ({ ...current, [resolvedIssue.id]: { ...activeDetailDraft, reason } }))}
+              onReasonChange={reason => {
+                if (reason.trim()) discardedIssueRef.current = null;
+                setDetailDrafts(current => ({ ...current, [resolvedIssue.id]: { ...activeDetailDraft, reason } }));
+              }}
               onAcceptConflictBaseline={() => {
                 if (!freshDetail) return;
+                discardedIssueRef.current = null;
                 setDetailDrafts(current => ({
                   ...current,
                   [resolvedIssue.id]: {
@@ -680,6 +692,7 @@ export function IssueSessionWorkspace({
               }}
               onLoadOlder={freshDetail?.nextCursor ? async () => {
                 const generation = ++requestEpoch.current;
+                detailPendingRef.current = true;
                 setDetailPending(true);
                 try {
                   const reply = await execute({
@@ -690,19 +703,10 @@ export function IssueSessionWorkspace({
                   });
                   const older = reply?.projectItem;
                   if (older && generation === requestEpoch.current) {
-                    setDetail(current => current?.item.id === activeDetailDraft.item.id ? {
-                      ...older,
-                      focusedComment: current.focusedComment,
-                      item: { ...older.item, comments: [...older.item.comments, ...current.item.comments] },
-                      references: [...older.references, ...current.references],
-                      referenceLabels: { ...older.referenceLabels, ...current.referenceLabels },
-                      backlinks: [...older.backlinks, ...current.backlinks],
-                      events: [...older.events, ...current.events],
-                      taskIds: [...older.taskIds, ...current.taskIds],
-                      referenceErrors: [...(older.referenceErrors ?? []), ...(current.referenceErrors ?? [])],
-                    } : current);
+                    setDetail(current => current?.item.id === activeDetailDraft.item.id ? mergeOlderItemDetail(current, older) : current);
                   }
                 } finally {
+                  detailPendingRef.current = false;
                   setDetailPending(false);
                 }
               } : undefined}

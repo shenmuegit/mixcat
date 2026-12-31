@@ -48,6 +48,20 @@ export const draftOf = (detail: ItemDetail): ItemDraft => ({
   path: detail.item.path ?? '',
 });
 
+export function mergeOlderItemDetail(current: ItemDetail, older: ItemDetail): ItemDetail {
+  return {
+    ...older,
+    focusedComment: current.focusedComment,
+    item: { ...older.item, comments: [...older.item.comments, ...current.item.comments] },
+    references: [...older.references, ...current.references],
+    referenceLabels: { ...older.referenceLabels, ...current.referenceLabels },
+    backlinks: [...older.backlinks, ...current.backlinks],
+    events: [...older.events, ...current.events],
+    taskIds: [...older.taskIds, ...current.taskIds],
+    referenceErrors: [...(older.referenceErrors ?? []), ...(current.referenceErrors ?? [])],
+  };
+}
+
 export const isNewIssueId = (id: string) => id.startsWith('new-issue:');
 
 export const hasDraftChanges = (draft?: ItemDraft) =>

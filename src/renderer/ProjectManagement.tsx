@@ -23,6 +23,7 @@ import {
   issueOwnerLabel,
   IssueSelect,
   isNewIssueId,
+  mergeOlderItemDetail,
   newIssueFields,
   unassignedOwner,
   type ItemDraft,
@@ -111,7 +112,7 @@ export function ProjectManagement({
   const split = useDocumentSplit(kind === 'document', sidebar);
   const executor = useRef(execute); executor.current = execute;
   const draftsRef = useRef(drafts); draftsRef.current = drafts;
-  const pendingRef = useRef(false), pendingIssue = useRef(false), savingDocument = useRef(false);
+  const pendingRef = useRef(false), pendingIssue = useRef(false), savingDocument = useRef(false), discardedIssueRef = useRef<string | null>(null);
   const listRef = useRef<HTMLElement>(null), detailRef = useRef<HTMLElement>(null), documentToolbarRef = useRef<HTMLDivElement>(null);
   const newIssueButton = useRef<HTMLButtonElement>(null);
   const filterSearchRef = useRef<HTMLInputElement>(null);
@@ -146,7 +147,7 @@ export function ProjectManagement({
     const target = isNewIssueId(selectedId) ? detailRef.current?.querySelector<HTMLInputElement>('input[aria-label="工作项标题"]') : detailRef.current;
     target?.focus({ preventScroll: true });
   }, [kind, selectedId, commentFocus]);
-  useEffect(() => { if (!commentFocus) detailRef.current?.scrollTo({ top: 0 }); }, [selectedId, kind, commentFocus]);
+  useEffect(() => { discardedIssueRef.current = null; if (!commentFocus) detailRef.current?.scrollTo({ top: 0 }); }, [selectedId, kind, commentFocus]);
   useEffect(() => {
     if (!commentFocus || detail?.item.id !== commentFocus.itemId || consumedComment.current === commentFocus.token) return;
     const element = document.getElementById(`comment-${commentFocus.commentId}`); if (!element) return;
@@ -221,6 +222,7 @@ export function ProjectManagement({
   }
   function edit(change: Partial<ProjectItem>) {
     if (!selectedId) return;
+    discardedIssueRef.current = null;
     setDrafts(current => {
       const currentDraft = current[selectedId];
       if (!currentDraft) return current;
@@ -233,9 +235,10 @@ export function ProjectManagement({
   const issueBusy = () => pendingIssue.current;
   function leaveIssueEditor() {
     const id = selectedId;
-    if (kind !== 'issue' || !id) return true;
+    if (kind !== 'issue' || !id || discardedIssueRef.current === id) return true;
     if (issueBusy() || mediaPending) return false;
     if ((hasDraftChanges(draft) || draft?.reason.trim() || comments[id]?.trim()) && !window.confirm('放弃当前 Issue 的未保存内容？')) return false;
+    discardedIssueRef.current = id;
     requestEpoch.current++;
     setDrafts(current => {
       if (!(id in current)) return current;
@@ -729,15 +732,16 @@ export function ProjectManagement({
                 ancestors={!isNewIssueId(item.id) ? issuePath(item) : []}
                 execute={execute}
                 onEdit={edit}
-                onReasonChange={reason => setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], reason } }))}
+                onReasonChange={reason => { if (reason.trim()) discardedIssueRef.current = null; setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], reason } })); }}
                 onAcceptConflictBaseline={() => {
                   if (!fresh) return;
+                  discardedIssueRef.current = null;
                   setDrafts(current => ({ ...current, [item.id]: { ...current[item.id], item: { ...current[item.id].item, revision: fresh.item.revision }, hash: fresh.hash } }));
                 }}
                 onSave={event => { void save(event); }}
                 onMoveParent={parentId => void move(item.id, parentId)}
                 onMutate={input => mutate(input)}
-                onCommentChange={text => setComments(current => ({ ...current, [item.id]: text }))}
+                onCommentChange={text => { if (text.trim()) discardedIssueRef.current = null; setComments(current => ({ ...current, [item.id]: text })); }}
                 onSubmitComment={async () => {
                   if (await mutate({ operation: 'comment', id: item.id, expected_revision: item.revision, body: comments[item.id] })) {
                     setComments(current => ({ ...current, [item.id]: '' }));
@@ -750,24 +754,14 @@ export function ProjectManagement({
                     const reply = await execute({ type: 'get_project_item', projectId, itemId: item.id, cursor: fresh.nextCursor! });
                     const older = reply?.projectItem;
                     if (older && generation === requestEpoch.current) {
-                      setDetail(current => current?.item.id === item.id ? {
-                        ...older,
-                        focusedComment: current.focusedComment,
-                        item: { ...older.item, comments: [...older.item.comments, ...current.item.comments] },
-                        references: [...older.references, ...current.references],
-                        referenceLabels: { ...older.referenceLabels, ...current.referenceLabels },
-                        backlinks: [...older.backlinks, ...current.backlinks],
-                        events: [...older.events, ...current.events],
-                        taskIds: [...older.taskIds, ...current.taskIds],
-                        referenceErrors: [...(older.referenceErrors ?? []), ...(current.referenceErrors ?? [])],
-                      } : current);
+                      setDetail(current => current?.item.id === item.id ? mergeOlderItemDetail(current, older) : current);
                     }
                   } finally {
                     setPending(false);
                   }
                 } : undefined}
                 onCreateChild={parentId => create(parentId)}
-                onEnterSession={onEnterIssueSession ? id => { if (leaveIssueEditor()) onEnterIssueSession(id); } : undefined}
+                onEnterSession={onEnterIssueSession}
                 onClose={closeDetail}
                 onOpenReference={onOpen}
                 onLocate={onLocate}

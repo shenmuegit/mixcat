@@ -41,7 +41,7 @@ export interface ProjectWorkspaceProps {
   settingsOverlayOpen?: boolean;
   fitInitialLayout?: boolean;
   route?: ProjectRoute;
-  onRouteChange?(route: ProjectRoute): void;
+  onRouteChange?(route: ProjectRoute, options?: { skipLeaveCheck?: boolean }): void;
   items?: ItemSummary[];
   documentWarnings?: string[];
   loadingItems?: boolean;
@@ -67,8 +67,8 @@ export function ProjectWorkspace({
     () => normalizeProjectRoute(controlledRoute ?? localRoute, snapshot),
     [controlledRoute, localRoute, snapshot],
   );
-  const setRoute = useCallback((next: ProjectRoute) => {
-    if (onRouteChange) onRouteChange(next);
+  const commitRoute = useCallback((next: ProjectRoute) => {
+    if (onRouteChange) onRouteChange(next, { skipLeaveCheck: true });
     else setLocalRoute(next);
   }, [onRouteChange]);
 
@@ -224,7 +224,7 @@ export function ProjectWorkspace({
     setNavigation(value => value + 1);
     setSelection(current => ({ ...current, [targetKind]: reference.id }));
     setCommentFocus(commentId ? { itemId: reference.id, commentId, token: crypto.randomUUID() } : undefined);
-    setRoute({ kind: targetKind === 'document' ? 'documents' : 'issues' });
+    commitRoute({ kind: targetKind === 'document' ? 'documents' : 'issues' });
   }
 
   function locate(taskId: string | undefined, messageId?: string, explicitSessionId?: string) {
@@ -245,25 +245,25 @@ export function ProjectWorkspace({
     const req: SessionWorkRequest = { id: crypto.randomUUID(), sessionId: targetSessionId ?? null, taskId, messageId };
     if (targetSession?.kind === 'comfy' && snapshot.project.template === 'comfyui') {
       setComfyRequest(req);
-      setRoute({ kind: 'comfy' });
+      commitRoute({ kind: 'comfy' });
       return;
     }
     if (targetSession?.kind === 'issue' && targetSession.primaryIssueId) {
       setSessionRequest(req);
-      setRoute({ kind: 'issue-session', issueId: targetSession.primaryIssueId });
+      commitRoute({ kind: 'issue-session', issueId: targetSession.primaryIssueId });
       return;
     }
     const fallbackChat = targetSession?.kind === 'chat'
       ? targetSession.id
       : (snapshot.sessions.find(session => session.kind === 'chat')?.id ?? '');
     setSessionRequest(req);
-    setRoute({ kind: 'chat', sessionId: fallbackChat });
+    commitRoute({ kind: 'chat', sessionId: fallbackChat });
   }
 
   function enterIssueSession(issueId: string) {
     if (!canLeaveCurrentView()) return;
     referenceAttempt.current++;
-    setRoute({ kind: 'issue-session', issueId });
+    commitRoute({ kind: 'issue-session', issueId });
     if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(() => sessionPaneRef.current?.focusComposer());
     }
@@ -307,8 +307,12 @@ export function ProjectWorkspace({
             visible={inSession}
             workRequest={sessionRequest}
             reviewActions={props.reviewActions}
-            onSelectSession={sessionId => setRoute({ kind: 'chat', sessionId })}
-            onSessionDeleted={() => setRoute(defaultProjectRoute(snapshot))}
+            onSelectSession={sessionId => {
+              const next: ProjectRoute = { kind: 'chat', sessionId };
+              if (JSON.stringify(activeRoute) !== JSON.stringify(next) && !canLeaveCurrentView()) return;
+              commitRoute(next);
+            }}
+            onSessionDeleted={() => commitRoute(defaultProjectRoute(snapshot))}
             onReloadItems={reload}
             onOpenReference={open}
             onLocateExecution={locate}

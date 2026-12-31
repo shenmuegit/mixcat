@@ -548,9 +548,9 @@ export default function App() {
     sidebarToggle.current?.focus({ preventScroll: true });
   }
 
-  function navigateWithinProject(nextRoute: ProjectRoute) {
+  function navigateWithinProject(nextRoute: ProjectRoute, options?: { skipLeaveCheck?: boolean }) {
     if (!selectedProject) return;
-    if (activeProjectRoute && JSON.stringify(activeProjectRoute) !== JSON.stringify(nextRoute)) {
+    if (!options?.skipLeaveCheck && activeProjectRoute && JSON.stringify(activeProjectRoute) !== JSON.stringify(nextRoute)) {
       if (projectWorkspaceRef.current && !projectWorkspaceRef.current.canLeaveCurrentView()) return;
     }
     setProjectRouteState({ projectId: selectedProject.project.id, route: nextRoute });
